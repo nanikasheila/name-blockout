@@ -129,3 +129,23 @@ def test_glass_is_dark_from_outside_by_day_and_light_from_inside():
     assert inside["shadowTone"] <= 0.2
     assert seen(glass, "outdoor", "night") == glass and seen(wall, "outdoor", "afternoon") == wall
     assert glass == LIBRARY["ガラス"].as_dict()  # the library's own entry is not changed
+
+
+def test_a_ground_keeps_what_it_is_made_of_and_a_cast_shadow_is_deeper_under_a_clear_sky():
+    from name_blockout.materials import CAST_DEEPER, GROUND_AS, cast_deeper, guess_part
+
+    # A lot's lawn, paving and road by the names of its materials; each with a tone of its own, a lawn's and a
+    # road's well over paving's.
+    assert [GROUND_AS.get(guess_part("site_ground", n)) for n in ("grass", "pave", "asphalt", "plaster")] == [
+        "芝",
+        "敷石",
+        "アスファルト",
+        None,
+    ]
+    assert LIBRARY["敷石"].tone < LIBRARY["芝"].tone < LIBRARY["アスファルト"].tone and LIBRARY["白線"].tone == 0.0
+    # Under a clear sky outdoors a cast shadow is denser than a thing's own shade; not indoors, nor with no sun.
+    sun = {"strength": 4.0, "direction": [0, -0.7, 0.7]}
+    assert cast_deeper({"setting": "outdoor", "weather": "clear", "sun": sun}) == CAST_DEEPER > 0.2
+    assert cast_deeper({"setting": "indoor", "weather": "clear", "sun": sun}) == 0.0
+    assert cast_deeper({"setting": "outdoor", "weather": "overcast", "sun": {**sun, "strength": 0.0}}) == 0.0
+    assert cast_deeper({"setting": "outdoor", "weather": "clear", "sun": None}) == 0.0

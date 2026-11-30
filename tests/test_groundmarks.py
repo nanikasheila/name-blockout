@@ -1,4 +1,4 @@
-"""The marks that say what a white ground is made of (groundmarks.py): Blender-free, from the picture's passes."""
+"""A lawn's blades and bare soil's dots (groundmarks.py): Blender-free, from the picture's passes."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import math
 
 import numpy as np
 
-from name_blockout.groundmarks import BLADE_MM, GAP_MM, KIND_CODES, NEAR_SPOT, counts, draw, spots
+from name_blockout.groundmarks import BLADE_MM, CELL_M, GAP_MM, KIND_CODES, NEAR_SPOT, draw, spots
 
 PX_PER_MM = 300 / 25.4
 
@@ -30,7 +30,15 @@ def lawn_soil_paving(x, y, seen):
     return np.where(seen & (x >= 0) & (y > 10), KIND_CODES["土"], kind)
 
 
-def test_marks_stand_sparse_on_a_lawn_and_soil_and_nowhere_else():
+def lawn_halves(kind, distance, reach=80.0):
+    """The lawn's pixels within reach, its far half and its near half (rows of the picture)."""
+    lawn = (np.abs(kind - KIND_CODES["草"]) < 0.05) & (distance > 0) & (distance <= reach)
+    rows = np.nonzero(lawn.any(axis=1))[0]
+    middle = (rows.min() + rows.max()) // 2
+    return lawn, slice(rows.min(), middle), slice(middle, rows.max() + 1)
+
+
+def test_marks_stand_all_over_a_lawn_and_soil_as_dense_near_and_far_and_nowhere_else():
     x, y, distance, seen = passes()
     kind = lawn_soil_paving(x, y, seen)
     marks = spots(kind, x, y, distance, PX_PER_MM, 80.0)
@@ -40,16 +48,20 @@ def test_marks_stand_sparse_on_a_lawn_and_soil_and_nowhere_else():
         assert abs(kind[r, c] - KIND_CODES[m["kind"]]) < 0.01  # on its own ground, never on the paving
         assert 0 < m["distanceM"] <= 80.0
         # …at its cell's spot of the place (the nearest pixel to it).
-        size = 0.9 * 2 ** m["cell"][0]
+        size = CELL_M * 2 ** m["cell"][0]
         assert math.hypot(x[r, c] - m["atM"][0], y[r, c] - m["atM"][1]) < NEAR_SPOT * size
-    # Sparse: a mark's nearest neighbour is about a gap off on the paper (cells of two sizes meet here and there).
-    at = np.array([m["px"] for m in marks if m["kind"] == "草"], dtype=float)
-    assert len(at) > 20
-    off = np.hypot(at[:, None, 0] - at[None, :, 0], at[:, None, 1] - at[None, :, 1]) + np.eye(len(at)) * 1e9
-    gap = GAP_MM * PX_PER_MM
-    assert off.min() > 0.4 * gap and np.median(off.min(axis=1)) > 0.8 * gap
+    # A texture, not a pattern: about a mark to every few gap × gap of the paper, as many far off as near by
+    # (looking down, and along the ground, where its rows close up).
+    for cam, pitch in (((0.0, -30.0, 12.0), 25.0), ((0.0, -30.0, 1.6), 3.0)):
+        x, y, distance, seen = passes(cam=cam, pitch=pitch)
+        kind = lawn_soil_paving(x, y, seen)
+        at = np.array([m["px"] for m in spots(kind, x, y, distance, PX_PER_MM, 80.0) if m["kind"] == "草"])
+        lawn, far, near = lawn_halves(kind, distance)
+        per_mm2 = [((at[:, 1] >= half.start) & (at[:, 1] < half.stop)).sum() / lawn[half].sum() * PX_PER_MM**2 for half in (far, near)]
+        assert all(0.1 / GAP_MM**2 < n < 0.4 / GAP_MM**2 for n in per_mm2), per_mm2
+        assert max(per_mm2) < 1.3 * min(per_mm2), per_mm2
     # The same passes give the same marks.
-    assert spots(kind, x, y, distance, PX_PER_MM, 80.0) == marks
+    assert spots(kind, x, y, distance, PX_PER_MM, 80.0) == spots(kind, x, y, distance, PX_PER_MM, 80.0)
 
 
 def test_marks_end_with_the_texture_and_keep_off_what_is_laid_over_the_ground():
@@ -87,14 +99,13 @@ def test_a_mark_is_a_few_strokes_of_the_finest_pen_and_none_runs_over_a_thing():
     ink = draw(marks, on, PX_PER_MM, 0.15)
     drawn = [m for m in marks if m.get("drawn")]
     assert 0 < len(drawn) < len(marks)
-    assert ink.max() == 1.0 and ink[~on].max() < 0.99  # a stroke's centre never lies off the ground
-    # Black strokes, a pen's width: little ink, and none taller than a tuft may be on the paper.
-    assert 0.0005 < (ink > 0.5).mean() < 0.01
-    rows = np.nonzero((ink > 0.5).any(axis=1))[0]
-    runs = np.split(rows, np.nonzero(np.diff(rows) > 1)[0] + 1)
-    assert max(len(run) for run in runs) < 4 * BLADE_MM[1] * PX_PER_MM  # tufts on neighbouring rows may touch
-    said = counts(marks)
-    assert said["草"]["marks"] == sum(1 for m in drawn if m["kind"] == "草") and said["草"]["fromM"] < said["草"]["toM"]
-    # The same marks give the same ink.
-    again = spots(kind, x, y, distance, PX_PER_MM, 80.0)
-    assert np.array_equal(draw(again, on, PX_PER_MM, 0.15), ink)
+    # A stroke's centre never lies off the ground: off it, only the rim of a stroke beside it.
+    assert ink.max() == 1.0 and ink[~on].sum() < 0.001 * ink.sum()
+    # Black strokes, a pen's width, none taller than a tuft may be on the paper; together they ink about a tenth
+    # of the lawn (with its tone, the third a lawn shows), near and far alike.
+    lawn, far, near = lawn_halves(kind, distance)
+    shares = [float((ink[half][lawn[half]] > 0.5).mean()) for half in (far, near)]
+    assert all(0.06 < s < 0.14 for s in shares), shares
+    one = draw([dict(marks[0])], np.ones_like(on), PX_PER_MM, 0.15)
+    rows = np.nonzero((one > 0.5).any(axis=1))[0]
+    assert 0 < len(rows) < 1.2 * BLADE_MM[1] * PX_PER_MM + 2

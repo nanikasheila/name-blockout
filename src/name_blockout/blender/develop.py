@@ -41,7 +41,7 @@ from ..groundmarks import counts as mark_counts
 from ..groundmarks import draw as draw_marks
 from ..groundmarks import spots as mark_spots
 from ..lines import W_MIN_MM, boundary_lines, tone_floor
-from ..materials import DEFAULT, LIBRARY, seen
+from ..materials import CAST_MOST, DEFAULT, LIBRARY, cast_deeper, seen
 from .picture import load as _load
 from .picture import save as _save
 from .render import inner_px, line_px, render_passes, setup
@@ -75,6 +75,9 @@ FACE_LIT = 0.3
 FACE_AWAY = -0.02
 #: A light higher than this (degrees) is overhead: the ground beside a thing is not checked, its shadow is at its foot.
 OVERHEAD_DEG = 70.0
+#: A face turned at least this much toward the sun (the cosine) would be lit if nothing stood before the sun: in
+#: shadow, its shadow is cast on it (materials.cast_deeper).
+CAST_FACING = 0.2
 #: A surface counts as looking up (a floor, the ground) when its normal's z is above this.
 UP_NORMAL = 0.9
 #: A face looking up in the light is the lightest of a thing's three (top, lit side, shadow side): its tone is this
@@ -376,8 +379,8 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
     setup(plan)
     tone_far()
     ground.pass_index = GROUND_INDEX
-    for obj in place:
-        if obj.get("nb_ground"):
+    for obj in [*place, *(built.get("surroundings") or [])]:
+        if obj.get("nb_ground") or obj.get("nb_street"):
             obj.pass_index = GROUND_INDEX
     for obj in scene.objects:
         if obj.get("nb_natural") and obj.pass_index == 0:
@@ -432,8 +435,12 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
     standing = seen & ~backdrop & (normals[..., 2] < UP_NORMAL)
     distance = depths[::by, ::by, 0][:h, :w].copy()
     least_tone = tone_floor(distance, standing[::by, ::by][:h, :w], line_info["foregroundM"])
-    # The tops in the light (not a crown's lumps), for the tones below.
-    tops = (seen & ~backdrop & ~standing & (depths[..., 1] < 0.5))[::by, ::by][:h, :w].copy()
+    # The tops in the light (not a crown's lumps, nor the ground: a lawn and a road keep their tones), for the
+    # tones below.
+    tops = (seen & ~backdrop & ~standing & ~lot & (depths[..., 1] < 0.5))[::by, ::by][:h, :w].copy()
+    # The faces turned toward the sun: in shadow, theirs is a cast shadow (影), not their own shade (陰).
+    toward = np.asarray((light.get("sun") or {}).get("direction") or (0.0, 0.0, 1.0), dtype=np.float32)
+    faces_sun = ((normals @ (toward / max(float(np.linalg.norm(toward)), 1e-6))) > CAST_FACING)[::by, ::by][:h, :w].copy()
     del depths, normals, seen, backdrop, lot, standing
     # The marks that say what a white ground is made of (a lawn's blades, soil's dots), as far as texture goes.
     marks, mark_info = ground_marks(plan, built, out_dir, distance, line_info["foregroundM"])
@@ -517,6 +524,11 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
 
     # 3. Put together; at dawn, dusk and night the sky is toned too.
     tone = np.where(shadow[..., None], shadow_tones, lit_tones)
+    deeper = cast_deeper(light) if sun is not None else 0.0
+    if deeper:
+        cast = shadow & faces_sun & (tone[..., 3] > 0.5)
+        density = 1.0 - tone[cast, :3]
+        tone[cast, :3] = 1.0 - np.where(density >= CAST_MOST, density, np.minimum(density + deeper, CAST_MOST))
     if sun is not None:
         tone[..., :3] = top_lighter(tone[..., :3], tops & ~shadow & (tone[..., 3] > 0.5))
     tone[..., :3] = np.minimum(tone[..., :3], (1.0 - least_tone)[..., None])

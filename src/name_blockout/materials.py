@@ -51,8 +51,11 @@ LIBRARY = {
             note="昼に外から見る窓は濃く、室内から見る窓は白く（seen）。映り込みの斜めの白抜き。夜は内側の明かり",
         ),
         Material("瓦", 0.35, 0.8, 0.35, 0.6, lines="detail", note="瓦の段を線で"),
-        Material("アスファルト", 0.25, 0.95, 0.1, 0.4, note="白線は白抜き。一面を濃く塗らない"),
-        Material("白地", 0.9, 1.0, 0.0, 0.25, note="地面・床は白地のまま、影だけ薄いトーン。目地や舗装の継ぎ目は線で"),
+        Material("アスファルト", 0.25, 0.95, 0.35, 0.45, note="道は一面のトーン。白線は白抜き"),
+        Material("白線", 0.95, 0.9, 0.0, 0.2, note="道の白線。日なたは紙の白"),
+        Material("敷石", 0.75, 0.9, 0.1, 0.35, lines="detail", note="敷石・土間の舗装。薄いトーン、目地は線で"),
+        Material("芝", 0.4, 1.0, 0.25, 0.4, lines="detail", note="芝生。薄いトーンに草の短い線を散らす（groundmarks.py）"),
+        Material("白地", 0.9, 1.0, 0.0, 0.25, note="何でできているか分からない地面・床は白地のまま、影だけトーン。目地は線で"),
         Material("土", 0.4, 1.0, 0.2, 0.45),
         Material("草", 0.35, 1.0, 0.2, 0.4, lines="detail", note="草むらは線の束で、影はトーン"),
         Material("布", 0.6, 1.0, 0.1, 0.4, note="しわは線で"),
@@ -128,6 +131,27 @@ WALLS = "walls"
 DEFAULT_GROUND = "白地"
 DEFAULT_FLOOR = "白地"
 
+#: What a ground's faces keep of what they are made of (a place's lot, by the materials its names suggest): a lawn,
+#: bare soil, paving and a road have tones of their own, so the lot reads as a lot (a white ground all over tells
+#: no road from a garden). The rest of a ground stays white (DEFAULT_GROUND).
+GROUND_AS = {"草": "芝", "芝": "芝", "土": "土", "敷石": "敷石", "アスファルト": "アスファルト"}
+
+#: A cast shadow (影: the sun is hidden by something) is this much denser than the material's shadowTone, which is
+#: its shade (陰: a face turned from the sun, lit by the sky), up to CAST_MOST; under a clear sky outdoors only.
+#: (Measured on a target picture: a lawn's shadow 0.68, paving's 0.70, a flat roof's 0.61, a boarded wall's under
+#: the eaves 0.80, where the shadowTones alone gave 0.25–0.5.)
+CAST_DEEPER = 0.25
+CAST_MOST = 0.8
+CAST_WEATHER = ("clear",)
+
+
+def cast_deeper(lighting: dict) -> float:
+    """How much denser than its shade a thing's cast shadow is in this light (0: no difference)."""
+    sun = lighting.get("sun") or {}
+    clear = lighting.get("setting", "outdoor") == "outdoor" and lighting.get("weather") in CAST_WEATHER
+    return CAST_DEEPER if clear and float(sun.get("strength") or 0.0) > 0.0 else 0.0
+
+
 #: Words in the names of a place's objects and their materials (a .blend made in English, often) → a material.
 PLACE_WORDS = {
     "roof": "瓦",
@@ -159,6 +183,11 @@ PLACE_WORDS = {
     "deck": "木",
     "concrete": "コンクリート",
     "stone": "コンクリート",
+    "pave": "敷石",
+    "paving": "敷石",
+    "slab": "敷石",
+    "敷石": "敷石",
+    "舗装": "敷石",
     "retaining": "コンクリート",
     "asphalt": "アスファルト",
     "metal": "金属",

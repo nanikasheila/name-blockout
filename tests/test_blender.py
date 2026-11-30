@@ -443,9 +443,9 @@ def test_develop_in_a_place(tmp_path):
     assert not kit.material_slots[0].material.name.startswith("NB_dev_cell")
     marks = [v.value for v in kit.data.attributes["freestyle_face"].data]
     assert not marks[0] and all(marks[1:])  # the parapet keeps its lines, the cells are outline only
-    # A large flat lawn is ground: white, not the grass's grey.
-    assert bpy.data.objects["Floor"]["nb_place_materials"] == ["白地"]
-    assert bpy.data.objects["site_ground"]["nb_place_materials"] == ["白地"] and not bpy.data.objects["site_ground"].get("nb_foliage")
+    # A large flat surface is ground: a floor white, a lawn in a lawn's tone (not a crown's: no foliage).
+    assert bpy.data.objects["Floor"]["nb_place_materials"] == ["芝"] and not bpy.data.objects["Floor"].get("nb_foliage")
+    assert bpy.data.objects["site_ground"]["nb_place_materials"] == ["芝"] and not bpy.data.objects["site_ground"].get("nb_foliage")
     assert bpy.data.objects["Shell"]["nb_place_materials"] == ["白壁"]
     # A ベタ thing's folds are drawn (white over it).
     assert bpy.data.objects["site_ground"].get("nb_ground")
@@ -769,13 +769,17 @@ def test_develop_from_above_roof_white_windows_dark_lines_black(tmp_path):
         return round(y * 2), round(x * 2)  # the instruction's pixels (150 dpi) → the picture's (300 dpi)
 
     tone = load(tmp_path / "案" / "panel1" / r["take"] / "トーン.png")
-    roof, glass = at((2.0, 4.0, 3.3)), at((0.0, -0.05, 1.5))
+    roof, glass = at((-4.5, -0.5, 3.3)), at((0.0, -0.05, 1.5))
+    assert 0 <= roof[0] < tone.shape[0] and 0 <= roof[1] < tone.shape[1], roof
     assert tone[roof][3] > 0.99 and tone[roof][:3].min() > 0.99, tone[roof]  # コンクリート 0.1 − the top's 0.15: white
     assert 0.35 < tone[glass][:3].max() < 0.55, tone[glass]  # a dark tone (density 0.5–0.6), not a solid black
-    # The lot's two materials are told apart by a line (both are left white).
+    # The lot's two materials keep their own tones (a lawn's, paving's: the top of a ground is not made lighter),
+    # and are told apart by a line.
     bpy.ops.wm.open_mainfile(filepath=str(tmp_path / "blockout" / "panel1" / r["take"] / "scene.blend"))
     lot = bpy.data.objects["site_ground"]
-    assert lot["nb_place_materials"] == ["白地", "白地"] and sum(m.value for m in lot.data.attributes["freestyle_edge"].data) == 1
+    assert lot["nb_place_materials"] == ["芝", "敷石"] and sum(m.value for m in lot.data.attributes["freestyle_edge"].data) == 1
+    lawn, paving = at((-3.0, -12.0, 0.0)), at((6.0, -12.0, 0.0))
+    assert abs(tone[lawn][0] - 0.75) < 0.01 and abs(tone[paving][0] - 0.9) < 0.01, (tone[lawn], tone[paving])
     lines = load(tmp_path / "案" / "panel1" / r["take"] / "線画.png")
     y, x = at((0.0, -12.0, 0.0))  # on the lawn's edge against the paving, before the house
     assert lines[y - 3 : y + 4, x - 3 : x + 4, 3].max() > 0.9
@@ -784,13 +788,13 @@ def test_develop_from_above_roof_white_windows_dark_lines_black(tmp_path):
     faint, full = ((alpha > 0.05) & (alpha < 0.5)).sum(), (alpha >= 0.5).sum()
     assert full > 500 and faint < full, (faint, full)
     assert lines[alpha > 0.05][:, :3].max() < 0.05  # and none is grey
-    # What the white lot is made of is said by a few marks: tufts on the lawn (sparse, the finest pen), none on
-    # the paving; each face of the lot keeps its kind for them.
+    # The lawn's texture: short blades all over it (the finest pen), none on the paving; each face of the lot
+    # keeps its kind for them.
     assert list(lot["nb_ground_kinds"])[0] == "草"
     assert [round(v.value, 2) for v in lot.data.attributes["nb_ground_kind"].data] == [0.25, 0.0]
     check = json.loads((tmp_path / "blockout" / "panel1" / r["take"] / "check.json").read_text(encoding="utf-8"))
     said = next(c["groundMarks"] for c in check["checks"] if "groundMarks" in c)
-    assert set(said) == {"草"} and 5 < said["草"]["marks"] < 200, said
+    assert set(said) == {"草"} and said["草"]["marks"] > 200, said
 
     def inked(point) -> bool:
         if camera.project(point) is None:  # behind the camera
@@ -859,6 +863,11 @@ def test_develop_a_town_round_the_place_and_a_tree_by_its_shade(tmp_path):
     assert not wires.hide_render
     if around["hedges"]:
         assert bpy.data.objects["NB_town_hedges"].get("nb_natural")
+    # The town's streets lie on its ground: asphalt with a white line along each edge, looking up, no shadow of
+    # their own on the ground just under them.
+    streets = bpy.data.objects["NB_town_streets"]
+    assert list(streets["nb_place_materials"]) == ["アスファルト", "白線"] and {p.material_index for p in streets.data.polygons} == {0, 1}
+    assert streets.get("nb_noshadow") and not streets.visible_shadow and all(p.normal.z > 0.99 for p in streets.data.polygons)
     assert bpy.data.objects["tree_crown"].get("nb_natural") and bpy.data.objects["tree_trunk"].get("nb_natural")
     assert not bpy.data.objects["shell"].get("nb_natural") and bpy.data.objects["NB_town_trees"].get("nb_natural")
 
@@ -879,6 +888,19 @@ def test_develop_a_town_round_the_place_and_a_tree_by_its_shade(tmp_path):
     box = (slice(min(ys), max(ys) + 1), slice(min(xs), max(xs) + 1))
     assert alpha[box].max() < 0.05, alpha[box].max()
     assert {round(float(v), 2) for v in tone[crown][..., 0].ravel()} >= {0.8, 0.6}  # 草: its lit side and its shade
+    # The street before the lot (its middle on y = −17, 5 m wide): a road's tone, a white line 0.6 m in from its
+    # edge, and no line drawn where it lies on the ground.
+    y, x = at((0.0, -17.0, -0.05))
+    assert abs(tone[y, x, 0] - 0.65) < 0.01 and alpha[y - 3 : y + 4, x - 3 : x + 4].max() < 0.05, tone[y, x]
+    y, x = at((0.0, -15.1, -0.05))
+    assert tone[y - 3 : y + 4, x - 3 : x + 4, 0].max() > 0.95 and tone[y - 3 : y + 4, x - 3 : x + 4, 0].min() < 0.7
+    # The tree's shadow lies on the lawn: a cast shadow (影), deeper than the lawn's own shade (0.4 + 0.25); a
+    # side turned from the sun is in its own shade (陰), no deeper (the block's wall: 白壁 0.3).
+    import numpy as np
+
+    shade = load(takes / "影.png")[..., 3] > 0.3
+    assert (shade & (np.abs(tone[..., 0] - 0.35) < 0.01)).sum() > 200
+    assert (shade & (np.abs(tone[..., 0] - 0.7) < 0.01)).sum() > 200
     # The planter it stands in is a made thing: lined as one.
     assert list(bpy.data.objects["tree_crown"]["nb_natural_slots"]) == [True, False]
     y, x = at((-8.7, -8.7, 0.9))
@@ -890,7 +912,8 @@ def test_develop_a_town_round_the_place_and_a_tree_by_its_shade(tmp_path):
     for along in (-10.0, -5.0, 5.0):
         y, x = at((-14.08, along, 0.0))
         if 2 <= y < alpha.shape[0] - 2 and 2 <= x < alpha.shape[1] - 2:
-            assert tone[y - 2 : y + 3, x - 2 : x + 3, :3].min() > 0.99 or tone[y - 2 : y + 3, x - 2 : x + 3, 3].max() < 0.01
+            # (Nothing darker than the lawn's own tone, 0.25, which begins a few centimetres off.)
+            assert tone[y - 2 : y + 3, x - 2 : x + 3, :3].min() > 0.74 or tone[y - 2 : y + 3, x - 2 : x + 3, 3].max() < 0.01
     # The house keeps its lines (its slab's near corner), and the town's houses have theirs and their tones.
     y, x = at((5.0, -1.0, 3.3))
     assert alpha[y - 4 : y + 5, x - 4 : x + 5].max() > 0.9

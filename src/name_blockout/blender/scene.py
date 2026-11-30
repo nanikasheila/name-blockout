@@ -19,7 +19,7 @@ from mathutils import Matrix, Vector
 from ..far import BANDS, TONE_LIFT
 from ..groundmarks import KIND_CODES
 from ..lines import W_MIN_MM
-from ..materials import CELL_WORDS, DEFAULT, FINE_WORDS, FOLIAGE, NATURAL_WORDS, guess_part, natural_parts
+from ..materials import CELL_WORDS, DEFAULT, FINE_WORDS, FOLIAGE, GROUND_AS, NATURAL_WORDS, guess_part, natural_parts
 from ..town import FOOTING_M as TOWN_FOOTING_M
 from ..town import HEDGE_THICK_M, WALL_THICK_M, beyond, rect
 from ..town import STOREY_M as TOWN_STOREY_M
@@ -822,6 +822,54 @@ def hair_width(plan: dict) -> float:
     return W_MIN_MM * plan["render"].get("dpi", 300) / 25.4 * pixel
 
 
+#: A town's street lies this far over the ground round it (m: under a place's own ground, which hides it); its
+#: white lines stand this far in from its edges and are this wide; a street narrower than the last has none.
+STREET_OVER_M = 0.002
+STREET_LINE_IN_M = 0.6
+STREET_LINE_M = 0.15
+STREET_LINES_FROM_M = 4.0
+STREET_SLOTS = ("アスファルト", "白線")
+
+
+def _town_streets(bm, streets: list[dict], level: float) -> None:
+    """The town's streets as flat faces on the ground: each a strip of asphalt with a white line along each edge,
+    broken where another street runs into it."""
+
+    def flat(x0: float, y0: float, x1: float, y1: float, z: float, slot: int) -> None:
+        # Counter-clockwise from above: the face looks up.
+        face = bm.faces.new([bm.verts.new((x, y, z)) for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1))])
+        face.material_index = slot
+
+    def strip(street: dict, a0: float, a1: float, c0: float, c1: float, z: float, slot: int) -> None:
+        if street["axis"] == "X":
+            flat(a0, c0, a1, c1, z, slot)
+        else:
+            flat(c0, a0, c1, a1, z, slot)
+
+    for street in streets:
+        half = street["widthM"] / 2.0
+        a0, a1 = sorted((street["fromM"], street["toM"]))
+        at = street["atM"]
+        strip(street, a0, a1, at - half, at + half, level + STREET_OVER_M, 0)
+        if street["widthM"] < STREET_LINES_FROM_M:
+            continue
+        for side in (-1.0, 1.0):
+            edge = at + side * half
+            line = at + side * (half - STREET_LINE_IN_M)
+            # The streets that cross this edge: the line stops for each.
+            gaps = sorted(
+                (other["atM"] - other["widthM"] / 2.0, other["atM"] + other["widthM"] / 2.0)
+                for other in streets
+                if other["axis"] != street["axis"]
+                and min(other["fromM"], other["toM"]) - 0.5 <= edge <= max(other["fromM"], other["toM"]) + 0.5
+            )
+            start = a0
+            for g0, g1 in [*gaps, (a1, a1)]:
+                if min(g0, a1) - start > STREET_LINE_M:
+                    strip(street, start, min(g0, a1), line - STREET_LINE_M / 2.0, line + STREET_LINE_M / 2.0, level + 2 * STREET_OVER_M, 1)
+                start = max(start, g1)
+
+
 def add_surroundings(made: dict, points, camera_at, grounds=(), level: float = 0.0, height=None, hair: float = 0.0) -> tuple[list, dict]:
     """A town round the place (plan's surroundings, town.py): what of it stands beyond the place's things (`points`:
     standing_points) from the camera and off the place's `grounds` (ground_rects), as meshes in the middle band:
@@ -864,6 +912,17 @@ def add_surroundings(made: dict, points, camera_at, grounds=(), level: float = 0
         obj["nb_place_materials"] = list(slots)
         out.append(obj)
 
+    if kept.get("streets"):
+        bm = bmesh.new()
+        _town_streets(bm, kept["streets"], level)
+        obj = _mesh_object(PREFIX + "town_streets", bm, coll, material)
+        obj.data.materials.append(material)
+        obj["nb_place_materials"] = list(STREET_SLOTS)
+        # Part of the ground: no line where it ends, no shadow of its own on the ground just under it.
+        obj["nb_street"] = True
+        obj.visible_shadow = False
+        obj["nb_noshadow"] = True
+        out.append(obj)
     if kept["houses"]:
         bm = bmesh.new()
         for house in kept["houses"]:
@@ -1311,12 +1370,12 @@ def add_place(place: dict):
             if mat is not None and g not in ("ガラス",) and _brightness(mat) < DARK_PAINT:
                 g = "黒い塗装"
             guessed.append(g)
-        # A large flat surface (a lot's ground, a lawn, a terrace, a flat roof) stays white as a manga leaves it, its
-        # shadows toned: a whole ground in grey weighs the picture down.
+        # A large flat surface (a lot's ground, a terrace) is a ground: its lawn, soil, paving and road keep tones
+        # of their own (GROUND_AS), the rest of it stays white, its shadows toned.
         if _flat_and_large(o, lowest):
-            # …and what it is made of is said by a few marks on it (groundmarks.py): each face's kind is kept.
+            # …and a lawn's and soil's texture is drawn on it (groundmarks.py): each face's kind is kept.
             mark_ground_kinds(o, guessed)
-            guessed = [g if g in KEEP_ON_FLAT else FLAT for g in guessed]
+            guessed = [GROUND_AS.get(g) or (g if g in KEEP_ON_FLAT else FLAT) for g in guessed]
             o["nb_ground"] = True
             mark_material_borders(o)
         o["nb_place_materials"] = guessed
