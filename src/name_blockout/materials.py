@@ -39,7 +39,7 @@ LIBRARY = {
     for m in (
         Material("白壁", 0.85, 0.9, 0.0, 0.3, note="漆喰・白い塗装。光の面は白のまま、影だけトーン"),
         Material("コンクリート", 0.6, 0.9, 0.1, 0.4, lines="detail", note="打ち放しなら型枠の目地と穴を描き込む"),
-        Material("木", 0.45, 0.7, 0.2, 0.5, lines="detail", note="木目を線で。板の継ぎ目"),
+        Material("木", 0.45, 0.7, 0.3, 0.55, lines="detail", note="木目を線で。板の継ぎ目"),
         Material("金属", 0.55, 0.3, 0.15, 0.5, note="映り込みは白抜きの帯で"),
         Material("トタン", 0.5, 0.6, 0.15, 0.45, lines="detail", note="波板の筋を線で"),
         Material(
@@ -51,13 +51,14 @@ LIBRARY = {
             note="昼に外から見る窓は濃く、室内から見る窓は白く（seen）。映り込みの斜めの白抜き。夜は内側の明かり",
         ),
         Material("瓦", 0.35, 0.8, 0.35, 0.6, lines="detail", note="瓦の段を線で"),
-        Material("アスファルト", 0.25, 0.95, 0.35, 0.45, note="道は一面のトーン。白線は白抜き"),
+        Material("アスファルト", 0.25, 0.95, 0.46, 0.58, note="道は一面のトーンに砂目。白線は白抜き"),
         Material("白線", 0.95, 0.9, 0.0, 0.2, note="道の白線。日なたは紙の白"),
         Material("敷石", 0.75, 0.9, 0.1, 0.35, lines="detail", note="敷石・土間の舗装。薄いトーン、目地は線で"),
         Material("芝", 0.4, 1.0, 0.25, 0.4, lines="detail", note="芝生。薄いトーンに草の短い線を散らす（groundmarks.py）"),
         Material("白地", 0.9, 1.0, 0.0, 0.25, note="何でできているか分からない地面・床は白地のまま、影だけトーン。目地は線で"),
         Material("土", 0.4, 1.0, 0.2, 0.45),
         Material("草", 0.35, 1.0, 0.5, 0.7, lines="detail", note="木の葉・茂み。葉の塊の明るい所は白、中間はトーン、葉の間の暗がりはベタ"),
+        Material("樹皮", 0.3, 1.0, 0.4, 0.65, note="木の幹と枝。板の木目は入れない。陰の側はトーンで"),
         Material("布", 0.6, 1.0, 0.1, 0.4, note="しわは線で"),
         Material("黒い塗装", 0.08, 0.3, 1.0, 1.0, beta=True, note="ベタ。映り込みはホワイトで"),
         Material("水", 0.3, 0.02, 0.2, 0.5, note="映り込みと波の線"),
@@ -78,8 +79,9 @@ NO_DAYLIGHT = ("dawn", "dusk", "night")
 #: By day from outside, a pane also mirrors what stands before it: the sky's white, a tree's dark, the ground's tone
 #: (映り込み). It is drawn as a dark pane (GLASS_MIRROR_BASE, a density) that gives back this share of what it
 #: mirrors. (Measured on a target picture: glass in the light 0.68 at the median, from 0.33 where it mirrors the
-#: sky to 0.89; a flat 0.5 before.)
-GLASS_MIRROR = 0.3
+#: sky to 0.89; a flat 0.5 before. The share is of light: at 0.3 a pane ran from 0.42, the sky, to 0.85, and two
+#: evaluators who knew nothing of the picture called it "a dark flat board"; at 0.4 the sky in it is 0.33.)
+GLASS_MIRROR = 0.4
 GLASS_MIRROR_BASE = 0.85
 
 
@@ -190,8 +192,8 @@ PLACE_WORDS = {
     "ivy": "草",
     "conifer": "草",
     "pine": "草",
-    "trunk": "木",
-    "bark": "木",
+    "trunk": "樹皮",
+    "bark": "樹皮",
     "wood": "木",
     "timber": "木",
     "deck": "木",
@@ -227,7 +229,7 @@ FOLIAGE = ("草",)
 NATURAL_WORDS = ("tree", "trunk", "bark", "bush", "shrub", "hedge", "plant", "rock", "boulder", "木", "幹", "植栽", "岩")
 #: In a plant that has leaves, the parts of these materials are its own (leaves, wood); a part whose material's
 #: name says something else (a pot's concrete, a stake's metal) is a made thing and keeps its lines.
-NATURAL_MATERIALS = ("草", "木")
+NATURAL_MATERIALS = ("草", "木", "樹皮")
 
 
 def natural_parts(names: list[str]) -> list[bool]:

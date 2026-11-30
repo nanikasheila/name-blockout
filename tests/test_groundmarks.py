@@ -38,7 +38,30 @@ def lawn_halves(kind, distance, reach=80.0):
     return lawn, slice(rows.min(), middle), slice(middle, rows.max() + 1)
 
 
-def test_marks_stand_all_over_a_lawn_and_soil_as_dense_near_and_far_and_nowhere_else():
+def test_a_lawn_has_its_marks_in_patches_and_is_bare_between_them():
+    from name_blockout.groundmarks import PATCH, PATCH_M, _patches
+
+    u, v = np.meshgrid(np.linspace(0.0, 40.0, 400), np.linspace(0.0, 40.0, 400))
+    thick = np.maximum(PATCH[0] + (PATCH[1] - PATCH[0]) * _patches(u / PATCH_M, v / PATCH_M), 0.0)
+    # A fifth to a half of a lawn bare, the patches thick; as many marks over all as an even lawn's.
+    assert 0.15 < (thick == 0.0).mean() < 0.5 and thick.max() > 2.0 and 0.7 < thick.mean() < 1.1, ((thick == 0.0).mean(), thick.mean())
+    assert np.abs(np.diff(thick, axis=1)).max() < 0.3  # no step from a patch to the next
+    assert np.array_equal(thick, np.maximum(PATCH[0] + (PATCH[1] - PATCH[0]) * _patches(u / PATCH_M, v / PATCH_M), 0.0))
+    # In a picture: stretches of the lawn without a mark, far wider than the marks stand apart.
+    x, y, distance, seen = passes()
+    kind = lawn_soil_paving(x, y, seen)
+    marks = [m for m in spots(kind, x, y, distance, PX_PER_MM, 80.0) if m["kind"] == "草"]
+    at = np.array([m["atM"] for m in marks])
+    lawn = (np.abs(kind - KIND_CODES["草"]) < 0.05) & (distance > 0) & (distance <= 80.0)
+    cells = {(int(a // 1.0), int(b // 1.0)) for a, b in at}
+    every = {(int(a // 1.0), int(b // 1.0)) for a, b in zip(x[lawn][::50], y[lawn][::50])}
+    assert 0.1 < len(every - cells) / len(every) < 0.6, len(every - cells) / len(every)
+
+
+def test_marks_stand_all_over_a_lawn_and_soil_as_dense_near_and_far_and_nowhere_else(monkeypatch):
+    import name_blockout.groundmarks as groundmarks
+
+    monkeypatch.setattr(groundmarks, "PATCH", (1.0, 1.0))  # an even lawn (its patches: the test above)
     x, y, distance, seen = passes()
     kind = lawn_soil_paving(x, y, seen)
     marks = spots(kind, x, y, distance, PX_PER_MM, 80.0)
@@ -49,7 +72,8 @@ def test_marks_stand_all_over_a_lawn_and_soil_as_dense_near_and_far_and_nowhere_
         assert 0 < m["distanceM"] <= 80.0
         # …at its cell's spot of the place (the nearest pixel to it).
         size = CELL_M * 2 ** m["cell"][0]
-        assert math.hypot(x[r, c] - m["atM"][0], y[r, c] - m["atM"][1]) < NEAR_SPOT * size
+        # (atM is written to the millimetre.)
+        assert math.hypot(x[r, c] - m["atM"][0], y[r, c] - m["atM"][1]) < NEAR_SPOT * size + 0.001
     # A texture, not a pattern: about a mark to every few gap × gap of the paper, as many far off as near by
     # (looking down, and along the ground, where its rows close up).
     for cam, pitch in (((0.0, -30.0, 12.0), 25.0), ((0.0, -30.0, 1.6), 3.0)):

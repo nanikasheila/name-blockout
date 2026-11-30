@@ -49,6 +49,7 @@ KINDS: dict[str, tuple[str, ...]] = {
     "fence": ("柵", "フェンス", "手すり", "ガードレール"),
     "wall": ("塀", "ブロック塀"),
     "pole": ("電柱", "街灯", "電灯", "ポール"),
+    "bush": ("低木", "植え込み", "茂み", "植栽"),
     "tree": ("木", "樹", "大木", "街路樹"),
     "door": ("ドア", "扉"),
     "tv": ("テレビ", "モニター"),
@@ -73,6 +74,7 @@ KIND_LABELS = {
     "fence": "柵",
     "wall": "塀",
     "pole": "電柱",
+    "bush": "低木",
     "tree": "木",
     "door": "ドア",
     "tv": "テレビ",
@@ -643,45 +645,77 @@ def pole(w, d, h, rnd) -> list[Part]:
     ]
 
 
+#: A broadleaf tree. Its trunk forks at this share of its height into TREE_BOUGHS boughs (at the least and the
+#: most), each reaching out this share of the crown's half width and up this share of the tree's height; above the
+#: fork a leader goes on up. The leaves are clusters about the boughs' outer halves and over the top, each this
+#: share of the crown's width across: between the clusters the boughs and the dark of the crown show. (A closed
+#: ball of leaves on a thin post, as before, two evaluators who knew nothing of the picture called "a broccoli",
+#: "an ivy-clad pole": "no root flare, no boughs to be seen".)
+TREE_FORK = 0.36
+TREE_BOUGHS = (4, 5)
+TREE_REACH = (0.5, 0.7)
+TREE_RISE = (0.22, 0.38)
+TREE_CLUSTER = (0.3, 0.42)
+
+
 def tree(w, d, h, rnd) -> list[Part]:
-    """A broadleaf tree: a tapering trunk with a few boughs, and a crown of many lumpy clusters of leaves
-    (faceted, so the pen draws their outlines like a hand-drawn crown)."""
-    trunk = h * 0.42
-    r = max(0.1, min(w, d) * 0.06)
+    """A broadleaf tree: a trunk spreading at its foot and tapering up, forking into boughs, and an open crown of
+    lumpy clusters of leaves about the boughs' ends (faceted, so their edges are uneven like a hand-drawn
+    crown)."""
+    rx, ry = w / 2, d / 2
+    r = max(0.1, min(w, d) * 0.045)
+    fork = h * TREE_FORK
     parts = [
-        _cyl("幹", (0, 0, trunk * 0.55 / 2), (2 * r, 2 * r, trunk * 0.55), "Z", "木"),
-        _cyl("幹", (0, 0, trunk * 0.55 + trunk * 0.45 / 2), (1.5 * r, 1.5 * r, trunk * 0.45), "Z", "木"),
+        {**_cyl("根もと", (0, 0, 1.2 * r), (3.6 * r, 3.6 * r, 2.4 * r), "Z", "樹皮"), "taper": 0.67},
+        {**_cyl("幹", (0, 0, fork / 2), (2.4 * r, 2.4 * r, fork), "Z", "樹皮"), "taper": 0.7},
+        {**_cyl("幹", (0, 0, fork + h * 0.17), (1.5 * r, 1.5 * r, h * 0.34), "Z", "樹皮"), "taper": 0.4},
     ]
-    for i in range(3):
-        a = i * 2.1 + rnd.uniform(-0.4, 0.4)
-        reach = min(w, d) * 0.22
+    boughs = rnd.randint(*TREE_BOUGHS)
+    turn = rnd.uniform(0.0, 2 * math.pi)
+
+    def cluster(x, y, z, k):
+        k *= rnd.uniform(*TREE_CLUSTER)
+        return _leaves((x, y, z), (w * k, d * k, min(w, d) * k * 0.72), rnd)
+
+    for i in range(boughs):
+        a = turn + 2 * math.pi * (i + rnd.uniform(-0.25, 0.25)) / boughs
+        reach, rise = rnd.uniform(*TREE_REACH), h * rnd.uniform(*TREE_RISE)
+        ex, ey = math.cos(a) * rx * reach, math.sin(a) * ry * reach
+        long = math.hypot(math.hypot(ex, ey), rise)
+        lean = math.degrees(math.atan2(math.hypot(ex, ey), rise))
         parts.append(
             {
-                **_cyl(
-                    "枝",
-                    (math.cos(a) * reach / 2, math.sin(a) * reach / 2, trunk * rnd.uniform(0.85, 1.05)),
-                    (r, r, reach * 1.2),
-                    "Z",
-                    "木",
-                ),
-                "tilt": [math.cos(a), math.sin(a)],
+                **_cyl("枝", (ex / 2, ey / 2, fork + rise / 2), (1.1 * r, 1.1 * r, long), "Z", "樹皮"),
+                "taper": 0.45,
+                "tilt": [round(math.cos(a), 4), round(math.sin(a), 4), round(lean, 1)],
             }
         )
-    crown = h - trunk * 0.75
-    middle = trunk * 0.75 + crown * 0.5
-    rx, ry, rz = w / 2, d / 2, crown / 2
-    # A core that closes the crown (no sky through its middle), then clusters over its shell, overlapping, the
-    # lower ones a little smaller (a crown is fuller on top and in the light).
-    parts.append(_leaves((0, 0, middle), (rx * 1.3, ry * 1.3, rz * 1.3), rnd))
-    clusters = 20 + rnd.randrange(8)
-    for i in range(clusters):
-        a = (i * 2.39996 + rnd.uniform(-0.3, 0.3)) % (2 * math.pi)  # golden angle: spread evenly round
-        up = rnd.uniform(-0.6, 0.95)
-        out = math.sqrt(max(0.0, 1 - up * up)) * rnd.uniform(0.55, 0.8)
-        k = rnd.uniform(0.38, 0.55) * (0.85 if up < 0 else 1.0)
-        parts.append(
-            _leaves((math.cos(a) * out * rx, math.sin(a) * out * ry, middle + up * rz * 0.7), (rx * k * 2, ry * k * 2, rz * k * 1.6), rnd)
-        )
+        # Leaves about the bough's end: one on it, one past it, one to each side.
+        parts.append(cluster(ex * 0.8, ey * 0.8, fork + rise * 0.95, 0.9))
+        parts.append(cluster(ex * 1.25, ey * 1.25, fork + rise * 1.1, 1.0))
+        for side in (-1.0, 1.0):
+            b = a + side * rnd.uniform(0.4, 0.7)
+            out = reach * rnd.uniform(0.9, 1.2)
+            parts.append(cluster(math.cos(b) * rx * out, math.sin(b) * ry * out, fork + rise * rnd.uniform(1.0, 1.5), 0.85))
+    # …and over the top, about the leader.
+    top = fork + h * 0.34
+    parts.append(cluster(0, 0, top + h * 0.08, 1.0))
+    for i in range(4):
+        a = turn + 1.0 + i * math.pi / 2 + rnd.uniform(-0.3, 0.3)
+        out = rnd.uniform(0.3, 0.45)
+        parts.append(cluster(math.cos(a) * rx * out, math.sin(a) * ry * out, top + h * rnd.uniform(-0.04, 0.08), 0.95))
+    return parts
+
+
+def bush(w, d, h, rnd) -> list[Part]:
+    """A shrub: a few lumpy clusters of leaves standing on the ground, the taller ones in its middle."""
+    parts = [_leaves((0, 0, h * 0.4), (w * 0.7, d * 0.7, h * 0.8), rnd)]
+    turn = rnd.uniform(0.0, 2 * math.pi)
+    for i in range(5):
+        a = turn + i * 2.39996
+        tall = h * rnd.uniform(0.55, 0.8)
+        parts.append(_leaves((math.cos(a) * w * 0.24, math.sin(a) * d * 0.24, tall / 2), (w * 0.52, d * 0.52, tall), rnd))
+    parts.append(_leaves((0, 0, h * 0.72), (w * 0.5, d * 0.5, h * 0.56), rnd))
     return parts
 
 
@@ -751,6 +785,7 @@ BUILDERS = {
     "fence": fence,
     "wall": wall,
     "pole": pole,
+    "bush": bush,
     "tree": tree,
     "door": door,
     "tv": tv,

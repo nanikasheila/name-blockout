@@ -738,6 +738,7 @@ def test_develop_from_above_roof_white_windows_dark_lines_black(tmp_path):
     same; its concrete roof's top in the light is white, its glass front dark; where the lawn meets the paving the
     lot has a line; and no line is a pale hair."""
     import bpy
+    import numpy as np
 
     from name_blockout.blender.picture import load
     from name_blockout.camera import fit_camera
@@ -769,11 +770,13 @@ def test_develop_from_above_roof_white_windows_dark_lines_black(tmp_path):
         return round(y * 2), round(x * 2)  # the instruction's pixels (150 dpi) → the picture's (300 dpi)
 
     tone = load(tmp_path / "案" / "panel1" / r["take"] / "トーン.png")
-    roof, glass = at((-4.5, -0.5, 3.3)), at((0.0, -0.05, 1.5))
+    roof = at((-4.5, -0.5, 3.3))
     assert 0 <= roof[0] < tone.shape[0] and 0 <= roof[1] < tone.shape[1], roof
     assert tone[roof][3] > 0.99 and tone[roof][:3].min() > 0.99, tone[roof]  # コンクリート 0.1 − the top's 0.15: white
-    # A dark pane that mirrors what is before it (the lawn's tone here), not a solid black.
-    assert 0.3 < tone[glass][:3].max() < 0.6, tone[glass]
+    # A dark pane that mirrors what is before it (the lawn's tone here), not a solid black; across it the sky's
+    # slanting streaks, left white (a pane in the light, near enough for a streak to show a pen wide).
+    pane = np.array([tone[at((x / 10.0, -0.05, z / 10.0))][0] for x in range(-27, 28) for z in range(6, 25)])
+    assert 0.3 < np.median(pane) < 0.7 and 0.01 < (pane > 0.9).mean() < 0.3, (np.median(pane), (pane > 0.9).mean())
     # The lot's two materials keep their own tones (a lawn's, paving's: the top of a ground is not made lighter),
     # and are told apart by a line.
     bpy.ops.wm.open_mainfile(filepath=str(tmp_path / "blockout" / "panel1" / r["take"] / "scene.blend"))
@@ -890,20 +893,38 @@ def test_develop_a_town_round_the_place_and_a_tree_by_its_shade(tmp_path):
     box = (slice(min(ys), max(ys) + 1), slice(min(xs), max(xs) + 1))
     assert alpha[box].max() < 0.05, alpha[box].max()
     # Its leaves in clumps: the lit tone (草 0.5), the shade (0.7), and black in the gaps between the clumps.
-    assert {round(float(v), 2) for v in tone[crown][..., 0].ravel()} >= {0.5, 0.3, 0.0}
+    wider = (slice(max(0, y - 30), y + 31), slice(max(0, x - 30), x + 31))
+    assert {round(float(v), 2) for v in tone[wider][..., 0].ravel()} >= {0.5, 0.3, 0.0}
     assert bpy.data.objects["tree_crown"].get("nb_leaves") and bpy.data.objects["NB_town_trees"].get("nb_leaves")
     # (Far off, in foregrounds, a leaf's black comes up toward the tones: none of it up to 3 foregrounds, half the
     # way from 8 on.)
     from name_blockout.blender.develop import leaf_softer
 
     assert [round(float(v), 3) for v in leaf_softer(np.array([5.0, 30.0, 55.0, 200.0]), 10.0)] == [0.0, 0.0, 0.25, 0.5]
+    # Its leaves in tufts of small leaves over those masses (leafmarks.py), each leaf with its shade under it:
+    # white on a white mass, elsewhere in the light 0.45 dense, the shade under a leaf there 0.65 at the most; in
+    # the shade the shade's tone (0.7), one in three 0.2 lighter, the shade under a leaf black; deep in the shade
+    # side 0.15 deeper than the shade (0.85). The black lies in the crevices between a crown's lumps and under them.
+    assert {round(float(v), 2) for v in tone[wider][..., 0].ravel()} >= {1.0, 0.55, 0.5, 0.35, 0.3, 0.15, 0.0}
+    said = next(c["leafTufts"] for c in json.loads((work / "check.json").read_text(encoding="utf-8"))["checks"] if "leafTufts" in c)
+    assert said["tufts"] > 20 and said["white"] < said["tufts"], said
+    # The crown is not pushed about for it: the scene's meshes are as they were built.
+    assert not bpy.data.objects["tree_crown"].modifiers and not bpy.data.objects["NB_town_trees"].modifiers
+    # The town's trees have trunks of bark (no board's grain on them), spreading at their foot.
+    assert list(bpy.data.objects["NB_town_trees"]["nb_place_materials"]) == ["草", "樹皮"]
+    assert {p.material_index for p in bpy.data.objects["NB_town_trees"].data.polygons} == {0, 1}
     assert {round(v.value) for v in bpy.data.objects["tree_crown"].data.attributes["nb_leaf"].data} == {0, 1}  # not the planter
     # The street before the lot (its middle on y = −17, 5 m wide): a road's tone, a white line 0.6 m in from its
     # edge, and no line drawn where it lies on the ground.
     y, x = at((0.0, -17.0, -0.05))
-    assert abs(tone[y, x, 0] - 0.65) < 0.01 and alpha[y - 3 : y + 4, x - 3 : x + 4].max() < 0.05, tone[y, x]
+    # (Asphalt 0.46: tone 0.54, its grain's dots deeper.)
+    road = np.median(tone[y - 6 : y + 7, x - 6 : x + 7, 0])
+    assert 0.5 < road < 0.6 and alpha[y - 3 : y + 4, x - 3 : x + 4].max() < 0.05, road
     y, x = at((0.0, -15.1, -0.05))
     assert tone[y - 3 : y + 4, x - 3 : x + 4, 0].max() > 0.95 and tone[y - 3 : y + 4, x - 3 : x + 4, 0].min() < 0.7
+    # Near the eye the road is not one flat tone: a grain of dots on it (0.2 deeper), over less of it than is bare.
+    in_light = tone[..., 0][(load(takes / "影.png")[..., 3] <= 0.3) & (tone[..., 3] > 0.5)]
+    assert 1000 < (np.abs(in_light - 0.34) < 0.01).sum() < (np.abs(in_light - 0.54) < 0.01).sum()
     # The tree's shadow lies on the lawn: a cast shadow (影), deeper than the lawn's own shade (0.4 + 0.25); a
     # side turned from the sun is in its own shade (陰), no deeper (the block's wall: 白壁 0.3).
     shade = load(takes / "影.png")[..., 3] > 0.3
@@ -922,6 +943,25 @@ def test_develop_a_town_round_the_place_and_a_tree_by_its_shade(tmp_path):
     assert list(bpy.data.objects["tree_crown"]["nb_natural_slots"]) == [True, False]
     y, x = at((-8.7, -8.7, 0.9))
     assert alpha[y - 4 : y + 5, x - 4 : x + 5].max() > 0.9
+    # Where it meets the lawn the lawn is a little darker (足もとの暗がり): in the light round its foot, the
+    # lawn's tone (0.25) 10% deeper over a little of it, the most of it its own tone.
+    y, x = at((-8.0, -8.0, 0.0))
+    foot = (slice(y - 45, y + 46), slice(x - 60, x + 61))
+    lawn = tone[foot][..., 0][~shade[foot]]
+    own, deeper = ((np.abs(lawn - v) < 0.01).sum() for v in (0.75, 0.65))
+    assert own > 10 * deeper > 0, (own, deeper)
+    # The air between thins what is far off: nothing up to 30 m, 0.6 of the density from 90 m on…
+    from name_blockout.blender.develop import air
+
+    assert [round(float(v), 3) for v in air(np.array([10.0, 30.0, 60.0, 90.0, 500.0]))] == [0.0, 0.0, 0.3, 0.6, 0.6]
+    # …and nothing up to 1.5 foregrounds: what the picture is of keeps its tones (a house 45 m off, seen from 40 m).
+    assert [round(float(v), 3) for v in air(np.array([45.0, 60.0, 90.0, 120.0]), 40.0)] == [0.0, 0.0, 0.3, 0.6]
+    # A standing thing's face takes a veil of tone from the air (a far wall is not paper white); the ground does not.
+    from name_blockout.blender.develop import AIR_VEIL, air_veil
+
+    veil = air_veil(np.array([10.0, 60.0, 90.0, 500.0, 500.0]), np.array([True, True, True, True, False]))
+    assert [round(float(v), 3) for v in veil] == [0.0, round(AIR_VEIL / 2, 3), AIR_VEIL, AIR_VEIL, 0.0]
+    assert 0.1 <= AIR_VEIL <= 0.3
     # The lot lies on the ground round it and casts no shadow of its own: no strip of shade along its edge, where
     # the town's ground begins (the town stands on that ground, just under the lot).
     assert around["levelM"] == -0.05 and {h["centreM"][2] for h in around["houses"]} == {-0.05}
@@ -942,19 +982,27 @@ def test_develop_a_town_round_the_place_and_a_tree_by_its_shade(tmp_path):
     ]
     assert seen
     inked = toned = 0
+    town = np.zeros(alpha.shape, dtype=bool)
     for h in seen:
         corners = [at((x, y, z)) for x, y in rect(h) for z in (0.0, h["sizeM"][2])]
         area = (
             slice(max(0, min(c[0] for c in corners)), min(alpha.shape[0], max(c[0] for c in corners) + 1)),
             slice(max(0, min(c[1] for c in corners)), min(alpha.shape[1], max(c[1] for c in corners) + 1)),
         )
+        town[area] = True
         inked += int((alpha[area] > 0.5).sum())
         toned += int(((tone[area][..., 3] > 0.5) & (tone[area][..., :3].max(axis=-1) < 0.8)).sum())
     assert inked > 50 and toned > 200, (inked, toned)
     # Their tiled roofs show their tiles: joints darker than the tiles (瓦 0.35 + 0.45) in the light, over a part of
-    # the roofs only (most of a roof stays its tone).
-    joints = ~shade & (np.abs(tone[..., 0] - 0.2) < 0.01) & (tone[..., 3] > 0.5)
-    tiles = ~shade & (np.abs(tone[..., 0] - 0.65) < 0.01) & (tone[..., 3] > 0.5)
+    # the roofs only (most of a roof stays its tone). The air between thins both by the same share, so a joint is
+    # told by how much denser it is than the tile 3 px beside it (0.8 / 0.35).
+    dense = 1.0 - tone[..., 0]
+    lit = town & ~shade & (tone[..., 3] > 0.5)
+    tiles = lit & (dense > 0.17) & (dense < 0.36)
+    joints = np.zeros_like(tiles)
+    for axis, by in ((0, 3), (0, -3), (1, 3), (1, -3)):
+        beside, tile = np.roll(dense, by, axis=axis), np.roll(tiles, by, axis=axis)
+        joints |= lit & tile & (np.abs(dense / np.maximum(beside, 0.01) - 0.8 / 0.35) < 0.08)
     assert joints.sum() > 300 and joints.sum() < tiles.sum(), (joints.sum(), tiles.sum())
     # A wire between two poles is drawn: a black hair where it hangs (the lowest of them, the telephone cable, along
     # its sag).
@@ -971,6 +1019,76 @@ def test_develop_a_town_round_the_place_and_a_tree_by_its_shade(tmp_path):
             if 3 <= y < alpha.shape[0] - 3 and 3 <= x < alpha.shape[1] - 3:
                 drawn += int(tone[y - 3 : y + 4, x - 3 : x + 4, :3].min() < 0.3)
     assert drawn, around["wires"]
+    # A house's and a car's small parts are made near the camera only (the lines' pass pays for every edge).
+    import bmesh
+
+    from name_blockout.blender.scene import _town_car, _town_house
+
+    for make, item in ((_town_house, around["houses"][0]), (_town_car, around["cars"][0])):
+        sizes = []
+        for detail in (True, False):
+            bm = bmesh.new()
+            make(bm, item, detail)
+            sizes.append(len(bm.faces))
+            bm.free()
+        assert sizes[0] > sizes[1] > 20, sizes
+    # Wood's wear is its grain: a material of its own, lit by its tone to the camera and by its lit tone to a mirror.
+    from name_blockout.blender.develop import _worn
+
+    wood = _worn("test_wood", 0.55, 0.3, 120.0, 0.0, True, 30.0)
+    kinds = {n.bl_idname for n in wood.node_tree.nodes}
+    assert {"ShaderNodeEmission", "ShaderNodeLightPath", "ShaderNodeTexNoise", "ShaderNodeCameraData"} <= kinds
+    assert "ShaderNodeTexVoronoi" not in kinds  # (no dots on wood)
+    assert "ShaderNodeTexVoronoi" in {n.bl_idname for n in _worn("test_road", 0.42, 0.42, 120.0, 0.2, False, 30.0).node_tree.nodes}
+    # Bark's wear is streaks running up it (a noise stretched along z), no board's rows and no dots.
+    from name_blockout.blender.develop import BARK, BARK_LONG, WORN
+
+    bark = _worn("test_bark", 0.4, 0.4, 120.0, 0.0, False, 30.0, True)
+    noises = [n for n in bark.node_tree.nodes if n.bl_idname == "ShaderNodeTexNoise"]
+    assert BARK == "樹皮" and BARK in WORN and BARK_LONG > 3.0
+    assert len(noises) == 1 and noises[0].noise_dimensions == "3D" and noises[0].inputs["Vector"].is_linked
+    assert "ShaderNodeTexVoronoi" not in {n.bl_idname for n in bark.node_tree.nodes}
+    # …and its roundness: denser where it turns from the eye.
+    assert "ShaderNodeLayerWeight" in {n.bl_idname for n in bark.node_tree.nodes}
+    # The light falls through leaves in flecks: the holes run along the sun's rays (a noise in the plane the rays
+    # cross), so a ray passes every lump of a crown or none, and a tree's shadow is dappled.
+    from name_blockout.blender.develop import LEAF_HOLE_OVER, LEAF_UNDER, _across, _white_matte, leaf_black
+
+    toward = np.array((-0.707, -0.418, 0.570))
+    a, b = (np.array(v) for v in _across(toward))
+    assert abs(a @ b) < 1e-6 and abs(a @ toward) < 1e-3 and abs(b @ toward) < 1e-3
+    assert abs(np.linalg.norm(a) - 1.0) < 1e-6 and abs(np.linalg.norm(b) - 1.0) < 1e-6
+    matte = _white_matte(tuple(toward)).node_tree.nodes
+    flat = [n for n in matte if n.bl_idname == "ShaderNodeTexNoise" and n.noise_dimensions == "2D"]
+    dots = [n for n in matte if n.bl_idname == "ShaderNodeVectorMath" and n.operation == "DOT_PRODUCT"]
+    assert len(flat) == 1 and len(dots) == 2 and 0.5 < LEAF_HOLE_OVER < 0.6
+    assert {tuple(round(v, 4) for v in n.inputs[1].default_value) for n in dots} == {tuple(a.round(4)), tuple(b.round(4))}
+    assert all(n.noise_dimensions == "3D" for n in _white_matte().node_tree.nodes if n.bl_idname == "ShaderNodeTexNoise")
+    # A crown's lumps are black on their undersides (and in the gaps between clumps, wider in the shade).
+    leaves = np.array([True, True, True, True, False])
+    lit = np.array([True, True, False, False, False])
+    black = leaf_black(leaves, lit, np.array([0.9, 0.9, 0.9, 0.33, 0.1]), np.array([False, True, False, False, True]))
+    assert black.tolist() == [False, True, False, False, False] and -0.6 < LEAF_UNDER < 0.0
+    black = leaf_black(leaves, lit, np.array([0.9, 0.9, 0.9, 0.2, 0.1]), np.array([False] * 5))
+    assert black.tolist() == [False, False, False, True, False]
+    # A bush, a hedge lets no light through: the flecks are a tree's (the things under 2 m tall are bushes).
+    from name_blockout.blender.scene import DAPPLE_FROM_M, mark_leaves
+
+    bm = bmesh.new()
+    bmesh.ops.create_cube(bm, size=1.0)
+    mesh = bpy.data.meshes.new("a_lump")
+    bm.to_mesh(mesh)
+    bm.free()
+    lump = bpy.data.objects.new("a_lump", mesh)
+    mark_leaves(lump, [True, True, True, False, False, False])
+    assert [d.value for d in mesh.attributes["nb_dapple"].data] == [1.0] * 3 + [0.0] * 3 and DAPPLE_FROM_M == 2.0
+    mark_leaves(lump, dapple=False)
+    assert [d.value for d in mesh.attributes["nb_dapple"].data] == [0.0] * 6
+    assert [d.value for d in mesh.attributes["nb_leaf"].data] == [1.0] * 6
+    assert {round(d.value) for d in bpy.data.objects["NB_town_trees"].data.attributes["nb_dapple"].data} == {0, 1}
+    hedges = bpy.data.objects.get("NB_town_hedges")
+    assert hedges is None or {d.value for d in hedges.data.attributes["nb_dapple"].data} == {0.0}
+    assert "nb_dapple" in {n.attribute_name for n in matte if n.bl_idname == "ShaderNodeAttribute"}
 
 
 @needs_blender
@@ -1056,12 +1174,14 @@ def test_develop_a_street_of_the_town_laid_over_the_places_lawn(tmp_path):
     takes = tmp_path / "案" / "panel1" / r["take"]
     tone, alpha = load(takes / "トーン.png"), load(takes / "線画.png")[..., 3]
     y, x = at((-6.0, -10.0, 0.0))
-    assert abs(tone[y, x, 0] - 0.65) < 0.01, tone[y, x]  # the road on the lawn
+    assert abs(tone[y, x, 0] - 0.54) < 0.01, tone[y, x]  # the road on the lawn (アスファルト 0.46, flat: laid on the picture)
     assert alpha[y - 12 : y + 13, x - 12 : x + 13].max() < 0.05  # no blades on it
     y, x = at((-6.0, -4.0, 0.0))
     assert abs(tone[y, x, 0] - 0.75) < 0.01 and alpha[y - 12 : y + 13, x - 12 : x + 13].max() > 0.9  # the lawn beside it
     y, x = at((6.0, -10.0, 0.0))
-    assert min(abs(tone[y, x, 0] - v) for v in (0.9, 0.4)) < 0.01, tone[y, x]  # the place's paving stays (in the light or a shadow)
+    # The place's paving stays (in the light or a shadow; its grain's dots apart).
+    paving = sorted(float(v) for v in tone[y - 4 : y + 5, x - 4 : x + 5, 0].ravel())[40]
+    assert 0.85 < paving < 0.92 or 0.35 < paving < 0.42, paving  # (敷石 0.1, its shadow 0.6)
     # The white line 0.6 m in from the street's edge (y −7.5), on the lawn's side only.
     y, x = at((-6.0, -8.1, 0.0))
     assert tone[y - 3 : y + 4, x - 3 : x + 4, 0].max() > 0.95 and tone[y - 3 : y + 4, x - 3 : x + 4, 0].min() < 0.7

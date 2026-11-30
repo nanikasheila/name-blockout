@@ -9,6 +9,7 @@ from pathlib import Path
 from name_blockout.camera import fit_camera
 from name_blockout.far import (
     FAR_M,
+    FRONT_NEARER,
     NEAR_M,
     band_of,
     far_layers,
@@ -53,8 +54,14 @@ def test_same_seed_same_layer():
     span = view_azimuths(cam)
     assert skyline(cam, {"seed": 4}, span) == skyline(cam, {"seed": 4}, span)
     assert skyline(cam, {"seed": 4}, span) != skyline(cam, {"seed": 5}, span)
-    ridge = mountains(cam, {"seed": 1, "heightM": [100, 300]}, span)["ridge"]
+    made = mountains(cam, {"seed": 1, "heightM": [100, 300], "distanceM": 5000}, span)
+    ridge, front = made["ridge"], made["front"]
     assert all(100 <= p[2] <= 300 for p in ridge)
+    # Before it a lower ridge, nearer: no higher in the picture than the ridge's middle height, and not flat.
+    off = [math.hypot(p[0] - cam.position[0], p[1] - cam.position[1]) for p in front]
+    assert all(abs(d - 5000 * FRONT_NEARER) < 1.0 for d in off)
+    high = [p[2] / d for p, d in zip(front, off)]
+    assert 0.25 * 200 / 5000 < min(high) < max(high) < 0.85 * 200 / 5000 and max(high) > 1.3 * min(high)
     # Each piece of the skyline is about as far as asked.
     for box in skyline(cam, {"seed": 4, "distanceM": 500}, span)["boxes"]:
         d = math.hypot(box["centreM"][0] - cam.position[0], box["centreM"][1] - cam.position[1])

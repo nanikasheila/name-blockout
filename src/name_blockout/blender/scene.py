@@ -318,26 +318,39 @@ def add_skyline(layer: dict, coll, material):
 
 
 def add_mountains(layer: dict, coll, material):
-    """The ridge as one strip from the ground up to it; only its outline is drawn (silhouette)."""
+    """The ridge, and the lower one before it, each as one strip from the ground up to it; only their outlines are
+    drawn (silhouette)."""
     bm = bmesh.new()
-    top = [bm.verts.new(tuple(p)) for p in layer["ridge"]]
-    foot = [bm.verts.new((p[0], p[1], 0.0)) for p in layer["ridge"]]
-    for i in range(len(top) - 1):
-        bm.faces.new((foot[i], foot[i + 1], top[i + 1], top[i]))
+    for ridge in (layer["ridge"], layer.get("front") or []):
+        top = [bm.verts.new(tuple(p)) for p in ridge]
+        foot = [bm.verts.new((p[0], p[1], 0.0)) for p in ridge]
+        for i in range(len(top) - 1):
+            bm.faces.new((foot[i], foot[i + 1], top[i + 1], top[i]))
     return _mesh_object(PREFIX + "mountains", bm, coll, material)
 
 
-def add_trees(layer: dict, coll, material):
-    """The trees in one mesh: a short trunk, and a crown of a few lumpy balls (broadleaf) or a cone (conifer); the
-    crowns' faces marked so only their outlines are drawn."""
+#: A tree's trunk spreads to twice as wide over this much at its foot (m: the root flare).
+TREE_ROOT_M = 0.3
+
+
+def add_trees(layer: dict, coll, material, trunk_slot: int = 0):
+    """The trees in one mesh: a short trunk spreading into its roots at its foot, and a crown of a few lumpy balls
+    (broadleaf) or a cone (conifer); the crowns' faces marked so only their outlines are drawn. The trunks' faces
+    are of the slot `trunk_slot`."""
     bm = bmesh.new()
     crown_faces = set()
     for t in layer["trees"]:
         h, r = t["heightM"], t["radiusM"]
         x, y, z = t["centreM"]
         trunk = h * {"conifer": 0.18, "bush": 0.05}.get(t.get("form"), 0.3)
+        wood = set(bm.faces)
         stem = bmesh.ops.create_cone(bm, cap_ends=True, segments=6, radius1=r * 0.1, radius2=r * 0.08, depth=trunk)
         bmesh.ops.translate(bm, vec=(x, y, z + trunk / 2), verts=stem["verts"])
+        if trunk > 3 * TREE_ROOT_M:
+            foot = bmesh.ops.create_cone(bm, cap_ends=True, segments=6, radius1=r * 0.2, radius2=r * 0.1, depth=TREE_ROOT_M)
+            bmesh.ops.translate(bm, vec=(x, y, z + TREE_ROOT_M / 2), verts=foot["verts"])
+        for face in set(bm.faces) - wood:
+            face.material_index = trunk_slot
         before = set(bm.faces)
         if t.get("form") == "conifer":
             made = bmesh.ops.create_cone(bm, cap_ends=True, segments=8, radius1=r, radius2=0.0, depth=h - trunk)
@@ -423,6 +436,20 @@ TOWN_SLOTS = ("白壁", "コンクリート", "木", "瓦", "トタン", "ガラ
 #: A town house: its eaves' overhang, and a window's depth before its wall.
 TOWN_EAVE_M = 0.5
 TOWN_WINDOW_OUT_M = 0.04
+#: A window's frame round its glass (m wide), and how far a curtain is drawn across from each side (a share of the
+#: window's half; one of these for each window).
+TOWN_FRAME_M = 0.05
+TOWN_CURTAINS = (0.0, 0.0, 0.3, 0.45, 0.6, 1.0)
+#: A pitched roof's edge is this thick at the eaves (m), a gutter this wide and high along each eave with a
+#: downpipe this wide; the ridge's tiles this wide and this high over the roof.
+TOWN_EAVE_THICK_M = 0.12
+TOWN_GUTTER_M = 0.1
+TOWN_PIPE_M = 0.07
+TOWN_RIDGE_M = (0.26, 0.1)
+#: A house's and a car's small parts (window frames, curtains, gutters and downpipes, a meter's box; round wheels,
+#: lamps, mirrors, number plates) are made within this distance of the camera (m): farther off they are under a
+#: pen's finest line on the paper, and the lines' pass takes memory for every edge of the town.
+TOWN_DETAIL_M = 60.0
 #: A lower roof (下屋) rises this much for each metre it runs up to the upper storey's wall, to this at most.
 TOWN_LOWER_PITCH = 0.4
 TOWN_LOWER_RISE_M = 0.9
@@ -527,34 +554,52 @@ def _town_roof(bm, kind: str, along_x: bool, centre, half, z0: float, rise: floa
         points = [p(-a, -b, z0), p(a, -b, z0), p(a, b, z0), p(-a, b, z0), p(-r, 0.0, top), p(r, 0.0, top)]
         faces = ((0, 1, 2, 3), (0, 1, 5, 4), (2, 3, 4, 5), (1, 2, 5), (3, 0, 4))
     else:
+        r = a
         points = [p(-a, -b, z0), p(-a, b, z0), p(-a, 0.0, top), p(a, -b, z0), p(a, b, z0), p(a, 0.0, top)]
         faces = ((0, 2, 1), (3, 4, 5), (0, 1, 4, 3), (1, 2, 5, 4), (2, 0, 3, 5))
     _hull(bm, points, faces, slot, to_world)
+    # The ridge's tiles (棟): a low bar along the ridge.
+    wide, high = TOWN_RIDGE_M
+    ends = p(-r, -wide / 2, top - 0.03), p(r, wide / 2, top + high)
+    _solid(bm, tuple(map(min, *ends)), tuple(map(max, *ends)), slot, to_world)
 
 
-def _town_windows(bm, slot: int, to_world):
+def _town_windows(bm, slot: int, to_world, frame: int | None = None, curtain: int | None = None):
     """A function setting a window on a wall of a box (`box`: its centre's x and y, its width and depth): `face` is
     front, back, left or right, `at` along the wall from its middle. A wide one is a sliding window (引き違い): two
-    panes with the frame's upright between them."""
+    panes with the frame's upright between them. With `frame` (a slot) the glass sits in a frame of it; with
+    `curtain` (a slot) and `drawn` (a share of the window's half), a curtain is drawn that far in from each side."""
     out = TOWN_WINDOW_OUT_M
 
-    def window(box, face: str, at: float, wide: float, z0: float, z1: float, slot: int = slot) -> None:
+    def window(box, face: str, at: float, wide: float, z0: float, z1: float, slot: int = slot, drawn: float = 0.0) -> None:
         ox, oy, bw, bd = box
+
+        def put(p0: float, p1: float, q0: float, q1: float, deep: float, of: int) -> None:
+            """A slab on the wall: from p0 to p1 along it, from q0 to q1 up it, `deep` out of it."""
+            if face == "front":
+                _solid(bm, (ox + p0, oy - bd / 2 - deep, q0), (ox + p1, oy - bd / 2, q1), of, to_world)
+            elif face == "back":
+                _solid(bm, (ox + p0, oy + bd / 2, q0), (ox + p1, oy + bd / 2 + deep, q1), of, to_world)
+            elif face == "left":
+                _solid(bm, (ox - bw / 2 - deep, oy + p0, q0), (ox - bw / 2, oy + p1, q1), of, to_world)
+            else:
+                _solid(bm, (ox + bw / 2, oy + p0, q0), (ox + bw / 2 + deep, oy + p1, q1), of, to_world)
+
+        if frame is not None:
+            edge = TOWN_FRAME_M
+            put(at - wide / 2 - edge, at + wide / 2 + edge, z0 - edge, z1 + edge, out * 0.6, frame)
         panes = [(at - wide / 2, at + wide / 2)] if wide < 1.3 else [(at - wide / 2, at - 0.03), (at + 0.03, at + wide / 2)]
         for p0, p1 in panes:
-            if face == "front":
-                _solid(bm, (ox + p0, oy - bd / 2 - out, z0), (ox + p1, oy - bd / 2, z1), slot, to_world)
-            elif face == "back":
-                _solid(bm, (ox + p0, oy + bd / 2, z0), (ox + p1, oy + bd / 2 + out, z1), slot, to_world)
-            elif face == "left":
-                _solid(bm, (ox - bw / 2 - out, oy + p0, z0), (ox - bw / 2, oy + p1, z1), slot, to_world)
-            else:
-                _solid(bm, (ox + bw / 2, oy + p0, z0), (ox + bw / 2 + out, oy + p1, z1), slot, to_world)
+            put(p0, p1, z0, z1, out, slot)
+        if curtain is not None and drawn > 0.0:
+            across = wide / 2 * min(drawn, 1.0)
+            put(at - wide / 2, at - wide / 2 + across, z0, z1, out + 0.004, curtain)
+            put(at + wide / 2 - across, at + wide / 2, z0, z1, out + 0.004, curtain)
 
     return window
 
 
-def _town_house(bm, house: dict) -> None:
+def _town_house(bm, house: dict, detail: bool = True) -> None:
     """One house of a town (town.py) into `bm`, as a Japanese house reads from across the street and from above:
     walls on a footing; a gable, hipped or flat roof with eaves; where the upper storey stands on a part of the
     ground floor, lower roofs (下屋) over the rest; wide sliding windows to the front (to the floor on the ground
@@ -571,7 +616,9 @@ def _town_house(bm, house: dict) -> None:
     z0, z1 = TOWN_FOOTING_M, TOWN_FOOTING_M + TOWN_STOREY_M
     e = TOWN_EAVE_M
     rng = random.Random(house["seed"])
-    window = _town_windows(bm, glass, to_world)
+    # (What was added to a house later is of a second run of numbers, so the houses stay the houses they were.)
+    more = random.Random(house["seed"] + 7919)
+    window = _town_windows(bm, glass, to_world, frame=metal if detail else None, curtain=TOWN_SLOTS.index("白壁") if detail else None)
     ground = (0.0, 0.0, w, d)
     upper = house.get("upper") if floors == 2 else None
     if upper:
@@ -606,6 +653,26 @@ def _town_house(bm, house: dict) -> None:
         _solid(bm, (-w / 2 - 0.25, -d / 2 - 0.25, eaves), (w / 2 + 0.25, d / 2 + 0.25, h), top, to_world)
     else:
         _town_roof(bm, house["roof"], house["ridge"] == "along", (ox, oy), (bw / 2 + e, bd / 2 + e), eaves, h - eaves, top, to_world)
+        # The roof's edge has its thickness; a gutter runs along each eave, and a downpipe from it down a wall's
+        # corner (to the ground, or to the lower roof under an upper storey).
+        a, b = bw / 2 + e, bd / 2 + e
+        _solid(bm, (ox - a, oy - b, eaves - TOWN_EAVE_THICK_M), (ox + a, oy + b, eaves), wall, to_world)
+        g, pipe = TOWN_GUTTER_M, TOWN_PIPE_M
+        g0, g1 = eaves - TOWN_EAVE_THICK_M - 0.02, eaves - TOWN_EAVE_THICK_M - 0.02 + g
+        foot = z1 if upper else 0.05
+        if detail and (house["roof"] == "hip" or house["ridge"] == "along"):
+            for v0, v1 in ((oy - b - g, oy - b), (oy + b, oy + b + g)):
+                _solid(bm, (ox - a, v0, g0), (ox + a, v1, g1), metal, to_world)
+            px = ox - bw / 2 + 0.15
+            _solid(bm, (px - pipe / 2, oy - bd / 2 - pipe, foot), (px + pipe / 2, oy - bd / 2, g0), metal, to_world)
+            _solid(bm, (px - pipe / 2, oy - b, g0 - pipe), (px + pipe / 2, oy - bd / 2, g0), metal, to_world)
+        if detail and (house["roof"] == "hip" or house["ridge"] != "along"):
+            for u0, u1 in ((ox - a - g, ox - a), (ox + a, ox + a + g)):
+                _solid(bm, (u0, oy - b, g0), (u1, oy + b, g1), metal, to_world)
+            if house["roof"] != "hip":
+                py = oy - bd / 2 + 0.15
+                _solid(bm, (ox - bw / 2 - pipe, py - pipe / 2, foot), (ox - bw / 2, py + pipe / 2, g0), metal, to_world)
+                _solid(bm, (ox - a, py - pipe / 2, g0 - pipe), (ox - bw / 2, py + pipe / 2, g0), metal, to_world)
 
     # The ground floor's front: the door under its porch roof, on its step; windows to the floor, a shutter box over each.
     door = house.get("doorM", 0.0)
@@ -617,8 +684,8 @@ def _town_house(bm, house: dict) -> None:
         at = -w / 2 + (i + 0.5) * w / n
         if abs(at - door) < 1.5 or rng.random() < 0.2:
             continue
-        window(ground, "front", at, 1.7, z0 + 0.05, z0 + 2.05)
-        _solid(bm, (at - 0.9, -d / 2 - 0.1, z0 + 2.07), (at + 0.9, -d / 2, z0 + 2.3), metal, to_world)
+        window(ground, "front", at, 1.7, z0 + 0.05, z0 + 2.05, drawn=more.choice(TOWN_CURTAINS))
+        _solid(bm, (at - 0.9, -d / 2 - 0.1, z0 + 2.12), (at + 0.9, -d / 2, z0 + 2.32), metal, to_world)
 
     def storey(box, level: float, front: bool) -> None:
         """A storey's windows to the back and the sides (and, with `front`, sill-high ones to the front)."""
@@ -630,12 +697,18 @@ def _town_house(bm, house: dict) -> None:
                 if face == "front" and balcony and abs(ox + at - balcony["atM"]) < balcony["wM"] / 2 + 0.9:
                     continue
                 if rng.random() < 0.75:
-                    window(box, face, at, 1.7, level + 0.9, level + 2.0)
+                    window(box, face, at, 1.7, level + 0.9, level + 2.0, drawn=more.choice(TOWN_CURTAINS))
                 elif face == "back":
                     window(box, face, at, 0.6, level + 1.4, level + 2.0)
         for face in ("left", "right"):
-            if rng.random() < 0.6:
-                window(box, face, rng.uniform(-bd / 4, bd / 4), 0.7, level + 1.0, level + 1.9)
+            first = rng.uniform(-bd / 4, bd / 4) if rng.random() < 0.6 else None
+            if first is not None:
+                window(box, face, first, 0.7, level + 1.0, level + 1.9)
+            # (A street often runs along a house's side: a second, wider window on most side walls, toward the
+            # wall's other end.)
+            if more.random() < 0.7:
+                at = (-1 if (first or 0.0) > 0.0 else 1) * bd * 0.33
+                window(box, face, at, 1.2, level + 0.9, level + 2.0, drawn=more.choice(TOWN_CURTAINS))
 
     balcony = house.get("balcony") if floors == 2 else None
     storey(ground, z0, front=False)
@@ -644,7 +717,7 @@ def _town_house(bm, house: dict) -> None:
     if balcony:
         # A balcony before the upper storey: its floor, its three low walls (open above), the window behind it.
         at, across, front = balcony["atM"], balcony["wM"], oy - bd / 2
-        window(top_box, "front", at - ox, 1.7, z1 + 0.05, z1 + 2.0)
+        window(top_box, "front", at - ox, 1.7, z1 + 0.05, z1 + 2.0, drawn=more.choice(TOWN_CURTAINS))
         x0, x1, out = at - across / 2, at + across / 2, front - 1.0
         _solid(bm, (x0, out, z1 - 0.12), (x1, front, z1), wall, to_world)
         _solid(bm, (x0, out, z1), (x1, out + 0.08, z1 + 1.05), wall, to_world)
@@ -656,9 +729,16 @@ def _town_house(bm, house: dict) -> None:
         _solid(
             bm, (min(s * w / 2, s * (w / 2 + 0.32)), y - 0.4, 0.05), (max(s * w / 2, s * (w / 2 + 0.32)), y + 0.4, 0.65), metal, to_world
         )
+    # The electricity meter's box on a side wall, toward the front.
+    s = more.choice((-1, 1))
+    y = -d / 2 + more.uniform(0.6, 1.4)
+    if detail:
+        _solid(
+            bm, (min(s * w / 2, s * (w / 2 + 0.12)), y - 0.16, 1.1), (max(s * w / 2, s * (w / 2 + 0.12)), y + 0.16, 1.55), metal, to_world
+        )
 
 
-def _town_flats(bm, house: dict) -> None:
+def _town_flats(bm, house: dict, detail: bool = True) -> None:
     """A block of flats of a town into `bm`: a flat-roofed block; along its front a balcony on every upper floor
     (a low wall, a partition between each two flats) and each flat's window to the floor; along its back the open
     corridor with each flat's door, and the stairs at one end; a penthouse for the stairs on the roof."""
@@ -667,7 +747,10 @@ def _town_flats(bm, house: dict) -> None:
     wall, glass, wood, concrete = (TOWN_SLOTS.index(n) for n in (house["wall"], "ガラス", "木", "コンクリート"))
     floors, units = house["floors"], house["units"]
     roof = TOWN_FOOTING_M + floors * TOWN_STOREY_M
-    window = _town_windows(bm, glass, to_world)
+    more = random.Random(house["seed"] + 7919)
+    window = _town_windows(
+        bm, glass, to_world, frame=TOWN_SLOTS.index("金属") if detail else None, curtain=TOWN_SLOTS.index("白壁") if detail else None
+    )
     box = (0.0, 0.0, w, d)
     _solid(bm, (-w / 2, -d / 2, 0.0), (w / 2, d / 2, roof), wall, to_world)
     _solid(bm, (-w / 2 - 0.1, -d / 2 - 0.1, roof), (w / 2 + 0.1, d / 2 + 0.1, h), concrete, to_world)
@@ -679,7 +762,7 @@ def _town_flats(bm, house: dict) -> None:
         z = TOWN_FOOTING_M + f * TOWN_STOREY_M
         for k in range(units):
             at = -w / 2 + (k + 0.5) * each
-            window(box, "front", at - each * 0.2, 1.7, z + 0.05, z + 2.0)
+            window(box, "front", at - each * 0.2, 1.7, z + 0.05, z + 2.0, drawn=more.choice(TOWN_CURTAINS))
             if each > 4.6:
                 window(box, "front", at + each * 0.25, 0.9, z + 0.9, z + 2.0)
             _solid(bm, (at - 0.42, d / 2, z), (at + 0.42, d / 2 + TOWN_WINDOW_OUT_M, z + 2.0), wood, to_world)
@@ -696,26 +779,87 @@ def _town_flats(bm, house: dict) -> None:
         _solid(bm, (-w / 2, back + 1.17, z), (w / 2, back + 1.25, z + 1.1), wall, to_world)
 
 
-def _town_car(bm, car: dict) -> None:
-    """A parked car of a town into `bm` (its nose to its front): a body, a cabin with a band of glass round it,
-    four wheels. Enough to read as a car in the middle distance."""
+#: How far a car's windscreen and its rear window lean in to its roof (m), by its kind; a wheel's radius and its
+#: hub's, and the corners a wheel is made of.
+CAR_LEAN_M = {"kei": (0.3, 0.1), "compact": (0.45, 0.22), "minivan": (0.5, 0.1), "sedan": (0.55, 0.5)}
+CAR_WHEEL_M = (0.3, 0.17)
+CAR_WHEEL_CORNERS = 12
+
+
+def _town_car(bm, car: dict, detail: bool = True) -> None:
+    """A parked car of a town into `bm` (its nose to its front): a body; a cabin of glass leaning in to its roof,
+    a pillar between the doors on each side; round wheels with their hubs; lamps, number plates and door mirrors.
+    Enough to read as a car across a street."""
     to_world = _frame(car["centreM"], car["front"])
     w, long, h = car["sizeM"]
-    paint, glass, tyre = (TOWN_SLOTS.index(n) for n in (car["paint"], "ガラス", "黒い塗装"))
+    paint, glass, tyre, metal, white = (TOWN_SLOTS.index(n) for n in (car["paint"], "ガラス", "黒い塗装", "金属", "白壁"))
     hood, tail = {"kei": (0.55, 0.05), "compact": (0.9, 0.15), "minivan": (0.8, 0.05), "sedan": (1.2, 0.9)}[car["kind"]]
     belt = 0.2 + (h - 0.2) * 0.5  # the body's top: the windows' sill
     _solid(bm, (-w / 2, -long / 2, 0.2), (w / 2, long / 2, belt), paint, to_world)
     c0, c1 = -long / 2 + hood, long / 2 - tail
-    _solid(bm, (-w / 2 + 0.06, c0, belt), (w / 2 - 0.06, c1, h), paint, to_world)
-    g0, g1 = belt + 0.05, h - 0.12
-    _solid(bm, (-w / 2 + 0.14, c0 - 0.02, g0), (w / 2 - 0.14, c0, g1), glass, to_world)
-    _solid(bm, (-w / 2 + 0.14, c1, g0), (w / 2 - 0.14, c1 + 0.02, g1), glass, to_world)
+    lean0, lean1 = CAR_LEAN_M[car["kind"]]
+    r0, r1 = c0 + lean0, c1 - lean1  # the roof's ends
+    low, high, top = w / 2 - 0.06, w / 2 - 0.15, h - 0.07
+    box = ((0, 3, 2, 1), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7))
+    cabin = [
+        (-low, c0, belt),
+        (low, c0, belt),
+        (low, c1, belt),
+        (-low, c1, belt),
+        (-high, r0, top),
+        (high, r0, top),
+        (high, r1, top),
+        (-high, r1, top),
+    ]
+    _hull(bm, cabin, box, glass, to_world)
+    _solid(bm, (-high - 0.02, r0 - 0.04, top), (high + 0.02, r1 + 0.04, h), paint, to_world)
+    middle = (r0 + r1) / 2
     for sx in (-1, 1):
-        x0, x1 = sorted((sx * (w / 2 - 0.06), sx * (w / 2 - 0.04)))
-        _solid(bm, (x0, c0 + 0.15, g0), (x1, c1 - 0.15, g1), glass, to_world)
+        # The pillar between the doors, leaning in with the glass; the door mirror at the windscreen's foot.
+        a, b = sx * (low + 0.01), sx * (high + 0.01)
+        pillar = [(a, middle - 0.05, belt), (a, middle + 0.05, belt), (b, middle + 0.05, top), (b, middle - 0.05, top)]
+        pillar += [(x - sx * 0.05, y, z) for x, y, z in pillar]
+        _hull(bm, pillar, ((0, 1, 2, 3), (4, 7, 6, 5), (0, 4, 5, 1), (1, 5, 6, 2), (2, 6, 7, 3), (3, 7, 4, 0)), paint, to_world)
+        if not detail:
+            # Far off: a wheel is a block.
+            for y in (-long / 2 + 0.75, long / 2 - 0.7):
+                x0, x1 = sorted((sx * (w / 2 - 0.2), sx * (w / 2 + 0.01)))
+                _solid(bm, (x0, y - 0.28, 0.0), (x1, y + 0.28, 0.5), tyre, to_world)
+            continue
+        x0, x1 = sorted((sx * (w / 2 - 0.02), sx * (w / 2 + 0.14)))
+        _solid(bm, (x0, c0 + 0.05, belt), (x1, c0 + 0.17, belt + 0.11), paint, to_world)
+        # Lamps at the nose and the tail.
+        x0, x1 = sorted((sx * (w / 2 - 0.36), sx * (w / 2 - 0.06)))
+        _solid(bm, (x0, -long / 2 - 0.012, belt - 0.24), (x1, -long / 2, belt - 0.1), metal, to_world)
+        _solid(bm, (x0, long / 2, belt - 0.24), (x1, long / 2 + 0.012, belt - 0.1), glass, to_world)
         for y in (-long / 2 + 0.75, long / 2 - 0.7):
-            x0, x1 = sorted((sx * (w / 2 - 0.2), sx * (w / 2 + 0.01)))
-            _solid(bm, (x0, y - 0.28, 0.0), (x1, y + 0.28, 0.5), tyre, to_world)
+            for radius, inner, outer, slot in (
+                (CAR_WHEEL_M[0], w / 2 - 0.2, w / 2 + 0.01, tyre),
+                (CAR_WHEEL_M[1], w / 2 - 0.05, w / 2 + 0.02, metal),
+            ):
+                rings = [
+                    [
+                        bm.verts.new(
+                            to_world(
+                                sx * x,
+                                y + radius * math.cos(2 * math.pi * k / CAR_WHEEL_CORNERS),
+                                CAR_WHEEL_M[0] + radius * math.sin(2 * math.pi * k / CAR_WHEEL_CORNERS),
+                            )
+                        )
+                        for k in range(CAR_WHEEL_CORNERS)
+                    ]
+                    for x in (inner, outer)
+                ]
+                for k in range(CAR_WHEEL_CORNERS):
+                    n = (k + 1) % CAR_WHEEL_CORNERS
+                    bm.faces.new((rings[0][k], rings[0][n], rings[1][n], rings[1][k])).material_index = slot
+                for ring in rings:
+                    bm.faces.new(ring).material_index = slot
+    if not detail:
+        return
+    # The number plates.
+    _solid(bm, (-0.17, -long / 2 - 0.012, 0.3), (0.17, -long / 2, 0.47), white, to_world)
+    _solid(bm, (-0.17, long / 2, 0.42), (0.17, long / 2 + 0.012, 0.59), white, to_world)
 
 
 def _town_wall(bm, item: dict, thick: float, slot: int = 0) -> None:
@@ -877,6 +1021,9 @@ def add_surroundings(made: dict, points, camera_at, grounds=(), level: float = 0
     material = tone_material("proxy_middle", lift=TONE_LIFT["middle"])
     out = []
 
+    def near(item: dict) -> bool:
+        return math.dist(item["centreM"][:2], camera_at[:2]) < TOWN_DETAIL_M
+
     def made_of(name: str, bm, slots) -> None:
         bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
         obj = _mesh_object(PREFIX + name, bm, coll, material)
@@ -899,7 +1046,7 @@ def add_surroundings(made: dict, points, camera_at, grounds=(), level: float = 0
     if kept["houses"]:
         bm = bmesh.new()
         for house in kept["houses"]:
-            (_town_flats if house.get("kind") == "flats" else _town_house)(bm, house)
+            (_town_flats if house.get("kind") == "flats" else _town_house)(bm, house, near(house))
         made_of("town_houses", bm, TOWN_SLOTS)
     if kept["walls"] or kept["posts"]:
         bm = bmesh.new()
@@ -912,7 +1059,7 @@ def add_surroundings(made: dict, points, camera_at, grounds=(), level: float = 0
     if kept["cars"]:
         bm = bmesh.new()
         for car in kept["cars"]:
-            _town_car(bm, car)
+            _town_car(bm, car, near(car))
         made_of("town_cars", bm, TOWN_SLOTS)
     if kept["poles"]:
         bm = bmesh.new()
@@ -931,9 +1078,10 @@ def add_surroundings(made: dict, points, camera_at, grounds=(), level: float = 0
         out[-1]["nb_noshadow"] = True
         out[-1]["nb_hairline"] = True
     if kept["trees"]:
-        obj = add_trees({"trees": kept["trees"]}, coll, material)
+        obj = add_trees({"trees": kept["trees"]}, coll, material, trunk_slot=1)
         obj.name = PREFIX + "town_trees"
-        obj["nb_place_materials"] = ["草"]
+        obj.data.materials.append(material)
+        obj["nb_place_materials"] = ["草", "樹皮"]
         out.append(obj)
     if kept["hedges"]:
         bm = bmesh.new()
@@ -942,7 +1090,7 @@ def add_surroundings(made: dict, points, camera_at, grounds=(), level: float = 0
             _town_hedge(bm, hedge, HEDGE_THICK_M, rng)
         made_of("town_hedges", bm, ("草",))
         mark_foliage(out[-1])
-        mark_leaves(out[-1])
+        mark_leaves(out[-1], dapple=False)
         out[-1]["nb_natural"] = True
     for obj in out:
         obj["nb_band"] = "middle"
@@ -1014,7 +1162,8 @@ def _part_mesh(part: dict) -> bmesh.types.BMesh:
     sx, sy, sz = part["s"]
     kind = part.get("shape", "box")
     if kind == "cylinder":
-        bmesh.ops.create_cone(bm, cap_ends=True, segments=24, radius1=0.5, radius2=0.5, depth=1.0)
+        # (`taper`: its far end this share as wide: a trunk, a bough.)
+        bmesh.ops.create_cone(bm, cap_ends=True, segments=24, radius1=0.5, radius2=0.5 * float(part.get("taper", 1.0)), depth=1.0)
         turn = {"X": Matrix.Rotation(math.pi / 2, 4, "Y"), "Y": Matrix.Rotation(math.pi / 2, 4, "X")}.get(part.get("axis", "Z"))
         if turn is not None:
             bmesh.ops.transform(bm, matrix=turn, verts=bm.verts)
@@ -1043,9 +1192,10 @@ def _part_mesh(part: dict) -> bmesh.types.BMesh:
         bmesh.ops.create_cube(bm, size=1.0)
     bmesh.ops.scale(bm, vec=(sx, sy, sz), verts=bm.verts)
     if part.get("tilt"):
-        # A bough: leaning out from the trunk toward `tilt`.
-        tx, ty = part["tilt"]
-        bmesh.ops.transform(bm, matrix=Matrix.Rotation(math.radians(50), 4, Vector((-ty, tx, 0.0))), verts=bm.verts)
+        # A bough: leaning out from the trunk toward `tilt` (by its third number, degrees from upright; 50
+        # without one).
+        tx, ty, *lean = part["tilt"]
+        bmesh.ops.transform(bm, matrix=Matrix.Rotation(math.radians(lean[0] if lean else 50.0), 4, Vector((-ty, tx, 0.0))), verts=bm.verts)
     bmesh.ops.translate(bm, vec=tuple(part["c"]), verts=bm.verts)
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
     return bm
@@ -1074,7 +1224,7 @@ def add_shape(obj: dict, camera_at, coll, material):
             piece["nb_material"] = part["material"]
             if part["material"] in FOLIAGE and part.get("shape") == "sphere":
                 mark_foliage(piece)
-                mark_leaves(piece)
+                mark_leaves(piece, dapple=p["sizeM"][2] >= DAPPLE_FROM_M)
         out.append(piece)
     if any(piece.get("nb_foliage") for piece in out):
         # A tree, a bush: the whole thing (its trunk and boughs too) is a natural thing, told by its shade.
@@ -1230,12 +1380,21 @@ def mark_foliage(obj, faces=None) -> None:
     obj["nb_foliage"] = True
 
 
-def mark_leaves(obj, faces=None) -> None:
+#: A plant lower than this (m) lets no light through: a bush, a clipped hedge is dense, and the sun falls in flecks
+#: only through a tree's crown.
+DAPPLE_FROM_M = 2.0
+
+
+def mark_leaves(obj, faces=None, dapple: bool = True) -> None:
     """The faces that are leaves (a crown, a hedge, a bush: all, or those `faces` says), in the face attribute
-    nb_leaf: the light breaks on them into clumps and falls through them in flecks (develop.py)."""
+    nb_leaf: the light breaks on them into clumps (develop.py). In nb_dapple, whether the light falls through
+    them in flecks (`dapple`: a tree's crown; not a bush, not a hedge)."""
     mesh = obj.data
+    marks = [bool(f) for f in faces] if faces is not None else [True] * len(mesh.polygons)
     attr = mesh.attributes.get("nb_leaf") or mesh.attributes.new("nb_leaf", "FLOAT", "FACE")
-    attr.data.foreach_set("value", [1.0 if f else 0.0 for f in faces] if faces is not None else [1.0] * len(mesh.polygons))
+    attr.data.foreach_set("value", [1.0 if f else 0.0 for f in marks])
+    thin = mesh.attributes.get("nb_dapple") or mesh.attributes.new("nb_dapple", "FLOAT", "FACE")
+    thin.data.foreach_set("value", [1.0 if f and dapple else 0.0 for f in marks])
     obj["nb_leaves"] = True
 
 

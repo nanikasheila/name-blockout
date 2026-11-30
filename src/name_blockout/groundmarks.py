@@ -20,7 +20,7 @@ KIND_CODES = {"草": 0.25, "土": 0.5}
 CELL_M = 0.1
 #: A mark to about every GAP_MM × GAP_MM of the paper (mm), at most (KEEP). (Measured on a target picture: a lawn
 #: in the light shows a third of its paper inked, 0.33; its tone gives 0.25 of that, its blades the rest.)
-GAP_MM = 0.62
+GAP_MM = 0.4
 #: The share of cells that carry a mark where the cells are widest (the rest stay empty: a lawn's marks are not
 #: a pattern); a quarter of it where they are narrowest.
 KEEP = 0.9
@@ -28,16 +28,30 @@ KEEP = 0.9
 NEAR_SPOT = 0.2
 #: A tuft's height (m), and what it may show as on the paper (mm): smaller, the marks end.
 BLADE_M = (0.2, 0.3)
-BLADE_MM = (0.3, 0.7)
-#: A tuft's blades, side by side (from one point they would make an arrowhead): where each stands (across, in
-#: tuft heights), how far it leans (degrees from upright) and its share of the tuft's height. A tuft has one to
-#: three of them (the middle one first).
+BLADE_MM = (0.25, 0.5)
+#: A tuft's blades, side by side (from one point they would make an arrowhead): one to BLADES_MOST of them, each
+#: standing up to BLADE_ASIDE of the tuft's height to either side, leaning up to BLADE_LEAN degrees from upright
+#: (outward the farther aside, LEAN_JITTER either way) and BLADE_SHARE of the tuft's height tall; the first one
+#: full height. No two tufts alike: one sign laid all over reads as a wallpaper, not as grass.
 #: Beyond the foreground the marks thin out: at n times its distance, 1/n**THIN as many to the paper.
 THIN = 1.0
+#: A lawn's marks stand in patches, and between the patches the lawn is bare: patches this wide (m); the share of
+#: the marks from a noise's lowest (below 0: none) to its highest. (Two evaluators who knew nothing of the
+#: picture, of marks spread evenly, and of marks from 0.2 to 1.6 of them: "one sign laid all over like a
+#: wallpaper", "a stamp every 3–4 mm".)
+PATCH_M = 2.5
+PATCH = (-1.2, 3.0)
 #: …and shrink: a tuft's most on the paper (BLADE_MM's larger) is 1/n**SHRINK of it there. (Slower than things
 #: shrink: at twice the foreground a tuft half as tall is a dot, and a lawn of dots reads as gravel.)
 SHRINK = 0.5
-BLADES = ((0.0, 2.0, 1.0), (-0.4, -14.0, 0.6), (0.38, 12.0, 0.75))
+#: (r23–r28, tufts of up to four blades, 0.7 mm tall at the most, one to every 0.62 mm, in patches from none to
+#: three times as many: every round "the same ハ-shaped stamp, a symbol". Now one or two short blades, leaning
+#: more, two and a half times as many to the paper: a hatching of short strokes, as a pen
+#: draws a lawn, not a sign for grass.)
+BLADES_MOST = 2
+BLADE_ASIDE = 0.5
+BLADE_LEAN = 35.0
+BLADE_SHARE = (0.45, 0.9)
 LEAN_JITTER = 8.0
 #: A dot of soil: as wide as this many pen widths; this many to a mark, within a blade's height of each other.
 DOT_WIDTHS = 1.3
@@ -55,6 +69,16 @@ def _hash(*ints: np.ndarray, salt: int) -> np.ndarray:
             h *= np.uint64(0xBF58476D1CE4E5B9)
             h ^= h >> np.uint64(31)
     return (h >> np.uint64(11)).astype(np.float64) / float(1 << 53)
+
+
+def _patches(u: np.ndarray, v: np.ndarray) -> np.ndarray:
+    """A number in 0–1 changing smoothly over the plane (about one up and down to a unit), fixed to the place."""
+    iu, iv = np.floor(u).astype(np.int64), np.floor(v).astype(np.int64)
+    fu, fv = u - iu, v - iv
+    fu, fv = fu * fu * (3.0 - 2.0 * fu), fv * fv * (3.0 - 2.0 * fv)
+    a, b = _hash(iu, iv, salt=7), _hash(iu + 1, iv, salt=7)
+    c, d = _hash(iu, iv + 1, salt=7), _hash(iu + 1, iv + 1, salt=7)
+    return (a + (b - a) * fu) * (1.0 - fv) + (c + (d - c) * fu) * fv
 
 
 def spots(
@@ -98,7 +122,9 @@ def spots(
         ix, iy = np.floor(x / size).astype(np.int64), np.floor(y / size).astype(np.int64)
         # A cell is up to twice as wide as its marks' gap asks (the grid doubles): the wider, the more of its
         # cells carry a mark, so the marks are as dense on the paper all over (no step where the grid doubles).
-        kept = _hash(level, ix, iy, salt=1) < KEEP * (size / np.maximum(need, 1e-6)) ** 2 / 4.0 / farther**THIN
+        # A lawn is not even: thick in patches and thin in others (PATCH_M wide), the same patches from any camera.
+        thick = np.maximum(PATCH[0] + (PATCH[1] - PATCH[0]) * _patches(x / PATCH_M, y / PATCH_M), 0.0)
+        kept = _hash(level, ix, iy, salt=1) < KEEP * thick * (size / np.maximum(need, 1e-6)) ** 2 / 4.0 / farther**THIN
         # The cell's spot, and each pixel's distance from it.
         sx = (ix + 0.15 + 0.7 * _hash(level, ix, iy, salt=2)) * size
         sy = (iy + 0.15 + 0.7 * _hash(level, ix, iy, salt=3)) * size
@@ -179,7 +205,7 @@ def _stamp(ink: np.ndarray, cx: float, cy: float, radius: float) -> None:
 
 def draw(marks: list[dict], on: np.ndarray, px_per_mm: float, pen_mm: float) -> np.ndarray:
     """The marks as ink (0–1) on a picture the size of `on` (the pixels that show a ground to mark): each tuft
-    three strokes of the finest pen side by side, upward from its spot; each mark of soil a few dots a pen's width
+    a few strokes of the finest pen side by side, upward from its spot; each mark of soil a few dots a pen's width
     across. A mark that would run over anything else (a thing standing by its spot, a path's edge) is left out:
     a mark is not to be mistaken for a part of a thing."""
     ink = np.zeros(on.shape, dtype=np.float32)
@@ -205,9 +231,12 @@ def draw(marks: list[dict], on: np.ndarray, px_per_mm: float, pen_mm: float) -> 
                 d = tall_px * (0.3 + 0.7 * float(_hash(*key, salt=20 + i)))
                 stamps.append((cx + d * math.cos(a), cy + 0.4 * d * math.sin(a), radius * DOT_WIDTHS))
         else:
-            blades = BLADES[: 1 + min(len(BLADES) - 1, int(len(BLADES) * float(_hash(*key, salt=5))))]
-            for i, (aside, lean, share) in enumerate(blades):
-                lean += LEAN_JITTER * (2.0 * float(_hash(*key, salt=30 + i)) - 1.0)
+            for i in range(1 + min(BLADES_MOST - 1, int(BLADES_MOST * float(_hash(*key, salt=5))))):
+                aside, share = 0.0, 1.0
+                if i:
+                    aside = BLADE_ASIDE * (2.0 * float(_hash(*key, salt=40 + i)) - 1.0)
+                    share = BLADE_SHARE[0] + (BLADE_SHARE[1] - BLADE_SHARE[0]) * float(_hash(*key, salt=50 + i))
+                lean = BLADE_LEAN * aside / BLADE_ASIDE + LEAN_JITTER * (2.0 * float(_hash(*key, salt=30 + i)) - 1.0)
                 dx, dy = math.sin(math.radians(lean)), -math.cos(math.radians(lean))
                 steps = max(2, int(tall_px * share * 2))
                 for s in range(steps + 1):
