@@ -344,6 +344,10 @@ LEAF_HIGH = 0.85
 #: In the shade (about a third of a crown's surface), and in the light (a quarter).
 LEAF_GAP = 0.36
 LEAF_GAP_LIT = 0.3
+#: Far leaves are softer: from this many foregrounds off to this many, their white goes to a light tone and their
+#: black to a dark one (LEAF_FAR_SOFTER from white and from black: 30% and 70%, the lit leaves' tone between).
+LEAF_FAR = (3.0, 8.0)
+LEAF_FAR_SOFTER = 0.3
 #: The clumps' cells are pushed about by a noise this many clumps wide, by up to this share of a clump.
 LEAF_PUSH_WIDE = 1.5
 LEAF_PUSH = 0.8
@@ -783,9 +787,13 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
         leaves = (clumps[..., 3] > 0.5) & (clumps[..., 2] > 0.5) & (tone[..., 3] > 0.5)
         sunny = sun is not None and float((light.get("sun") or {}).get("strength") or 0.0) > 0.0
         in_light = leaves & ~shadow if sunny else np.zeros_like(leaves)
-        tone[in_light & (lit[..., 0] > _srgb(LEAF_HIGH)), :3] = 1.0
-        tone[in_light & (clumps[..., 0] < LEAF_GAP_LIT), :3] = 0.0
-        tone[leaves & ~in_light & (clumps[..., 0] < LEAF_GAP), :3] = 0.0
+        # Far off (in foregrounds: LEAF_FAR) the white and the black come toward the tones, as the air between
+        # softens a far tree: a tree at the end of a street is not the picture's strongest black and white.
+        softer = leaf_softer(distance, line_info["foregroundM"])[..., None]
+        white = in_light & (lit[..., 0] > _srgb(LEAF_HIGH))
+        black = (in_light & (clumps[..., 0] < LEAF_GAP_LIT)) | (leaves & ~in_light & (clumps[..., 0] < LEAF_GAP))
+        tone[..., :3] = np.where(white[..., None], 1.0 - softer, tone[..., :3])
+        tone[..., :3] = np.where(black[..., None], softer, tone[..., :3])
     if sun is not None:
         tone[..., :3] = top_lighter(tone[..., :3], tops & ~shadow & (tone[..., 3] > 0.5))
     tone[..., :3] = np.minimum(tone[..., :3], (1.0 - least_tone)[..., None])
@@ -1017,7 +1025,7 @@ def ground_marks(plan: dict, built: dict, out_dir: Path, distance: np.ndarray, f
     streets = (plan.get("surroundings") or {}).get("streets") or []
     street, line = laid_streets(kind, x, y, streets, street_lines(streets))
     px_per_mm = plan["render"]["dpi"] / 25.4
-    marks = mark_spots(kind, x, y, distance, px_per_mm, TEXTURE_REACH * foreground, street)
+    marks = mark_spots(kind, x, y, distance, px_per_mm, TEXTURE_REACH * foreground, street, near=foreground)
     if not os.environ.get(KEEP_ENV):
         (out_dir / "_spots.exr").unlink(missing_ok=True)
     on = (kind > 0.05) & ~street
@@ -1140,6 +1148,14 @@ def top_lighter(shown: np.ndarray, tops: np.ndarray) -> np.ndarray:
     light = tops & (shown.min(axis=-1) > 1.0 - TOP_KEEPS)
     out[light] = np.minimum(1.0, shown[light] + TOP_LIGHTER)
     return out
+
+
+def leaf_softer(distance: np.ndarray, foreground: float) -> np.ndarray:
+    """How far a leaf's white and black come toward the tones at each pixel's distance (m), as a density: 0 up to
+    LEAF_FAR's first number of foregrounds off, LEAF_FAR_SOFTER from its second on."""
+    first, last = LEAF_FAR
+    off = distance / max(foreground, 1e-6)
+    return (np.clip((off - first) / (last - first), 0.0, 1.0) * LEAF_FAR_SOFTER).astype(np.float32)
 
 
 def texture_reach(distance: np.ndarray, foreground: float) -> np.ndarray:

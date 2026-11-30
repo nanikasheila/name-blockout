@@ -148,7 +148,7 @@ DEFAULT_FLOOR = "白地"
 #: What a ground's faces keep of what they are made of (a place's lot, by the materials its names suggest): a lawn,
 #: bare soil, paving and a road have tones of their own, so the lot reads as a lot (a white ground all over tells
 #: no road from a garden). The rest of a ground stays white (DEFAULT_GROUND).
-GROUND_AS = {"草": "芝", "芝": "芝", "土": "土", "敷石": "敷石", "アスファルト": "アスファルト"}
+GROUND_AS = {"草": "芝", "芝": "芝", "土": "土", "敷石": "敷石", "コンクリート": "敷石", "アスファルト": "アスファルト"}
 
 #: A cast shadow (影: the sun is hidden by something) is this much denser than the material's shadowTone, which is
 #: its shade (陰: a face turned from the sun, lit by the sky), up to CAST_MOST; under a clear sky outdoors only.

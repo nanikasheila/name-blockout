@@ -814,6 +814,7 @@ def test_develop_a_town_round_the_place_and_a_tree_by_its_shade(tmp_path):
     lot (none on it, none before the house), toned and lined as built things; the place's tree (on the lawn before the house) has no outline of
     its own (a natural thing is told by its shade) while the house beside it keeps its lines."""
     import bpy
+    import numpy as np
 
     from name_blockout.blender.picture import load
     from name_blockout.camera import fit_camera
@@ -891,6 +892,11 @@ def test_develop_a_town_round_the_place_and_a_tree_by_its_shade(tmp_path):
     # Its leaves in clumps: the lit tone (草 0.5), the shade (0.7), and black in the gaps between the clumps.
     assert {round(float(v), 2) for v in tone[crown][..., 0].ravel()} >= {0.5, 0.3, 0.0}
     assert bpy.data.objects["tree_crown"].get("nb_leaves") and bpy.data.objects["NB_town_trees"].get("nb_leaves")
+    # (Far off, in foregrounds, a leaf's white and black come toward the tones: none of it up to 3 foregrounds,
+    # 0.3 of the way from 8 on.)
+    from name_blockout.blender.develop import leaf_softer
+
+    assert [round(float(v), 3) for v in leaf_softer(np.array([5.0, 30.0, 55.0, 200.0]), 10.0)] == [0.0, 0.0, 0.15, 0.3]
     assert {round(v.value) for v in bpy.data.objects["tree_crown"].data.attributes["nb_leaf"].data} == {0, 1}  # not the planter
     # The street before the lot (its middle on y = −17, 5 m wide): a road's tone, a white line 0.6 m in from its
     # edge, and no line drawn where it lies on the ground.
@@ -900,8 +906,6 @@ def test_develop_a_town_round_the_place_and_a_tree_by_its_shade(tmp_path):
     assert tone[y - 3 : y + 4, x - 3 : x + 4, 0].max() > 0.95 and tone[y - 3 : y + 4, x - 3 : x + 4, 0].min() < 0.7
     # The tree's shadow lies on the lawn: a cast shadow (影), deeper than the lawn's own shade (0.4 + 0.25); a
     # side turned from the sun is in its own shade (陰), no deeper (the block's wall: 白壁 0.3).
-    import numpy as np
-
     shade = load(takes / "影.png")[..., 3] > 0.3
     assert (shade & (np.abs(tone[..., 0] - 0.35) < 0.01)).sum() > 200
     # The sun falls through the crown in flecks: where the middle of its shadow lies on the ground (at the

@@ -32,6 +32,8 @@ BLADE_MM = (0.3, 0.7)
 #: A tuft's blades, side by side (from one point they would make an arrowhead): where each stands (across, in
 #: tuft heights), how far it leans (degrees from upright) and its share of the tuft's height. A tuft has one to
 #: three of them (the middle one first).
+#: Beyond the foreground the marks thin out: at n times its distance, 1/n**THIN as many to the paper.
+THIN = 1.0
 BLADES = ((0.0, 2.0, 1.0), (-0.4, -14.0, 0.6), (0.38, 12.0, 0.75))
 LEAN_JITTER = 8.0
 #: A dot of soil: as wide as this many pen widths; this many to a mark, within a blade's height of each other.
@@ -60,6 +62,7 @@ def spots(
     px_per_mm: float,
     reach: float,
     skip: np.ndarray | None = None,
+    near: float | None = None,
 ) -> list[dict]:
     """Where the marks stand: for each, its pixel (`px`: across, down), its spot of the ground (`atM`), its
     distance, how many metres a pixel shows there across (`mPerPx`), its kind (草, 土) and its cell's number (for
@@ -67,9 +70,12 @@ def spots(
 
     `kind`: each pixel's ground (KIND_CODES' values; anything else is no ground to mark); `x`, `y`: where on the
     place each pixel's surface lies (m); `distance`: how far off (m); `reach`: marks end there; `skip`: pixels to
-    leave alone (a street of the town laid over the land)."""
+    leave alone (a street of the town laid over the land); `near`: how far off the picture's foreground is (m):
+    farther than that the marks thin out and shrink (THIN, `draw`), so a lawn recedes instead of hanging like a
+    wallpaper (each mark's `farther`: its distance in foregrounds, 1 at the least)."""
     h, w = kind.shape
     out: list[dict] = []
+    farther = np.maximum(distance / near, 1.0) if near else np.ones_like(distance)
     for name, code in KIND_CODES.items():
         on = (np.abs(kind - code) < 0.05) & (distance > 0.0) & (distance <= reach)
         if skip is not None:
@@ -89,7 +95,7 @@ def spots(
         ix, iy = np.floor(x / size).astype(np.int64), np.floor(y / size).astype(np.int64)
         # A cell is up to twice as wide as its marks' gap asks (the grid doubles): the wider, the more of its
         # cells carry a mark, so the marks are as dense on the paper all over (no step where the grid doubles).
-        kept = _hash(level, ix, iy, salt=1) < KEEP * (size / np.maximum(need, 1e-6)) ** 2 / 4.0
+        kept = _hash(level, ix, iy, salt=1) < KEEP * (size / np.maximum(need, 1e-6)) ** 2 / 4.0 / farther**THIN
         # The cell's spot, and each pixel's distance from it.
         sx = (ix + 0.15 + 0.7 * _hash(level, ix, iy, salt=2)) * size
         sy = (iy + 0.15 + 0.7 * _hash(level, ix, iy, salt=3)) * size
@@ -113,6 +119,7 @@ def spots(
                     "atM": (round(float(sx[r, c]), 3), round(float(sy[r, c]), 3)),
                     "distanceM": round(float(distance[r, c]), 2),
                     "mPerPx": per,
+                    "farther": round(float(farther[r, c]), 3),
                     "kind": name,
                     "cell": tuple(int(v) for v in key),
                 }
@@ -184,7 +191,10 @@ def draw(marks: list[dict], on: np.ndarray, px_per_mm: float, pen_mm: float) -> 
         (cx, cy), per, cell = mark["px"], mark["mPerPx"], mark["cell"]
         key = [np.asarray(v) for v in cell]
         tall = BLADE_M[0] + (BLADE_M[1] - BLADE_M[0]) * float(_hash(*key, salt=4))
-        tall_px = min(max(tall / per, BLADE_MM[0] * px_per_mm), BLADE_MM[1] * px_per_mm)
+        # As tall as it shows, at most BLADE_MM's larger in the foreground and less the farther (as things shrink
+        # with distance), never under its smaller.
+        most = max(BLADE_MM[1] / mark.get("farther", 1.0), BLADE_MM[0])
+        tall_px = min(max(tall / per, BLADE_MM[0] * px_per_mm), most * px_per_mm)
         stamps: list[tuple[float, float, float]] = []
         if mark["kind"] == "土":
             for i in range(DOTS):

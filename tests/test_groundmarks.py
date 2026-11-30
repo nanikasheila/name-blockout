@@ -64,6 +64,34 @@ def test_marks_stand_all_over_a_lawn_and_soil_as_dense_near_and_far_and_nowhere_
     assert spots(kind, x, y, distance, PX_PER_MM, 80.0) == spots(kind, x, y, distance, PX_PER_MM, 80.0)
 
 
+def test_marks_thin_out_and_shrink_beyond_the_foreground():
+    """With the foreground's distance given, a lawn recedes: fewer marks to the paper the farther, and shorter
+    ones (never under the smallest); within the foreground nothing changes."""
+    x, y, distance, seen = passes()
+    kind = lawn_soil_paving(x, y, seen)
+    lawn, far, near = lawn_halves(kind, distance)
+    foreground = float(distance[lawn].min())
+    marks = [m for m in spots(kind, x, y, distance, PX_PER_MM, 80.0, near=foreground) if m["kind"] == "草"]
+    at = np.array([m["px"] for m in marks])
+    per_mm2 = [((at[:, 1] >= half.start) & (at[:, 1] < half.stop)).sum() / lawn[half].sum() * PX_PER_MM**2 for half in (far, near)]
+    assert per_mm2[0] < 0.75 * per_mm2[1], per_mm2
+    assert all(m["farther"] >= 1.0 for m in marks) and max(m["farther"] for m in marks) > 1.5
+    # A far mark's ink is less than a near one's (drawn alone, on a ground all its own).
+    on = np.ones_like(seen)
+    h, w = seen.shape
+    inner = [m for m in marks if 40 < m["px"][0] < w - 40 and 40 < m["px"][1] < h - 40]
+    nearest, farthest = min(inner, key=lambda m: m["farther"]), max(inner, key=lambda m: m["farther"])
+    tall = []
+    for m in (nearest, farthest):
+        rows = np.nonzero(draw([dict(m)], on, PX_PER_MM, 0.15).any(axis=1))[0]
+        tall.append((rows.max() - rows.min() + 1) / PX_PER_MM)
+    assert tall[1] < tall[0] <= BLADE_MM[1] + 0.3 and tall[1] >= BLADE_MM[0] * 0.5, tall
+    # Nothing nearer than the foreground: the same marks as without it.
+    assert [m["px"] for m in spots(kind, x, y, distance, PX_PER_MM, 80.0, near=1e6)] == [
+        m["px"] for m in spots(kind, x, y, distance, PX_PER_MM, 80.0)
+    ]
+
+
 def test_marks_end_with_the_texture_and_keep_off_what_is_laid_over_the_ground():
     x, y, distance, seen = passes()
     kind = lawn_soil_paving(x, y, seen)
