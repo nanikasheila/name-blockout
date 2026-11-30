@@ -40,6 +40,8 @@ from ..groundmarks import KIND_CODES, laid_streets
 from ..groundmarks import counts as mark_counts
 from ..groundmarks import draw as draw_marks
 from ..groundmarks import spots as mark_spots
+from ..leafmarks import draw as draw_tufts
+from ..leafmarks import tufts as leaf_tufts
 from ..lines import W_MIN_MM, boundary_lines, tone_floor
 from ..materials import CAST_MOST, DEFAULT, GLASS_MIRROR, GLASS_MIRROR_BASE, LIBRARY, cast_deeper, mirrors, seen
 from ..town import street_lines
@@ -115,18 +117,16 @@ def _emission(name: str, grey: float, mirrored: float | None = None):
 
 
 #: Wear on a made surface, so that it is not one flat grey (evaluators who knew nothing of the pictures: "every
-#: face a flat fill; no telling wood from concrete"). Stains: patches about BLOTCH_M (m) wide, BLOTCH_DEEPER denser.
-#: Grain (砂目): dots over this share of a concrete, paved or asphalt surface, GRAIN_DEEPER denser, a dot's cell at
-#: least GRAIN_PENS of the finest pen on the paper (the cells double with distance, as a screen tone's grain is
-#: as fine all over the paper), up to GRAIN_REACH foregrounds off. Wood: its grain as lines of the finest pen
-#: along a wall's boards, WOOD_PENS pens apart on the paper at the least, WOOD_DEEPER denser, broken along their
-#: length.
-BLOTCH_M = 1.6
-BLOTCH_OVER = 0.57
-BLOTCH_DEEPER = 0.04
-GRAIN = {"コンクリート": 0.1, "敷石": 0.08, "アスファルト": 0.2}
+#: face a flat fill; no telling wood from concrete"). Grain (砂目): dots over this share of a concrete, paved or
+#: asphalt surface, GRAIN_DEEPER denser, a dot's cell at least GRAIN_PENS of the finest pen on the paper (the
+#: cells double with distance, as a screen tone's grain is as fine all over the paper), up to GRAIN_REACH
+#: foregrounds off. Wood: its grain as lines of the finest pen along a wall's boards, WOOD_PENS pens apart on the
+#: paper at the least, WOOD_DEEPER denser, broken along their length. (Stains, patches 1.6 m wide and 4% denser,
+#: were tried and left out: on a near wall they read as pale ovals, "polka dots"; so did a grain of 2.5 pens over
+#: a tenth of a light wall.)
+GRAIN = {"コンクリート": 0.05, "敷石": 0.03, "アスファルト": 0.2}
 GRAIN_CELL_M = 0.006
-GRAIN_PENS = 2.5
+GRAIN_PENS = 1.5
 GRAIN_DEEPER = 0.2
 GRAIN_REACH = 3.0
 WOOD = "木"
@@ -138,8 +138,8 @@ WORN = (*GRAIN, WOOD)
 
 
 def _worn(name: str, density: float, mirrored: float, pen_per_m: float, grain: float, wood: bool, reach: float):
-    """A tone (`density`) with its wear over it: stains, a grain of dots (`grain`: their share of the surface) or
-    wood's grain lines; `mirrored`: the density a mirror shows of it; `reach`: how far off the grain goes (m)."""
+    """A tone (`density`) with its wear over it: a grain of dots (`grain`: their share of the surface) or wood's
+    grain lines; `mirrored`: the density a mirror shows of it; `reach`: how far off the grain goes (m)."""
     mat = bpy.data.materials.get(PREFIX + name) or bpy.data.materials.new(PREFIX + name)
     mat.use_nodes = True
     nodes, links = mat.node_tree.nodes, mat.node_tree.links
@@ -159,12 +159,7 @@ def _worn(name: str, density: float, mirrored: float, pen_per_m: float, grain: f
         level = m("MAXIMUM", m("CEIL", m("LOGARITHM", m("DIVIDE", m("MULTIPLY", pen, pens), least), 2.0)), 0.0)
         return m("MULTIPLY", m("POWER", 2.0, level), least)
 
-    stains = nodes.new("ShaderNodeTexNoise")
-    stains.noise_dimensions = "3D"
-    stains.inputs["Scale"].default_value = 1.0 / BLOTCH_M
-    stains.inputs["Detail"].default_value = 2.0
-    links.new(geo.outputs["Position"], stains.inputs["Vector"])
-    deeper = m("MULTIPLY", m("MULTIPLY", m("GREATER_THAN", stains.outputs["Fac"], BLOTCH_OVER), near), BLOTCH_DEEPER)
+    deeper = 0.0
     if grain > 0.0:
         dots = nodes.new("ShaderNodeTexVoronoi")
         dots.voronoi_dimensions = "3D"
@@ -453,28 +448,27 @@ LEAF_GAP_LIT = 0.3
 #: the trees down a street are 8–9% white and 1–8% black, where a near crown is a third black.)
 LEAF_FAR = (3.0, 8.0)
 LEAF_FAR_SOFTER = 0.5
-#: Within a clump the leaves stand in tufts this wide (m): this share of a leaf's height in its clump is its
-#: height in its tuft, so the gaps' edges and the highlights break up at the size of a tuft (an evaluator who knew
-#: nothing of the picture: "rocks, broccoli" at clumps of 8–16 mm on the paper; a target's tufts are 3–5 mm).
-LEAF_TUFT_M = 0.24
-LEAF_TUFT_SHARE = 0.45
-#: A crown's surface is ruffled by this much (m, out and in) at the size of a tuft, so its outline is leaves, not
-#: a ball's; its mesh is divided until its edges are about half a tuft, RUFFLE_LEVELS times at most, to no more
-#: than RUFFLE_FACES faces an object.
-LEAF_RUFFLE_M = 0.22
-RUFFLE_LEVELS = 3
-RUFFLE_FACES = 600_000
-#: Between a highlight and the leaves' tone: a leaf lit squarer than LEAF_MID is this share of the tone's density.
-#: Deep in the shade side (lower in its clump than LEAF_DEEP) a leaf is this much denser than the shade's tone.
+#: Tufts of leaves over a crown's tones (leafmarks.py): white where the sun is squarely on the tuft's spot (squarer
+#: than LEAF_MID), this share of the leaves' tone where it is in the light less squarely; on the shade side one
+#: tuft in LEAF_SHADE_KEPT, this much lighter than the shade's tone. None in a gap between clumps: the gaps stay
+#: the black between the tufts. Deep in the shade side (lower in its clump than LEAF_DEEP) a leaf is LEAF_DEEPER
+#: denser than the shade's tone. (Tried and left out, r20: a second, finer pattern in the clumps' heights and a
+#: crown's surface pushed in and out by a noise. Evaluators: "a lump of grains, a cauliflower, moth-eaten rims";
+#: and the lines' pass took twice as long over the divided crowns.)
 LEAF_MID = 0.6
 LEAF_MID_SHARE = 0.6
+LEAF_SHADE_KEPT = 0.5
+LEAF_SHADE_LIGHTER = 0.25
 LEAF_DEEP = 0.5
 LEAF_DEEPER = 0.15
-#: The air between: from this many foregrounds off to this many, every tone thins out, to this share of its
-#: density lost at the most (the far band has tones of its own, FAR_TONES). A far house is not as dark as a near
-#: one. (Two evaluators who knew nothing of the pictures, of a target's far houses: "a light grey only".)
-AIR = (1.5, 6.0)
-AIR_MOST = 0.5
+#: A place pass's range (m from the camera each way).
+PLACE_RANGE_M = 2048.0
+#: The air between: from this far off (m) to this far, every tone thins out, to this share of its density lost
+#: at the most (the far band has tones of its own, FAR_TONES). A far house is not as dark as a near one. (In
+#: metres, not in foregrounds: with 1.5–6 foregrounds, a street seen from 10 m lost its road and its houses'
+#: windows 60 m off, "the asphalt is gone, the houses melt into white".)
+AIR_M = (30.0, 200.0)
+AIR_MOST = 0.35
 #: Where a thing meets another (a wall's foot, under the eaves, an inner corner): within CONTACT_M (m) of the other,
 #: where less than CONTACT_UNDER's first share of the sky's half shows, the tone is this much denser, under its
 #: second twice as much (to CAST_MOST at the most): a wall's lowest 0.25 m, and its lowest 0.1 m.
@@ -521,23 +515,9 @@ def _clump_height(nodes, links):
     dome.use_clamp = True
     dome.inputs[0].default_value = 1.0
     links.new(clumps.outputs["Distance"], dome.inputs[1])
-    tufts = nodes.new("ShaderNodeTexVoronoi")
-    tufts.voronoi_dimensions = "3D"
-    tufts.feature = "F1"
-    tufts.inputs["Scale"].default_value = 1.0 / LEAF_TUFT_M
-    tufts.inputs["Randomness"].default_value = 1.0
-    links.new(place.outputs["Position"], tufts.inputs["Vector"])
-    tuft = _math(nodes, links, "SUBTRACT", 1.0, tufts.outputs["Distance"])
-    both = _math(
-        nodes,
-        links,
-        "ADD",
-        _math(nodes, links, "MULTIPLY", dome.outputs[0], 1.0 - LEAF_TUFT_SHARE),
-        _math(nodes, links, "MULTIPLY", _math(nodes, links, "MAXIMUM", tuft, 0.0), LEAF_TUFT_SHARE),
-    )
     height = nodes.new("ShaderNodeMath")
     height.operation = "MULTIPLY"
-    links.new(both, height.inputs[0])
+    links.new(dome.outputs[0], height.inputs[0])
     links.new(leaf.outputs["Fac"], height.inputs[1])
     return height.outputs[0], leaf.outputs["Fac"], place.outputs["Position"]
 
@@ -686,10 +666,10 @@ def _set_materials(built: dict, plan: dict, which: str, ground, foreground: floa
         if m.get("name") in WORN and not m["beta"] and foreground > 0.0:
             kind = m["name"]
             return _worn(
-                f"dev_worn_{kind}_{which}", m[which], m["tone"], pen_per_m, GRAIN.get(kind, 0.0), kind == WOOD, GRAIN_REACH * foreground
+                f"dev_worn_{kind}_{which}", m[which], m[which], pen_per_m, GRAIN.get(kind, 0.0), kind == WOOD, GRAIN_REACH * foreground
             )
         # (A mirror shows the lit world: a pane in the shade is not a mirror of shadows.)
-        return _emission(name, grey(m), grey(m, "tone"))
+        return _emission(name, grey(m))
 
     for ident, objs in list(built["objects"].items()) + [(f"figure:{k}", v) for k, v in built["figures"].items()]:
         m = materials.get(ident) or (FIGURE if ident.startswith("figure:") else None)
@@ -794,7 +774,6 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
     hairlines = [obj for obj in scene.objects if obj.get("nb_hairline") and not obj.hide_render]
     for obj in hairlines:
         obj.hide_render = True
-    ruffled = ruffle_leaves(scene)
     by = 2 if w * h < SUPERSAMPLE_UNDER else 1
     scene.render.resolution_percentage = 100 * by
     layer.material_override = _depths()
@@ -916,6 +895,10 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
     if any(o.get("nb_leaves") for o in scene.objects):
         layer.material_override = _leaf_clumps()
         clumps = _render(out_dir / "_leaves.exr", 1, exact=True)
+        eye = scene.camera.matrix_world.translation
+        layer.material_override = _places(eye)
+        places = (_render(out_dir / "_places.exr", 1, exact=True)[..., :3].astype(np.float64) - 0.5) * 2.0 * PLACE_RANGE_M
+        places += np.array(eye, dtype=np.float64)
     # Where a thing meets another (outdoors: a room's corners are all within reach of one another).
     contact = None
     if light.get("setting", "outdoor") == "outdoor":
@@ -943,6 +926,7 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
         density = 1.0 - tone[cast, :3]
         tone[cast, :3] = 1.0 - np.where(density >= CAST_MOST, density, np.minimum(density + deeper, CAST_MOST))
     leaves = np.zeros(tone.shape[:2], dtype=bool)
+    tufted, leaf_info = np.zeros(tone.shape[:2], dtype=bool), None
     if clumps is not None:
         leaves = (clumps[..., 3] > 0.5) & (clumps[..., 2] > 0.5) & (tone[..., 3] > 0.5)
     if contact is not None:
@@ -962,20 +946,36 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
         # a far tree's darks and leaves its lights: a tree at the end of a street is not the picture's strongest
         # black and white.
         softer = leaf_softer(distance, line_info["foregroundM"])[..., None]
-        white = in_light & (lit[..., 0] > _srgb(LEAF_HIGH))
         black = (in_light & (clumps[..., 0] < LEAF_GAP_LIT)) | (leaves & ~in_light & (clumps[..., 0] < LEAF_GAP))
-        # Between them, two more steps: a leaf turned well to the sun is lighter than the leaves' tone, one deep
-        # in the shade side's clumps denser than the shade's.
-        mid = in_light & ~white & ~black & (lit[..., 0] > _srgb(LEAF_MID))
+        # One step more: a leaf deep in the shade side's clumps is denser than the shade's tone.
         deep = leaves & ~in_light & ~black & (clumps[..., 0] < LEAF_DEEP)
-        tone[..., :3] = np.where(mid[..., None], 1.0 - (1.0 - tone[..., :3]) * LEAF_MID_SHARE, tone[..., :3])
         tone[..., :3] = np.where(deep[..., None], np.maximum(tone[..., :3] - LEAF_DEEPER, 0.0), tone[..., :3])
-        tone[..., :3] = np.where(white[..., None], 1.0, tone[..., :3])
         tone[..., :3] = np.where(black[..., None], softer, tone[..., :3])
+        # The leaves themselves: tufts over those tones, white in the sun, a light tone in the shade, none in the
+        # gaps; at the crown's rim they reach past it.
+        camera = plan["camera"]
+        pixel = camera.get("sensorMm", 36.0) / (camera["lensMm"] * max(plan["render"]["sizePx"]))
+        found = leaf_tufts(leaves, places, distance, distance * pixel, plan["render"]["dpi"] / 25.4)
+        values = []
+        for tuft in found:
+            c, r = tuft["px"]
+            dense = 1.0 - float(tone[r, c, 0])
+            if black[r, c]:
+                values.append(None)
+            elif in_light[r, c]:
+                values.append(0.0 if lit[r, c, 0] > _srgb(LEAF_MID) else (1.0 - float(lit_tones[r, c, 0])) * LEAF_MID_SHARE)
+            elif sum(tuft["cell"]) % round(1.0 / LEAF_SHADE_KEPT) == 0:
+                values.append(max(dense - LEAF_SHADE_LIGHTER, 0.0))
+            else:
+                values.append(None)
+        tufted, tuft_density = draw_tufts(found, values, distance)
+        tone[tufted, :3] = (1.0 - tuft_density[tufted])[:, None]
+        tone[tufted, 3] = 1.0
+        leaf_info = {"tufts": sum(v is not None for v in values), "white": sum(v == 0.0 for v in values)}
     if sun is not None:
         tone[..., :3] = top_lighter(tone[..., :3], tops & ~shadow & (tone[..., 3] > 0.5))
     # The air between the eye and a far thing.
-    thin = np.where(far_band, 0.0, air(distance, line_info["foregroundM"]))
+    thin = np.where(far_band, 0.0, air(distance))
     tone[..., :3] = 1.0 - (1.0 - tone[..., :3]) * (1.0 - thin[..., None])
     tone[..., :3] = np.minimum(tone[..., :3], (1.0 - least_tone)[..., None])
     if cell_ids is not None:
@@ -1004,6 +1004,9 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
         lines[..., 3] *= texture_reach(distance, line_info["foregroundM"])
         black = np.zeros((h, w, 4), dtype=np.float32)
         black[..., 3] = ink[:h, :w] if marks is None else np.maximum(ink[:h, :w], marks)
+        # No line through a tuft of leaves (where it reaches over what stands behind its crown).
+        lines[tufted, 3] = 0.0
+        black[tufted, 3] = 0.0
         lines = _over(black, lines)
         _save(files["線画"], lines)
     files["完成"] = _save(out_dir / "完成.png", _over(white_on_beta(lines, tone, reach), _over(tone, white)))
@@ -1011,12 +1014,13 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
     check["lines"] = line_info
     if mark_info:
         check["groundMarks"] = mark_info
+    if leaf_info:
+        check["leafTufts"] = leaf_info
     if not os.environ.get(KEEP_ENV):
-        for name in ("_lit.png", "_shadow.png", "_depth.exr", "_normal.exr", "_cells.exr", "_leaves.exr", "_contact.exr"):
+        for name in ("_lit.png", "_shadow.png", "_depth.exr", "_normal.exr", "_cells.exr", "_leaves.exr", "_places.exr", "_contact.exr"):
             (out_dir / name).unlink(missing_ok=True)
     if grid is not None:
         grid.hide_render = False
-    smooth_leaves(ruffled)
     return files, check
 
 
@@ -1332,60 +1336,35 @@ def top_lighter(shown: np.ndarray, tops: np.ndarray) -> np.ndarray:
     return out
 
 
-def air(distance: np.ndarray, foreground: float) -> np.ndarray:
-    """The share of its density a tone loses to the air at each pixel's distance (m): none up to AIR's first number
-    of foregrounds off, AIR_MOST from its second on."""
-    first, last = AIR
-    off = distance / max(foreground, 1e-6)
-    return (np.clip((off - first) / (last - first), 0.0, 1.0) * AIR_MOST).astype(np.float32)
+def air(distance: np.ndarray) -> np.ndarray:
+    """The share of its density a tone loses to the air at each pixel's distance (m): none up to AIR_M's first
+    number, AIR_MOST from its second on."""
+    first, last = AIR_M
+    return (np.clip((distance - first) / (last - first), 0.0, 1.0) * AIR_MOST).astype(np.float32)
 
 
-def ruffle_leaves(scene) -> list:
-    """Every crown, hedge and bush (objects marked nb_leaves) with its leaf faces divided to about half a tuft and
-    pushed out and in by a noise fixed to the place (the same tree, the same outline from any camera). Returns the
-    modifiers added, as (object, modifier name), for `smooth_leaves`."""
-    texture = bpy.data.textures.get(PREFIX + "ruffle") or bpy.data.textures.new(PREFIX + "ruffle", "CLOUDS")
-    texture.noise_scale = LEAF_TUFT_M
-    texture.noise_depth = 1
-    added = []
-    for obj in scene.objects:
-        if obj.type != "MESH" or not obj.get("nb_leaves") or obj.hide_render:
-            continue
-        mesh = obj.data
-        marks = mesh.attributes.get("nb_leaf")
-        leaf = [m.value > 0.5 for m in marks.data] if marks else [True] * len(mesh.polygons)
-        faces = [p for p, is_leaf in zip(mesh.polygons, leaf) if is_leaf]
-        if not faces:
-            continue
-        scale = sum(abs(v) for v in obj.matrix_world.to_scale()) / 3.0
-        edge = scale * (sum(p.area for p in faces) / len(faces)) ** 0.5
-        levels = int(min(max(math.ceil(math.log2(max(edge, 1e-6) / (LEAF_TUFT_M / 2.0))), 0), RUFFLE_LEVELS))
-        while levels and len(mesh.polygons) * 4**levels > RUFFLE_FACES:
-            levels -= 1
-        group = obj.vertex_groups.get(PREFIX + "leaf") or obj.vertex_groups.new(name=PREFIX + "leaf")
-        group.add(sorted({v for p in faces for v in p.vertices}), 1.0, "REPLACE")
-        if levels:
-            divide = obj.modifiers.new(PREFIX + "divide", "SUBSURF")
-            divide.subdivision_type = "CATMULL_CLARK" if all(leaf) else "SIMPLE"
-            divide.levels = divide.render_levels = levels
-            added.append((obj, divide.name))
-        push = obj.modifiers.new(PREFIX + "ruffle", "DISPLACE")
-        push.texture = texture
-        push.texture_coords = "GLOBAL"
-        push.direction = "NORMAL"
-        push.mid_level = 0.5
-        push.strength = 2.0 * LEAF_RUFFLE_M / max(scale, 1e-6)
-        push.vertex_group = group.name
-        added.append((obj, push.name))
-    return added
-
-
-def smooth_leaves(added: list) -> None:
-    """Take `ruffle_leaves`' modifiers off again (the scene is the Blockout's too)."""
-    for obj, name in added:
-        modifier = obj.modifiers.get(name)
-        if modifier is not None:
-            obj.modifiers.remove(modifier)
+def _places(camera_at):
+    """A material showing where each surface lies (x, y and z from the camera, as ½ + ½ · offset / PLACE_RANGE_M);
+    to be read back exactly."""
+    mat = bpy.data.materials.get(PREFIX + "places") or bpy.data.materials.new(PREFIX + "places")
+    mat.use_nodes = True
+    nodes, links = mat.node_tree.nodes, mat.node_tree.links
+    nodes.clear()
+    out = nodes.new("ShaderNodeOutputMaterial")
+    geo = nodes.new("ShaderNodeNewGeometry")
+    moved = nodes.new("ShaderNodeVectorMath")
+    moved.operation = "SUBTRACT"
+    moved.inputs[1].default_value = tuple(camera_at)
+    links.new(geo.outputs["Position"], moved.inputs[0])
+    half = nodes.new("ShaderNodeVectorMath")
+    half.operation = "MULTIPLY_ADD"
+    half.inputs[1].default_value = (0.5 / PLACE_RANGE_M,) * 3
+    half.inputs[2].default_value = (0.5, 0.5, 0.5)
+    links.new(moved.outputs["Vector"], half.inputs[0])
+    emit = nodes.new("ShaderNodeEmission")
+    links.new(half.outputs["Vector"], emit.inputs["Color"])
+    links.new(emit.outputs[0], out.inputs[0])
+    return mat
 
 
 def _occlusion():
