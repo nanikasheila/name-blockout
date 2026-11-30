@@ -550,18 +550,21 @@ LEAF_HIGH = 0.85
 #: A leaf surface lower than this in its clump (1 at the clump's middle) lies in the gap between clumps: black.
 #: In the shade (about a third of a crown's surface), and in the light (a quarter).
 LEAF_GAP = 0.25
-LEAF_GAP_LIT = 0.0
+LEAF_GAP_LIT = 0.12
 #: A leaf surface turned down more than this (its normal's z) is the underside of its cluster: black, as a gap is.
 #: A crown is then lumps with a light top and a dark underside, not one mass of leaves. (Two evaluators who knew
 #: nothing of the picture, r25: "chips of one size all over; divide a tree into 5–8 lumps, their undersides 30–40%
 #: denser".)
-LEAF_UNDER = -0.35
+LEAF_UNDER = -0.1
 #: …and so is the crevice between two lumps (where less than this share of the sky's half shows within CONTACT_M:
 #: the contact pass). The black of a crown then lies between its lumps and under them, in masses, and its lumps'
 #: tops are light: until r26 the black lay in the gaps of the clumps' noise (0.3 in the light, 0.36 in the shade:
-#: now none and 0.25), all over the crown alike, with a clump's bump as strong as 1 (now 0.4): "chips of one size
-#: packed all over, black-rimmed; no lumps of light and dark", every round.
-LEAF_CREVICE = 0.85
+#: now 0.12 and 0.25), all over the crown alike, with a clump's bump as strong as 1 (now 0.4): "chips of one size
+#: packed all over, black-rimmed; no lumps of light and dark", every round. (r27, the crevices under 0.85, the
+#: undersides from −0.35 and no gaps in the light: a crown's sunny side 26% white and 11% black where a target's
+#: is 16% and 33%: "white dots all over; the light and dark are not sorted into a light top and a dark underside;
+#: 60–70% darker below and within". With 0.93, −0.1 and 0.12: 17% white and 25% black on a trial tree.)
+LEAF_CREVICE = 0.93
 #: In the light, the shade under a leaf is no denser than this (a tone, not black: the black is the crevices').
 LEAF_SHADE_LIT = 0.65
 #: Far leaves are softer: from this many foregrounds off to this many, the black of their gaps comes up to a tone

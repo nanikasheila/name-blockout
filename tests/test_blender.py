@@ -1060,24 +1060,26 @@ def test_develop_a_town_round_the_place_and_a_tree_by_its_shade(tmp_path):
     leaves = np.array([True, True, True, True, False])
     lit = np.array([True, True, False, False, False])
     black = leaf_black(leaves, lit, np.array([0.9, 0.9, 0.9, 0.33, 0.1]), np.array([False, True, False, False, True]))
-    assert black.tolist() == [False, True, False, False, False] and -0.6 < LEAF_UNDER < -0.2
+    assert black.tolist() == [False, True, False, False, False] and -0.6 < LEAF_UNDER < 0.0
     black = leaf_black(leaves, lit, np.array([0.9, 0.9, 0.9, 0.2, 0.1]), np.array([False] * 5))
     assert black.tolist() == [False, False, False, True, False]
-    # A lump of leaves thinner than 2 m lets no light through (a bush, a hedge): the flecks are a tree's.
-    from name_blockout.blender.scene import DAPPLE_FROM_M, lump_extents, mark_leaves
+    # A bush, a hedge lets no light through: the flecks are a tree's (the things under 2 m tall are bushes).
+    from name_blockout.blender.scene import DAPPLE_FROM_M, mark_leaves
 
     bm = bmesh.new()
-    for at, size in (((0, 0, 0), 3.0), ((10, 0, 0), 1.0)):
-        made = bmesh.ops.create_cube(bm, size=size)
-        bmesh.ops.translate(bm, vec=at, verts=made["verts"])
-    mesh = bpy.data.meshes.new("two_lumps")
+    bmesh.ops.create_cube(bm, size=1.0)
+    mesh = bpy.data.meshes.new("a_lump")
     bm.to_mesh(mesh)
     bm.free()
-    lumps = bpy.data.objects.new("two_lumps", mesh)
-    assert [round(v, 2) for v in lump_extents(mesh, [True] * 12)] == [3.0] * 6 + [1.0] * 6 and DAPPLE_FROM_M == 2.0
-    mark_leaves(lumps)
-    assert [d.value for d in mesh.attributes["nb_dapple"].data] == [1.0] * 6 + [0.0] * 6
-    assert [d.value for d in mesh.attributes["nb_leaf"].data] == [1.0] * 12
+    lump = bpy.data.objects.new("a_lump", mesh)
+    mark_leaves(lump, [True, True, True, False, False, False])
+    assert [d.value for d in mesh.attributes["nb_dapple"].data] == [1.0] * 3 + [0.0] * 3 and DAPPLE_FROM_M == 2.0
+    mark_leaves(lump, dapple=False)
+    assert [d.value for d in mesh.attributes["nb_dapple"].data] == [0.0] * 6
+    assert [d.value for d in mesh.attributes["nb_leaf"].data] == [1.0] * 6
+    assert {round(d.value) for d in bpy.data.objects["NB_town_trees"].data.attributes["nb_dapple"].data} == {0, 1}
+    hedges = bpy.data.objects.get("NB_town_hedges")
+    assert hedges is None or {d.value for d in hedges.data.attributes["nb_dapple"].data} == {0.0}
     assert "nb_dapple" in {n.attribute_name for n in matte if n.bl_idname == "ShaderNodeAttribute"}
 
 

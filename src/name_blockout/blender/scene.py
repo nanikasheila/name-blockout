@@ -1090,7 +1090,7 @@ def add_surroundings(made: dict, points, camera_at, grounds=(), level: float = 0
             _town_hedge(bm, hedge, HEDGE_THICK_M, rng)
         made_of("town_hedges", bm, ("草",))
         mark_foliage(out[-1])
-        mark_leaves(out[-1])
+        mark_leaves(out[-1], dapple=False)
         out[-1]["nb_natural"] = True
     for obj in out:
         obj["nb_band"] = "middle"
@@ -1224,7 +1224,7 @@ def add_shape(obj: dict, camera_at, coll, material):
             piece["nb_material"] = part["material"]
             if part["material"] in FOLIAGE and part.get("shape") == "sphere":
                 mark_foliage(piece)
-                mark_leaves(piece)
+                mark_leaves(piece, dapple=p["sizeM"][2] >= DAPPLE_FROM_M)
         out.append(piece)
     if any(piece.get("nb_foliage") for piece in out):
         # A tree, a bush: the whole thing (its trunk and boughs too) is a natural thing, told by its shade.
@@ -1380,56 +1380,21 @@ def mark_foliage(obj, faces=None) -> None:
     obj["nb_foliage"] = True
 
 
-#: A lump of leaves thinner than this (m: the smallest of its three extents) lets no light through: a bush, a potted
-#: plant, a clipped hedge is dense, and the sun falls in flecks only through a tree's crown. (r26, the light let
-#: through every leaf surface alike: "a small white square on each step" under a potted plant by the stairs.)
+#: A plant lower than this (m) lets no light through: a bush, a clipped hedge is dense, and the sun falls in flecks
+#: only through a tree's crown.
 DAPPLE_FROM_M = 2.0
 
 
-def lump_extents(mesh, faces: list[bool]) -> list[float]:
-    """For each face: the smallest extent (m, in the mesh's own axes) of the lump of marked faces it belongs to
-    (faces joined by their edges); 0 for a face not marked."""
-    bm = bmesh.new()
-    bm.from_mesh(mesh)
-    bm.faces.ensure_lookup_table()
-    out = [0.0] * len(bm.faces)
-    seen = [False] * len(bm.faces)
-    for start in bm.faces:
-        if seen[start.index] or not faces[start.index]:
-            continue
-        seen[start.index] = True
-        lump, queue = [], [start]
-        while queue:
-            face = queue.pop()
-            lump.append(face)
-            for edge in face.edges:
-                for other in edge.link_faces:
-                    if not seen[other.index] and faces[other.index]:
-                        seen[other.index] = True
-                        queue.append(other)
-        low, high = [math.inf] * 3, [-math.inf] * 3
-        for face in lump:
-            for v in face.verts:
-                for i in range(3):
-                    low[i], high[i] = min(low[i], v.co[i]), max(high[i], v.co[i])
-        least = min(h - lo for h, lo in zip(high, low))
-        for face in lump:
-            out[face.index] = least
-    bm.free()
-    return out
-
-
-def mark_leaves(obj, faces=None) -> None:
+def mark_leaves(obj, faces=None, dapple: bool = True) -> None:
     """The faces that are leaves (a crown, a hedge, a bush: all, or those `faces` says), in the face attribute
-    nb_leaf: the light breaks on them into clumps (develop.py). In nb_dapple, those the light falls through in
-    flecks: the lumps DAPPLE_FROM_M thick or more (as the object is scaled)."""
+    nb_leaf: the light breaks on them into clumps (develop.py). In nb_dapple, whether the light falls through
+    them in flecks (`dapple`: a tree's crown; not a bush, not a hedge)."""
     mesh = obj.data
     marks = [bool(f) for f in faces] if faces is not None else [True] * len(mesh.polygons)
     attr = mesh.attributes.get("nb_leaf") or mesh.attributes.new("nb_leaf", "FLOAT", "FACE")
     attr.data.foreach_set("value", [1.0 if f else 0.0 for f in marks])
-    scale = min(abs(v) for v in obj.scale) or 1.0
     thin = mesh.attributes.get("nb_dapple") or mesh.attributes.new("nb_dapple", "FLOAT", "FACE")
-    thin.data.foreach_set("value", [1.0 if e * scale >= DAPPLE_FROM_M else 0.0 for e in lump_extents(mesh, marks)])
+    thin.data.foreach_set("value", [1.0 if f and dapple else 0.0 for f in marks])
     obj["nb_leaves"] = True
 
 
