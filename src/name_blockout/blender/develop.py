@@ -143,6 +143,9 @@ BARK_PENS = 1.5
 BARK_LONG = 7.0
 BARK_OVER = 0.55
 BARK_DEEPER = 0.3
+#: …and a trunk's roundness: toward its edges (where its surface turns from the eye) up to this much denser. (Two
+#: evaluators who knew nothing of the picture, r25: "grey stripes with no roundness".)
+BARK_ROUND = 0.35
 WORN = (*GRAIN, WOOD, BARK)
 
 
@@ -219,6 +222,10 @@ def _worn(name: str, density: float, mirrored: float, pen_per_m: float, grain: f
         links.new(where.outputs[0], streaks.inputs["Vector"])
         streak = m("MULTIPLY", m("GREATER_THAN", streaks.outputs["Fac"], BARK_OVER), near)
         deeper = m("ADD", deeper, m("MULTIPLY", streak, BARK_DEEPER))
+        # A trunk is round: denser where its surface turns away from the eye, toward its two edges.
+        turned = nodes.new("ShaderNodeLayerWeight")
+        turned.inputs["Blend"].default_value = 0.5
+        deeper = m("ADD", deeper, m("MULTIPLY", m("POWER", turned.outputs["Facing"], 2.0), BARK_ROUND))
     shown = m("SUBTRACT", 1.0, m("MINIMUM", m("ADD", deeper, density), 1.0))
     # As light (the picture is stored for the screen).
     light = m("POWER", m("DIVIDE", m("ADD", shown, 0.055), 1.055), 2.4)
@@ -522,12 +529,16 @@ def _linear(shown: float) -> float:
 
 #: Leaves in the light pass. A crown is modelled as a few smooth lumps; its leaves stand in clumps this wide (m),
 #: each with a lit top and a shaded underside (a bump this strong on the white matte), and the sun falls through
-#: the crown in flecks: a shadow ray passes a leaf surface where a noise this wide (m) is over LEAF_HOLE_OVER (it
-#: crosses two surfaces of a crown, so about a quarter of the light comes through, more near the crown's rim).
+#: the crown in flecks: a shadow ray passes the leaves where a noise this wide (m) is over LEAF_HOLE_OVER. The
+#: noise lies across the sun's rays (the same all along a ray), so a ray passes every leaf surface on its way or
+#: none: about a third of the light comes through however many lumps a crown has, and a tree's shadow on a lawn, a
+#: wall or a roof is dappled. (As a noise in the place's three dimensions, over 0.48, r19–r25: a ray met a hole
+#: or not at each surface it crossed, and through a crown of a dozen lumps next to none came through: "the
+#: shadows on the ground are hard blobs; no dappled light", every round.)
 LEAF_CLUMP_M = 0.7
 LEAF_BUMP = 1.0
 LEAF_HOLE_M = 0.45
-LEAF_HOLE_OVER = 0.48
+LEAF_HOLE_OVER = 0.55
 #: A leaf surface lit squarer than this to the sun is a highlight: left white. (Measured on a target picture: a
 #: crown's sunny side is 16% white and 33% black, the rest a tone of about 0.6; its shade side 44% black. With
 #: 0.72 here and no gaps in the light, a first try gave 29% white and 17% black in the light, 54% black in the
@@ -537,6 +548,11 @@ LEAF_HIGH = 0.85
 #: In the shade (about a third of a crown's surface), and in the light (a quarter).
 LEAF_GAP = 0.36
 LEAF_GAP_LIT = 0.3
+#: A leaf surface turned down more than this (its normal's z) is the underside of its cluster: black, as a gap is.
+#: A crown is then lumps with a light top and a dark underside, not one mass of leaves. (Two evaluators who knew
+#: nothing of the picture, r25: "chips of one size all over; divide a tree into 5–8 lumps, their undersides 30–40%
+#: denser".)
+LEAF_UNDER = -0.35
 #: Far leaves are softer: from this many foregrounds off to this many, the black of their gaps comes up to a tone
 #: (LEAF_FAR_SOFTER from black: 50%, the lit leaves' own tone); their white stays. (Measured on a target picture:
 #: the trees down a street are 8–9% white and 1–8% black, where a near crown is a third black.)
@@ -624,8 +640,27 @@ def _clump_height(nodes, links):
     return height.outputs[0], leaf.outputs["Fac"], place.outputs["Position"]
 
 
-def _white_matte():
-    """White and matte, for the light pass; leaves (faces marked nb_leaf) with their clumps and their flecks."""
+def leaf_black(leaves: np.ndarray, in_light: np.ndarray, height: np.ndarray, down: np.ndarray) -> np.ndarray:
+    """The leaves drawn black: the gaps between clumps (`height`: a leaf's height in its clump; wider in the shade
+    than in the light) and the undersides of a crown's lumps (`down`: the faces turned down)."""
+    gaps = (in_light & (height < LEAF_GAP_LIT)) | (leaves & ~in_light & (height < LEAF_GAP))
+    return gaps | (leaves & down)
+
+
+def _across(toward) -> tuple[tuple[float, float, float], tuple[float, float, float]]:
+    """Two directions square to `toward` and to each other: the plane a sun's rays cross."""
+    t = np.asarray(toward, dtype=np.float64)
+    t = t / max(float(np.linalg.norm(t)), 1e-9)
+    a = np.cross(t, (0.0, 0.0, 1.0) if abs(t[2]) < 0.9 else (1.0, 0.0, 0.0))
+    a = a / float(np.linalg.norm(a))
+    b = np.cross(t, a)
+    return tuple(float(v) for v in a), tuple(float(v) for v in b)
+
+
+def _white_matte(toward=None):
+    """White and matte, for the light pass; leaves (faces marked nb_leaf) with their clumps and their flecks.
+    `toward`: the direction to the sun (the flecks' holes run along its rays); without it, holes in the place's
+    three dimensions."""
     mat = bpy.data.materials.get(PREFIX + "white_matte") or bpy.data.materials.new(PREFIX + "white_matte")
     mat.use_nodes = True
     nodes, links = mat.node_tree.nodes, mat.node_tree.links
@@ -641,10 +676,21 @@ def _white_matte():
     links.new(bump.outputs["Normal"], diffuse.inputs["Normal"])
     # The flecks: shadow rays pass through the holes of a noise.
     holes = nodes.new("ShaderNodeTexNoise")
-    holes.noise_dimensions = "3D"
     holes.inputs["Scale"].default_value = 1.0 / LEAF_HOLE_M
     holes.inputs["Detail"].default_value = 1.0
-    links.new(position, holes.inputs["Vector"])
+    if toward is None:
+        holes.noise_dimensions = "3D"
+        links.new(position, holes.inputs["Vector"])
+    else:
+        holes.noise_dimensions = "2D"
+        where = nodes.new("ShaderNodeCombineXYZ")
+        for i, axis in enumerate(_across(toward)):
+            dot = nodes.new("ShaderNodeVectorMath")
+            dot.operation = "DOT_PRODUCT"
+            dot.inputs[1].default_value = axis
+            links.new(position, dot.inputs[0])
+            links.new(dot.outputs["Value"], where.inputs[i])
+        links.new(where.outputs[0], holes.inputs["Vector"])
     over = nodes.new("ShaderNodeMath")
     over.operation = "GREATER_THAN"
     over.inputs[1].default_value = LEAF_HOLE_OVER
@@ -923,6 +969,8 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
     toward = np.asarray((light.get("sun") or {}).get("direction") or (0.0, 0.0, 1.0), dtype=np.float32)
     faces_sun = ((normals @ (toward / max(float(np.linalg.norm(toward)), 1e-6))) > CAST_FACING)[::by, ::by][:h, :w].copy()
     far_band = backdrop[::by, ::by][:h, :w].copy()
+    # The faces turned down (a leaf cluster's underside).
+    faces_down = (normals[..., 2] < LEAF_UNDER)[::by, ::by][:h, :w].copy()
     del depths, normals, seen, backdrop, lot, standing
     # The marks that say what a white ground is made of (a lawn's blades, soil's dots), as far as texture goes.
     marks, mark_info, laid = ground_marks(plan, built, out_dir, distance, line_info["foregroundM"])
@@ -974,7 +1022,7 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
     dark.node_tree.nodes["Background"].inputs["Strength"].default_value = 0.0
     scene.world = dark
     scene.cycles.max_bounces = 0
-    layer.material_override = _white_matte()
+    layer.material_override = _white_matte((light.get("sun") or {}).get("direction") if sun is not None else None)
     lit = _render(out_dir / "光.png", samples * 4 if soft else samples)
     scene.cycles.use_denoising = False
     layer.material_override = None
@@ -1056,7 +1104,7 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
         # a far tree's darks and leaves its lights: a tree at the end of a street is not the picture's strongest
         # black and white.
         softer = leaf_softer(distance, line_info["foregroundM"])[..., None]
-        black = (in_light & (clumps[..., 0] < LEAF_GAP_LIT)) | (leaves & ~in_light & (clumps[..., 0] < LEAF_GAP))
+        black = leaf_black(leaves, in_light, clumps[..., 0], faces_down)
         # One step more: a leaf deep in the shade side's clumps is denser than the shade's tone.
         white = in_light & ~black & (lit[..., 0] > _srgb(LEAF_HIGH))
         deep = leaves & ~in_light & ~black & (clumps[..., 0] < LEAF_DEEP)

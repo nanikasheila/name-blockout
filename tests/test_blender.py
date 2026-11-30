@@ -1039,6 +1039,27 @@ def test_develop_a_town_round_the_place_and_a_tree_by_its_shade(tmp_path):
     assert BARK == "樹皮" and BARK in WORN and BARK_LONG > 3.0
     assert len(noises) == 1 and noises[0].noise_dimensions == "3D" and noises[0].inputs["Vector"].is_linked
     assert "ShaderNodeTexVoronoi" not in {n.bl_idname for n in bark.node_tree.nodes}
+    # …and its roundness: denser where it turns from the eye.
+    assert "ShaderNodeLayerWeight" in {n.bl_idname for n in bark.node_tree.nodes}
+    # The light falls through leaves in flecks: the holes run along the sun's rays (a noise in the plane the rays
+    # cross), so a ray passes every lump of a crown or none, and a tree's shadow is dappled.
+    from name_blockout.blender.develop import LEAF_HOLE_OVER, LEAF_UNDER, _across, _white_matte, leaf_black
+
+    toward = np.array((-0.707, -0.418, 0.570))
+    a, b = (np.array(v) for v in _across(toward))
+    assert abs(a @ b) < 1e-6 and abs(a @ toward) < 1e-3 and abs(b @ toward) < 1e-3
+    assert abs(np.linalg.norm(a) - 1.0) < 1e-6 and abs(np.linalg.norm(b) - 1.0) < 1e-6
+    matte = _white_matte(tuple(toward)).node_tree.nodes
+    flat = [n for n in matte if n.bl_idname == "ShaderNodeTexNoise" and n.noise_dimensions == "2D"]
+    dots = [n for n in matte if n.bl_idname == "ShaderNodeVectorMath" and n.operation == "DOT_PRODUCT"]
+    assert len(flat) == 1 and len(dots) == 2 and 0.5 < LEAF_HOLE_OVER < 0.6
+    assert {tuple(round(v, 4) for v in n.inputs[1].default_value) for n in dots} == {tuple(a.round(4)), tuple(b.round(4))}
+    assert all(n.noise_dimensions == "3D" for n in _white_matte().node_tree.nodes if n.bl_idname == "ShaderNodeTexNoise")
+    # A crown's lumps are black on their undersides (and in the gaps between clumps, wider in the shade).
+    leaves = np.array([True, True, True, True, False])
+    lit = np.array([True, True, False, False, False])
+    black = leaf_black(leaves, lit, np.array([0.9, 0.9, 0.9, 0.33, 0.1]), np.array([False, True, False, False, True]))
+    assert black.tolist() == [False, True, False, True, False] and -0.6 < LEAF_UNDER < -0.2
 
 
 @needs_blender
