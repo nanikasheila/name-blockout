@@ -1380,12 +1380,56 @@ def mark_foliage(obj, faces=None) -> None:
     obj["nb_foliage"] = True
 
 
+#: A lump of leaves thinner than this (m: the smallest of its three extents) lets no light through: a bush, a potted
+#: plant, a clipped hedge is dense, and the sun falls in flecks only through a tree's crown. (r26, the light let
+#: through every leaf surface alike: "a small white square on each step" under a potted plant by the stairs.)
+DAPPLE_FROM_M = 2.0
+
+
+def lump_extents(mesh, faces: list[bool]) -> list[float]:
+    """For each face: the smallest extent (m, in the mesh's own axes) of the lump of marked faces it belongs to
+    (faces joined by their edges); 0 for a face not marked."""
+    bm = bmesh.new()
+    bm.from_mesh(mesh)
+    bm.faces.ensure_lookup_table()
+    out = [0.0] * len(bm.faces)
+    seen = [False] * len(bm.faces)
+    for start in bm.faces:
+        if seen[start.index] or not faces[start.index]:
+            continue
+        seen[start.index] = True
+        lump, queue = [], [start]
+        while queue:
+            face = queue.pop()
+            lump.append(face)
+            for edge in face.edges:
+                for other in edge.link_faces:
+                    if not seen[other.index] and faces[other.index]:
+                        seen[other.index] = True
+                        queue.append(other)
+        low, high = [math.inf] * 3, [-math.inf] * 3
+        for face in lump:
+            for v in face.verts:
+                for i in range(3):
+                    low[i], high[i] = min(low[i], v.co[i]), max(high[i], v.co[i])
+        least = min(h - lo for h, lo in zip(high, low))
+        for face in lump:
+            out[face.index] = least
+    bm.free()
+    return out
+
+
 def mark_leaves(obj, faces=None) -> None:
     """The faces that are leaves (a crown, a hedge, a bush: all, or those `faces` says), in the face attribute
-    nb_leaf: the light breaks on them into clumps and falls through them in flecks (develop.py)."""
+    nb_leaf: the light breaks on them into clumps (develop.py). In nb_dapple, those the light falls through in
+    flecks: the lumps DAPPLE_FROM_M thick or more (as the object is scaled)."""
     mesh = obj.data
+    marks = [bool(f) for f in faces] if faces is not None else [True] * len(mesh.polygons)
     attr = mesh.attributes.get("nb_leaf") or mesh.attributes.new("nb_leaf", "FLOAT", "FACE")
-    attr.data.foreach_set("value", [1.0 if f else 0.0 for f in faces] if faces is not None else [1.0] * len(mesh.polygons))
+    attr.data.foreach_set("value", [1.0 if f else 0.0 for f in marks])
+    scale = min(abs(v) for v in obj.scale) or 1.0
+    thin = mesh.attributes.get("nb_dapple") or mesh.attributes.new("nb_dapple", "FLOAT", "FACE")
+    thin.data.foreach_set("value", [1.0 if e * scale >= DAPPLE_FROM_M else 0.0 for e in lump_extents(mesh, marks)])
     obj["nb_leaves"] = True
 
 

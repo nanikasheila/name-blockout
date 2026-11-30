@@ -901,10 +901,11 @@ def test_develop_a_town_round_the_place_and_a_tree_by_its_shade(tmp_path):
     from name_blockout.blender.develop import leaf_softer
 
     assert [round(float(v), 3) for v in leaf_softer(np.array([5.0, 30.0, 55.0, 200.0]), 10.0)] == [0.0, 0.0, 0.25, 0.5]
-    # Its leaves in tufts of small leaves over those masses (leafmarks.py), each leaf with its black shade under
-    # it: white in the light, one in three 0.3 dense; in the shade the shade's tone (0.7), one in three 0.2
-    # lighter; in a gap between clumps 0.15 deeper than the shade (0.85).
-    assert {round(float(v), 2) for v in tone[wider][..., 0].ravel()} >= {1.0, 0.7, 0.5, 0.3, 0.15, 0.0}
+    # Its leaves in tufts of small leaves over those masses (leafmarks.py), each leaf with its shade under it:
+    # white on a white mass, elsewhere in the light 0.45 dense, the shade under a leaf there 0.65 at the most; in
+    # the shade the shade's tone (0.7), one in three 0.2 lighter, the shade under a leaf black; deep in the shade
+    # side 0.15 deeper than the shade (0.85). The black lies in the crevices between a crown's lumps and under them.
+    assert {round(float(v), 2) for v in tone[wider][..., 0].ravel()} >= {1.0, 0.55, 0.5, 0.35, 0.3, 0.15, 0.0}
     said = next(c["leafTufts"] for c in json.loads((work / "check.json").read_text(encoding="utf-8"))["checks"] if "leafTufts" in c)
     assert said["tufts"] > 20 and said["white"] < said["tufts"], said
     # The crown is not pushed about for it: the scene's meshes are as they were built.
@@ -1059,7 +1060,25 @@ def test_develop_a_town_round_the_place_and_a_tree_by_its_shade(tmp_path):
     leaves = np.array([True, True, True, True, False])
     lit = np.array([True, True, False, False, False])
     black = leaf_black(leaves, lit, np.array([0.9, 0.9, 0.9, 0.33, 0.1]), np.array([False, True, False, False, True]))
-    assert black.tolist() == [False, True, False, True, False] and -0.6 < LEAF_UNDER < -0.2
+    assert black.tolist() == [False, True, False, False, False] and -0.6 < LEAF_UNDER < -0.2
+    black = leaf_black(leaves, lit, np.array([0.9, 0.9, 0.9, 0.2, 0.1]), np.array([False] * 5))
+    assert black.tolist() == [False, False, False, True, False]
+    # A lump of leaves thinner than 2 m lets no light through (a bush, a hedge): the flecks are a tree's.
+    from name_blockout.blender.scene import DAPPLE_FROM_M, lump_extents, mark_leaves
+
+    bm = bmesh.new()
+    for at, size in (((0, 0, 0), 3.0), ((10, 0, 0), 1.0)):
+        made = bmesh.ops.create_cube(bm, size=size)
+        bmesh.ops.translate(bm, vec=at, verts=made["verts"])
+    mesh = bpy.data.meshes.new("two_lumps")
+    bm.to_mesh(mesh)
+    bm.free()
+    lumps = bpy.data.objects.new("two_lumps", mesh)
+    assert [round(v, 2) for v in lump_extents(mesh, [True] * 12)] == [3.0] * 6 + [1.0] * 6 and DAPPLE_FROM_M == 2.0
+    mark_leaves(lumps)
+    assert [d.value for d in mesh.attributes["nb_dapple"].data] == [1.0] * 6 + [0.0] * 6
+    assert [d.value for d in mesh.attributes["nb_leaf"].data] == [1.0] * 12
+    assert "nb_dapple" in {n.attribute_name for n in matte if n.bl_idname == "ShaderNodeAttribute"}
 
 
 @needs_blender
