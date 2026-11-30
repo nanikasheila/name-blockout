@@ -61,3 +61,15 @@ def test_a_tuft_reaches_over_the_sky_and_not_over_a_nearer_thing():
     # A tuft that is not drawn covers nothing.
     none, _ = draw(found, [None] * len(found), distance)
     assert not none.any()
+
+
+def test_a_light_tuft_is_a_shade_past_its_crowns_rim():
+    leaf, place, distance, per = _crown()
+    found = tufts(leaf, place, distance, per, PX_PER_MM)
+    cover, density = draw(found, [0.0] * len(found), distance, leaf, 0.3)
+    past = cover & ~leaf
+    assert past.sum() > 50 and {round(float(v), 2) for v in density[past]} == {0.3}
+    assert {round(float(v), 2) for v in density[cover & leaf]} == {0.0}
+    # A tuft denser than that keeps its tone past the rim.
+    cover, density = draw(found, [0.7] * len(found), distance, leaf, 0.3)
+    assert {round(float(v), 2) for v in density[cover]} == {0.7}

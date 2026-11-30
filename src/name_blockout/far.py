@@ -112,13 +112,20 @@ def skyline(camera: Camera, layer: dict, span: tuple[float, float]) -> dict:
     return {"kind": "skyline", "distanceM": d, "boxes": boxes}
 
 
+#: A ridge's small ups and downs (a share of the height's range, for the roughest of them).
+RIDGE_ROUGH = 0.12
+
+
 def mountains(camera: Camera, layer: dict, span: tuple[float, float]) -> dict:
     """A ridge along the far arc: heights from a few waves with seeded phases (rough, but the same each time)."""
     rng = random.Random(layer.get("seed", 0))
     d, (lo, hi) = _range(layer, "mountains")
     waves = [(rng.uniform(0.6, 1.4) * k, rng.uniform(0, 2 * math.pi), 1.0 / k**1.3) for k in (1, 2, 3, 5, 8, 13, 21)]
     total = sum(w for _, _, w in waves)
-    n = 160
+    # (After the first waves' numbers, so the mountains keep their shapes: the ridge's small ups and downs, its
+    # trees' tops and its rocks, each a hundredth of its height or less.)
+    waves += [(rng.uniform(0.6, 1.4) * k, rng.uniform(0, 2 * math.pi), RIDGE_ROUGH / k**0.5) for k in (55, 89, 144, 233)]
+    n = 640
     ridge = []
     for i in range(n + 1):
         t = i / n

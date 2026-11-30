@@ -34,6 +34,11 @@ BLADE_MM = (0.3, 0.7)
 #: three of them (the middle one first).
 #: Beyond the foreground the marks thin out: at n times its distance, 1/n**THIN as many to the paper.
 THIN = 1.0
+#: A lawn's marks stand thick in patches and thin in others: patches this wide (m), with this share of the marks
+#: at the thinnest and the thickest. (Two evaluators who knew nothing of the picture: "one sign laid all over
+#: like a wallpaper".)
+PATCH_M = 2.5
+PATCH = (0.2, 1.6)
 #: …and shrink: a tuft's most on the paper (BLADE_MM's larger) is 1/n**SHRINK of it there. (Slower than things
 #: shrink: at twice the foreground a tuft half as tall is a dot, and a lawn of dots reads as gravel.)
 SHRINK = 0.5
@@ -55,6 +60,16 @@ def _hash(*ints: np.ndarray, salt: int) -> np.ndarray:
             h *= np.uint64(0xBF58476D1CE4E5B9)
             h ^= h >> np.uint64(31)
     return (h >> np.uint64(11)).astype(np.float64) / float(1 << 53)
+
+
+def _patches(u: np.ndarray, v: np.ndarray) -> np.ndarray:
+    """A number in 0–1 changing smoothly over the plane (about one up and down to a unit), fixed to the place."""
+    iu, iv = np.floor(u).astype(np.int64), np.floor(v).astype(np.int64)
+    fu, fv = u - iu, v - iv
+    fu, fv = fu * fu * (3.0 - 2.0 * fu), fv * fv * (3.0 - 2.0 * fv)
+    a, b = _hash(iu, iv, salt=7), _hash(iu + 1, iv, salt=7)
+    c, d = _hash(iu, iv + 1, salt=7), _hash(iu + 1, iv + 1, salt=7)
+    return (a + (b - a) * fu) * (1.0 - fv) + (c + (d - c) * fu) * fv
 
 
 def spots(
@@ -98,7 +113,9 @@ def spots(
         ix, iy = np.floor(x / size).astype(np.int64), np.floor(y / size).astype(np.int64)
         # A cell is up to twice as wide as its marks' gap asks (the grid doubles): the wider, the more of its
         # cells carry a mark, so the marks are as dense on the paper all over (no step where the grid doubles).
-        kept = _hash(level, ix, iy, salt=1) < KEEP * (size / np.maximum(need, 1e-6)) ** 2 / 4.0 / farther**THIN
+        # A lawn is not even: thick in patches and thin in others (PATCH_M wide), the same patches from any camera.
+        thick = PATCH[0] + (PATCH[1] - PATCH[0]) * _patches(x / PATCH_M, y / PATCH_M)
+        kept = _hash(level, ix, iy, salt=1) < KEEP * thick * (size / np.maximum(need, 1e-6)) ** 2 / 4.0 / farther**THIN
         # The cell's spot, and each pixel's distance from it.
         sx = (ix + 0.15 + 0.7 * _hash(level, ix, iy, salt=2)) * size
         sy = (iy + 0.15 + 0.7 * _hash(level, ix, iy, salt=3)) * size

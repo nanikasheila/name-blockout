@@ -38,7 +38,20 @@ def lawn_halves(kind, distance, reach=80.0):
     return lawn, slice(rows.min(), middle), slice(middle, rows.max() + 1)
 
 
-def test_marks_stand_all_over_a_lawn_and_soil_as_dense_near_and_far_and_nowhere_else():
+def test_a_lawn_is_thick_in_patches_and_thin_in_others():
+    from name_blockout.groundmarks import PATCH, PATCH_M, _patches
+
+    u, v = np.meshgrid(np.linspace(0.0, 40.0, 400), np.linspace(0.0, 40.0, 400))
+    thick = PATCH[0] + (PATCH[1] - PATCH[0]) * _patches(u / PATCH_M, v / PATCH_M)
+    assert thick.min() < 0.5 < 1.2 < thick.max() and 0.8 < thick.mean() < 1.0
+    assert np.abs(np.diff(thick, axis=1)).max() < 0.1  # no step from a patch to the next
+    assert np.array_equal(thick, PATCH[0] + (PATCH[1] - PATCH[0]) * _patches(u / PATCH_M, v / PATCH_M))
+
+
+def test_marks_stand_all_over_a_lawn_and_soil_as_dense_near_and_far_and_nowhere_else(monkeypatch):
+    import name_blockout.groundmarks as groundmarks
+
+    monkeypatch.setattr(groundmarks, "PATCH", (1.0, 1.0))  # an even lawn (its patches: the test above)
     x, y, distance, seen = passes()
     kind = lawn_soil_paving(x, y, seen)
     marks = spots(kind, x, y, distance, PX_PER_MM, 80.0)

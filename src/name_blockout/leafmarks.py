@@ -1,10 +1,14 @@
-"""The leaves of a crown, a hedge, a bush: tufts of leaves over its tones.
+"""The leaves of a crown, a hedge, a bush: tufts of leaves along the edges of its tones.
 
-A crown's tones (develop.py: white, tones and black by its clumps) give its light and its shade, and tones alone
-read as a rock or a ball of noise, not as leaves. A tuft is a rosette of a few pointed leaves, a few millimetres
-across on the paper, lighter than the tone under it: white where the sun is on it, a light tone in the shade. The
-tufts at a crown's rim reach past it, so its outline is leaves too. No line is drawn: a natural thing is told by
+A crown's tones (develop.py: white, tones and black by its clumps) give its light and its shade in masses, and
+masses with smooth edges read as rocks, not as leaves. A tuft is a rosette of a few pointed leaves, a few
+millimetres across on the paper, of the tone of the mass it stands in: inside its mass it does not show, and where
+it crosses into the next mass, or past the crown's rim, the edge between them becomes leaves. (One tuft in a few
+is a step lighter than its mass: single leaves catching the light.) No line is drawn: a natural thing is told by
 its shade.
+
+Tufts of white alone over a crown's tones were tried (r21) and read as "white star flowers, confetti, snow": a
+leaf is told by the edge of a mass, not by a mark of its own.
 
 The tufts stand at fixed spots of the place (a grid over x, y and z, one tuft a cell at most), so the same tree
 has the same tufts from any camera, and the same instruction gives the same picture. Blender-free: from the
@@ -21,7 +25,7 @@ from .groundmarks import _hash
 #: A tuft is about this wide on the paper (mm), and in the scene no smaller and no larger than this (m). (Two
 #: evaluators who knew nothing of the pictures, of a target's trees: "tufts of leaves 3–5 mm on the paper".)
 TUFT_MM = 2.8
-TUFT_M = (0.4, 1.6)
+TUFT_M = (0.5, 1.6)
 #: Smaller than this on the paper (mm) a tuft is not drawn: a far tree keeps its tones alone.
 SMALLEST_MM = 1.4
 #: The grid's finest cell (m; it doubles with a tuft's width), and the share of cells that carry a tuft.
@@ -84,11 +88,14 @@ def tufts(leaf: np.ndarray, place: np.ndarray, distance: np.ndarray, per: np.nda
     return out
 
 
-def draw(found: list[dict], values: list[float | None], distance: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+def draw(
+    found: list[dict], values: list[float | None], distance: np.ndarray, leaf: np.ndarray | None = None, rim: float | None = None
+) -> tuple[np.ndarray, np.ndarray]:
     """The tufts on a picture the size of `distance`: which pixels a tuft's leaves cover, and the density (0 white
     – 1 black) of each of those. `values`: each tuft's density (None: not drawn). A tuft does not cover what
     stands nearer than it (a roof before the tree), and does reach over what lies behind (the sky, a far house): a
-    crown's rim is leaves."""
+    crown's rim is leaves. With `leaf` (the pixels that show leaves) and `rim`, a tuft lighter than `rim` is `rim`
+    where it reaches past the leaves: a white leaf over a white sky would be no rim at all."""
     h, w = distance.shape
     cover = np.zeros((h, w), dtype=bool)
     density = np.zeros((h, w), dtype=np.float32)
@@ -118,5 +125,8 @@ def draw(found: list[dict], values: list[float | None], distance: np.ndarray) ->
         behind = distance[y0:y1, x0:x1]
         inked &= (behind <= 0.0) | (behind >= tuft["distanceM"] - 1.5 * tuft["radiusM"])
         cover[y0:y1, x0:x1] |= inked
-        density[y0:y1, x0:x1][inked] = value
+        if leaf is not None and rim is not None and value < rim:
+            density[y0:y1, x0:x1][inked] = np.where(leaf[y0:y1, x0:x1][inked], value, rim)
+        else:
+            density[y0:y1, x0:x1][inked] = value
     return cover, density

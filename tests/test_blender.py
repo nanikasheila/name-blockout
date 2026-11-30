@@ -898,11 +898,11 @@ def test_develop_a_town_round_the_place_and_a_tree_by_its_shade(tmp_path):
     from name_blockout.blender.develop import leaf_softer
 
     assert [round(float(v), 3) for v in leaf_softer(np.array([5.0, 30.0, 55.0, 200.0]), 10.0)] == [0.0, 0.0, 0.25, 0.5]
-    # Over those tones, its leaves in tufts (leafmarks.py): white where the sun is squarely on a tuft, 6 tenths of
-    # the tone (0.3) where less squarely; deep in a clump on the shade side, 0.15 deeper than the shade (0.85).
-    assert {round(float(v), 2) for v in tone[wider][..., 0].ravel()} >= {1.0, 0.7, 0.15}
+    # Its leaves in tufts along the masses' edges (leafmarks.py), each of its mass's tone, one in three a step
+    # lighter (the lit tone 0.5 → 0.3 dense); deep in a clump on the shade side, 0.15 deeper than the shade (0.85).
+    assert {round(float(v), 2) for v in tone[wider][..., 0].ravel()} >= {0.7, 0.15}
     said = next(c["leafTufts"] for c in json.loads((work / "check.json").read_text(encoding="utf-8"))["checks"] if "leafTufts" in c)
-    assert said["tufts"] > 20 and 0 < said["white"] < said["tufts"], said
+    assert said["tufts"] > 20 and said["white"] < said["tufts"], said
     # The crown is not pushed about for it: the scene's meshes are as they were built.
     assert not bpy.data.objects["tree_crown"].modifiers and not bpy.data.objects["NB_town_trees"].modifiers
     # The town's trees have trunks of wood, spreading at their foot.
@@ -912,14 +912,14 @@ def test_develop_a_town_round_the_place_and_a_tree_by_its_shade(tmp_path):
     # The street before the lot (its middle on y = −17, 5 m wide): a road's tone, a white line 0.6 m in from its
     # edge, and no line drawn where it lies on the ground.
     y, x = at((0.0, -17.0, -0.05))
-    # (Asphalt 0.42: tone 0.58, its grain's dots deeper.)
+    # (Asphalt 0.46: tone 0.54, its grain's dots deeper.)
     road = np.median(tone[y - 6 : y + 7, x - 6 : x + 7, 0])
     assert 0.5 < road < 0.6 and alpha[y - 3 : y + 4, x - 3 : x + 4].max() < 0.05, road
     y, x = at((0.0, -15.1, -0.05))
     assert tone[y - 3 : y + 4, x - 3 : x + 4, 0].max() > 0.95 and tone[y - 3 : y + 4, x - 3 : x + 4, 0].min() < 0.7
     # Near the eye the road is not one flat tone: a grain of dots on it (0.2 deeper), over less of it than is bare.
     in_light = tone[..., 0][(load(takes / "影.png")[..., 3] <= 0.3) & (tone[..., 3] > 0.5)]
-    assert 1000 < (np.abs(in_light - 0.38) < 0.01).sum() < (np.abs(in_light - 0.58) < 0.01).sum()
+    assert 1000 < (np.abs(in_light - 0.34) < 0.01).sum() < (np.abs(in_light - 0.54) < 0.01).sum()
     # The tree's shadow lies on the lawn: a cast shadow (影), deeper than the lawn's own shade (0.4 + 0.25); a
     # side turned from the sun is in its own shade (陰), no deeper (the block's wall: 白壁 0.3).
     shade = load(takes / "影.png")[..., 3] > 0.3
@@ -939,12 +939,12 @@ def test_develop_a_town_round_the_place_and_a_tree_by_its_shade(tmp_path):
     y, x = at((-8.7, -8.7, 0.9))
     assert alpha[y - 4 : y + 5, x - 4 : x + 5].max() > 0.9
     # Where it meets the lawn the lawn is a little darker (足もとの暗がり): in the light round its foot, the
-    # lawn's tone (0.25) 10% and 20% deeper over a little of it, the most of it its own tone.
+    # lawn's tone (0.25) 10% deeper over a little of it, the most of it its own tone.
     y, x = at((-8.0, -8.0, 0.0))
     foot = (slice(y - 45, y + 46), slice(x - 60, x + 61))
     lawn = tone[foot][..., 0][~shade[foot]]
-    own, deeper, deepest = ((np.abs(lawn - v) < 0.01).sum() for v in (0.75, 0.65, 0.55))
-    assert own > 10 * deeper and deeper > deepest > 0, (own, deeper, deepest)
+    own, deeper = ((np.abs(lawn - v) < 0.01).sum() for v in (0.75, 0.65))
+    assert own > 10 * deeper > 0, (own, deeper)
     # The air between thins what is far off: nothing up to 30 m, 0.35 of the density from 200 m on.
     from name_blockout.blender.develop import air
 
@@ -1112,7 +1112,7 @@ def test_develop_a_street_of_the_town_laid_over_the_places_lawn(tmp_path):
     takes = tmp_path / "案" / "panel1" / r["take"]
     tone, alpha = load(takes / "トーン.png"), load(takes / "線画.png")[..., 3]
     y, x = at((-6.0, -10.0, 0.0))
-    assert abs(tone[y, x, 0] - 0.58) < 0.01, tone[y, x]  # the road on the lawn (アスファルト 0.42, flat: laid on the picture)
+    assert abs(tone[y, x, 0] - 0.54) < 0.01, tone[y, x]  # the road on the lawn (アスファルト 0.46, flat: laid on the picture)
     assert alpha[y - 12 : y + 13, x - 12 : x + 13].max() < 0.05  # no blades on it
     y, x = at((-6.0, -4.0, 0.0))
     assert abs(tone[y, x, 0] - 0.75) < 0.01 and alpha[y - 12 : y + 13, x - 12 : x + 13].max() > 0.9  # the lawn beside it

@@ -699,8 +699,14 @@ def _town_house(bm, house: dict, detail: bool = True) -> None:
                 elif face == "back":
                     window(box, face, at, 0.6, level + 1.4, level + 2.0)
         for face in ("left", "right"):
-            if rng.random() < 0.6:
-                window(box, face, rng.uniform(-bd / 4, bd / 4), 0.7, level + 1.0, level + 1.9)
+            first = rng.uniform(-bd / 4, bd / 4) if rng.random() < 0.6 else None
+            if first is not None:
+                window(box, face, first, 0.7, level + 1.0, level + 1.9)
+            # (A street often runs along a house's side: a second, wider window on most side walls, toward the
+            # wall's other end.)
+            if more.random() < 0.7:
+                at = (-1 if (first or 0.0) > 0.0 else 1) * bd * 0.33
+                window(box, face, at, 1.2, level + 0.9, level + 2.0, drawn=more.choice(TOWN_CURTAINS))
 
     balcony = house.get("balcony") if floors == 2 else None
     storey(ground, z0, front=False)
