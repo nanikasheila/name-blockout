@@ -268,6 +268,46 @@ def _plot(rng: random.Random, x0: float, wide: float, street_y: float, faces: in
     return out
 
 
+#: A street's white lines stand this far in from its edges and are this wide (m); a street narrower than
+#: STREET_LINES_FROM_M has none.
+STREET_LINE_IN_M = 0.6
+STREET_LINE_M = 0.15
+STREET_LINES_FROM_M = 4.0
+
+
+def street_lines(streets: list[dict]) -> list[dict]:
+    """The white lines along the streets' edges: each a strip like a street itself (axis, atM: its middle, fromM,
+    toM, widthM), one along each edge of each street, broken where another street runs into that edge."""
+    out = []
+    for street in streets:
+        if street["widthM"] < STREET_LINES_FROM_M:
+            continue
+        half = street["widthM"] / 2.0
+        a0, a1 = sorted((street["fromM"], street["toM"]))
+        for side in (-1.0, 1.0):
+            edge = street["atM"] + side * half
+            gaps = sorted(
+                (other["atM"] - other["widthM"] / 2.0, other["atM"] + other["widthM"] / 2.0)
+                for other in streets
+                if other["axis"] != street["axis"]
+                and min(other["fromM"], other["toM"]) - 0.5 <= edge <= max(other["fromM"], other["toM"]) + 0.5
+            )
+            start = a0
+            for g0, g1 in [*gaps, (a1, a1)]:
+                if min(g0, a1) - start > STREET_LINE_M:
+                    out.append(
+                        {
+                            "axis": street["axis"],
+                            "atM": round(street["atM"] + side * (half - STREET_LINE_IN_M), 3),
+                            "fromM": round(start, 3),
+                            "toM": round(min(g0, a1), 3),
+                            "widthM": STREET_LINE_M,
+                        }
+                    )
+                start = max(start, g1)
+    return out
+
+
 def street_of(spec: dict | None) -> tuple[str, float, float]:
     """The town's streets: the axis they run along, where one of them runs through (y for X, x for Y), and how wide
     they are (the cross streets keep STREET_M)."""

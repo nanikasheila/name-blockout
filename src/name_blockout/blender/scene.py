@@ -17,10 +17,11 @@ import bpy
 from mathutils import Matrix, Vector
 
 from ..far import BANDS, TONE_LIFT
+from ..groundmarks import KIND_CODES
 from ..lines import W_MIN_MM
-from ..materials import CELL_WORDS, DEFAULT, FINE_WORDS, FOLIAGE, NATURAL_WORDS, guess_part, natural_parts
+from ..materials import CELL_WORDS, DEFAULT, FINE_WORDS, FOLIAGE, GROUND_AS, NATURAL_WORDS, guess_part, natural_parts
 from ..town import FOOTING_M as TOWN_FOOTING_M
-from ..town import HEDGE_THICK_M, WALL_THICK_M, beyond, rect
+from ..town import HEDGE_THICK_M, WALL_THICK_M, beyond, rect, street_lines
 from ..town import STOREY_M as TOWN_STOREY_M
 
 PREFIX = "NB_"
@@ -360,6 +361,7 @@ def add_trees(layer: dict, coll, material):
     marks = [f in crown_faces for f in bm.faces]
     obj = _mesh_object(PREFIX + "trees", bm, coll, material)
     mark_foliage(obj, marks)
+    mark_leaves(obj, marks)
     obj["nb_natural"] = True
     return obj
 
@@ -821,6 +823,26 @@ def hair_width(plan: dict) -> float:
     return W_MIN_MM * plan["render"].get("dpi", 300) / 25.4 * pixel
 
 
+#: A town's street lies this far over the ground round it (m: under a place's own ground, which hides it; where
+#: that ground is a lawn or soil the street is laid over it in the picture, develop.py).
+STREET_OVER_M = 0.002
+STREET_SLOTS = ("アスファルト", "白線")
+
+
+def _town_streets(bm, streets: list[dict], level: float) -> None:
+    """The town's streets as flat faces on the ground: each a strip of asphalt, with its white lines
+    (town.street_lines) just over it."""
+    for z, slot, strips in ((level + STREET_OVER_M, 0, streets), (level + 2 * STREET_OVER_M, 1, street_lines(streets))):
+        for strip in strips:
+            half = strip["widthM"] / 2.0
+            a0, a1 = sorted((strip["fromM"], strip["toM"]))
+            c0, c1 = strip["atM"] - half, strip["atM"] + half
+            x0, y0, x1, y1 = (a0, c0, a1, c1) if strip["axis"] == "X" else (c0, a0, c1, a1)
+            # Counter-clockwise from above: the face looks up.
+            face = bm.faces.new([bm.verts.new((x, y, z)) for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1))])
+            face.material_index = slot
+
+
 def add_surroundings(made: dict, points, camera_at, grounds=(), level: float = 0.0, height=None, hair: float = 0.0) -> tuple[list, dict]:
     """A town round the place (plan's surroundings, town.py): what of it stands beyond the place's things (`points`:
     standing_points) from the camera and off the place's `grounds` (ground_rects), as meshes in the middle band:
@@ -863,6 +885,17 @@ def add_surroundings(made: dict, points, camera_at, grounds=(), level: float = 0
         obj["nb_place_materials"] = list(slots)
         out.append(obj)
 
+    if kept.get("streets"):
+        bm = bmesh.new()
+        _town_streets(bm, kept["streets"], level)
+        obj = _mesh_object(PREFIX + "town_streets", bm, coll, material)
+        obj.data.materials.append(material)
+        obj["nb_place_materials"] = list(STREET_SLOTS)
+        # Part of the ground: no line where it ends, no shadow of its own on the ground just under it.
+        obj["nb_street"] = True
+        obj.visible_shadow = False
+        obj["nb_noshadow"] = True
+        out.append(obj)
     if kept["houses"]:
         bm = bmesh.new()
         for house in kept["houses"]:
@@ -909,6 +942,7 @@ def add_surroundings(made: dict, points, camera_at, grounds=(), level: float = 0
             _town_hedge(bm, hedge, HEDGE_THICK_M, rng)
         made_of("town_hedges", bm, ("草",))
         mark_foliage(out[-1])
+        mark_leaves(out[-1])
         out[-1]["nb_natural"] = True
     for obj in out:
         obj["nb_band"] = "middle"
@@ -1040,6 +1074,7 @@ def add_shape(obj: dict, camera_at, coll, material):
             piece["nb_material"] = part["material"]
             if part["material"] in FOLIAGE and part.get("shape") == "sphere":
                 mark_foliage(piece)
+                mark_leaves(piece)
         out.append(piece)
     if any(piece.get("nb_foliage") for piece in out):
         # A tree, a bush: the whole thing (its trunk and boughs too) is a natural thing, told by its shade.
@@ -1195,6 +1230,15 @@ def mark_foliage(obj, faces=None) -> None:
     obj["nb_foliage"] = True
 
 
+def mark_leaves(obj, faces=None) -> None:
+    """The faces that are leaves (a crown, a hedge, a bush: all, or those `faces` says), in the face attribute
+    nb_leaf: the light breaks on them into clumps and falls through them in flecks (develop.py)."""
+    mesh = obj.data
+    attr = mesh.attributes.get("nb_leaf") or mesh.attributes.new("nb_leaf", "FLOAT", "FACE")
+    attr.data.foreach_set("value", [1.0 if f else 0.0 for f in faces] if faces is not None else [1.0] * len(mesh.polygons))
+    obj["nb_leaves"] = True
+
+
 #: A material darker than this (its colour's brightness, 0…1 as shown on the screen) is drawn as ベタ: a black van's
 #: paint is about 0.03 in light, 0.19 shown.
 DARK_PAINT = 0.25
@@ -1226,6 +1270,16 @@ GROUND_RISE = 3.0
 FLAT = "白地"
 #: What a flat surface keeps: ベタ, glass and water are not ground.
 KEEP_ON_FLAT = ("黒い塗装", "ガラス", "水")
+
+
+def mark_ground_kinds(obj, guessed: list[str]) -> None:
+    """Each face of a ground numbered by what it is made of (the face attribute nb_ground_kind: KIND_CODES' values
+    for a lawn and bare soil, 0 for the rest), for the marks drawn on it."""
+    mesh = obj.data
+    codes = [KIND_CODES.get(g, 0.0) for g in guessed] or [0.0]
+    attr = mesh.attributes.get("nb_ground_kind") or mesh.attributes.new("nb_ground_kind", "FLOAT", "FACE")
+    attr.data.foreach_set("value", [codes[min(p.material_index, len(codes) - 1)] for p in mesh.polygons])
+    obj["nb_ground_kinds"] = list(guessed)
 
 
 def _flat_and_large(obj, lowest: float) -> bool:
@@ -1300,10 +1354,12 @@ def add_place(place: dict):
             if mat is not None and g not in ("ガラス",) and _brightness(mat) < DARK_PAINT:
                 g = "黒い塗装"
             guessed.append(g)
-        # A large flat surface (a lot's ground, a lawn, a terrace, a flat roof) stays white as a manga leaves it, its
-        # shadows toned: a whole ground in grey weighs the picture down.
+        # A large flat surface (a lot's ground, a terrace) is a ground: its lawn, soil, paving and road keep tones
+        # of their own (GROUND_AS), the rest of it stays white, its shadows toned.
         if _flat_and_large(o, lowest):
-            guessed = [g if g in KEEP_ON_FLAT else FLAT for g in guessed]
+            # …and a lawn's and soil's texture is drawn on it (groundmarks.py): each face's kind is kept.
+            mark_ground_kinds(o, guessed)
+            guessed = [GROUND_AS.get(g) or (g if g in KEEP_ON_FLAT else FLAT) for g in guessed]
             o["nb_ground"] = True
             mark_material_borders(o)
         o["nb_place_materials"] = guessed
@@ -1316,6 +1372,8 @@ def add_place(place: dict):
             o["nb_natural"] = True
             # …but not a pot it stands in (a slot whose own name says a made material).
             o["nb_natural_slots"] = natural_parts([m.name if m else "" for m in slots])
+            if any(leafy):
+                mark_leaves(o, [leafy[min(poly.material_index, len(leafy) - 1)] for poly in o.data.polygons])
         # Too fine for the pen: the whole object if its name says so, else the slots whose material's name does (a
         # roof kit's solar slot, not its parapet).
         whole = any(w in o.name.lower() for w in FINE_WORDS)

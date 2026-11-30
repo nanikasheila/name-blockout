@@ -36,8 +36,13 @@ import bpy
 import numpy as np
 from mathutils import Vector
 
-from ..lines import boundary_lines, tone_floor
-from ..materials import DEFAULT, LIBRARY, seen
+from ..groundmarks import KIND_CODES, laid_streets
+from ..groundmarks import counts as mark_counts
+from ..groundmarks import draw as draw_marks
+from ..groundmarks import spots as mark_spots
+from ..lines import W_MIN_MM, boundary_lines, tone_floor
+from ..materials import CAST_MOST, DEFAULT, GLASS_MIRROR, GLASS_MIRROR_BASE, LIBRARY, cast_deeper, mirrors, seen
+from ..town import street_lines
 from .picture import load as _load
 from .picture import save as _save
 from .render import inner_px, line_px, render_passes, setup
@@ -71,6 +76,9 @@ FACE_LIT = 0.3
 FACE_AWAY = -0.02
 #: A light higher than this (degrees) is overhead: the ground beside a thing is not checked, its shadow is at its foot.
 OVERHEAD_DEG = 70.0
+#: A face turned at least this much toward the sun (the cosine) would be lit if nothing stood before the sun: in
+#: shadow, its shadow is cast on it (materials.cast_deeper).
+CAST_FACING = 0.2
 #: A surface counts as looking up (a floor, the ground) when its normal's z is above this.
 UP_NORMAL = 0.9
 #: A face looking up in the light is the lightest of a thing's three (top, lit side, shadow side): its tone is this
@@ -95,6 +103,128 @@ def _emission(name: str, grey: float):
     out = nodes.new("ShaderNodeOutputMaterial")
     emit = nodes.new("ShaderNodeEmission")
     emit.inputs["Color"].default_value = (grey, grey, grey, 1.0)
+    links.new(emit.outputs[0], out.inputs[0])
+    return mat
+
+
+def _mirror(name: str, grey: float, share: float):
+    """A dark pane (`grey`) that gives back `share` of what stands before it (the other things' flat tones, the
+    sky's white): glass by day."""
+    mat = bpy.data.materials.get(PREFIX + name) or bpy.data.materials.new(PREFIX + name)
+    mat.use_nodes = True
+    nodes, links = mat.node_tree.nodes, mat.node_tree.links
+    nodes.clear()
+    out = nodes.new("ShaderNodeOutputMaterial")
+    emit = nodes.new("ShaderNodeEmission")
+    emit.inputs["Color"].default_value = (grey, grey, grey, 1.0)
+    glossy = nodes.new("ShaderNodeBsdfGlossy")
+    glossy.inputs["Color"].default_value = (1.0, 1.0, 1.0, 1.0)
+    glossy.inputs["Roughness"].default_value = 0.0
+    mix = nodes.new("ShaderNodeMixShader")
+    mix.inputs[0].default_value = share
+    links.new(emit.outputs[0], mix.inputs[1])
+    links.new(glossy.outputs[0], mix.inputs[2])
+    links.new(mix.outputs[0], out.inputs[0])
+    return mat
+
+
+#: A tiled roof: its rows (up the slope) and columns (along the eaves) of tiles (m), a little wider than real
+#: tiles, as an artist draws them; a joint is as wide as the finest pen and this much denser than the tiles. A
+#: joint takes at most TILE_LINE_SHARE of a row: farther off the tiles are drawn by twos
+#: (TILE_LEVELS doublings), and beyond that the roof is its flat tone.
+TILE_ROW_M = 0.3
+TILE_COL_M = 0.3
+TILE_JOINT_DARKER = 0.45
+TILE_LINE_SHARE = 0.22
+TILE_LEVELS = 1
+#: The least share of a step the camera is taken to see (looking almost along it).
+TILE_SEEN_LEAST = 0.15
+#: A face is a slope when its normal leans at least this much from straight up and from level.
+TILE_SLOPE_LEAST = 0.1
+TILED = "瓦"
+
+
+def _math(nodes, links, operation: str, *values):
+    """A Math node of sockets and numbers; returns its output."""
+    node = nodes.new("ShaderNodeMath")
+    node.operation = operation
+    for i, value in enumerate(values):
+        if isinstance(value, (int, float)):
+            node.inputs[i].default_value = value
+        else:
+            links.new(value, node.inputs[i])
+    return node.outputs[0]
+
+
+def _tiles(name: str, grey: float, joint: float, pen_per_m: float):
+    """A flat tone with the joints of a tiled roof over it: rows at even steps up the slope, columns at even steps
+    along the eaves, whichever way the roof's face looks (from its normal and its place in the world).
+    `pen_per_m`: how wide the finest pen's line is (m) on a surface 1 m from the camera."""
+    mat = bpy.data.materials.get(PREFIX + name) or bpy.data.materials.new(PREFIX + name)
+    mat.use_nodes = True
+    nodes, links = mat.node_tree.nodes, mat.node_tree.links
+    nodes.clear()
+
+    def m(operation: str, *values):
+        return _math(nodes, links, operation, *values)
+
+    out = nodes.new("ShaderNodeOutputMaterial")
+    geo = nodes.new("ShaderNodeNewGeometry")
+    at = nodes.new("ShaderNodeSeparateXYZ")
+    links.new(geo.outputs["Position"], at.inputs[0])
+    normal = nodes.new("ShaderNodeSeparateXYZ")
+    links.new(geo.outputs["True Normal"], normal.inputs[0])
+    nx, ny, nz = normal.outputs
+    px, py, pz = at.outputs
+    # How far up the slope, and how far along the eaves.
+    steep = m("SQRT", m("MAXIMUM", m("SUBTRACT", 1.0, m("MULTIPLY", nz, nz)), 0.0025))
+    level_run = m("SQRT", m("MAXIMUM", m("ADD", m("MULTIPLY", nx, nx), m("MULTIPLY", ny, ny)), 0.0025))
+    up = m("DIVIDE", pz, steep)
+    along = m("DIVIDE", m("SUBTRACT", m("MULTIPLY", nx, py), m("MULTIPLY", ny, px)), level_run)
+    # The pen's width on the surface (m), across a row and across a column: each wider the more the camera looks
+    # along that way (a roof seen from the street keeps its columns and loses its rows).
+    pen = m("MULTIPLY", nodes.new("ShaderNodeCameraData").outputs["View Distance"], pen_per_m)
+
+    def across(x, y, z):
+        way = nodes.new("ShaderNodeCombineXYZ")
+        for socket, value in zip(way.inputs, (x, y, z), strict=True):
+            if isinstance(value, (int, float)):
+                socket.default_value = value
+            else:
+                links.new(value, socket)
+        looks = nodes.new("ShaderNodeVectorMath")
+        looks.operation = "DOT_PRODUCT"
+        links.new(way.outputs[0], looks.inputs[0])
+        links.new(geo.outputs["Incoming"], looks.inputs[1])
+        along_it = looks.outputs["Value"]
+        seen = m("SQRT", m("MAXIMUM", m("SUBTRACT", 1.0, m("MULTIPLY", along_it, along_it)), TILE_SEEN_LEAST**2))
+        return m("DIVIDE", pen, seen)
+
+    pen_up = across(
+        m("DIVIDE", m("MULTIPLY", m("MULTIPLY", nx, nz), -1.0), steep),
+        m("DIVIDE", m("MULTIPLY", m("MULTIPLY", ny, nz), -1.0), steep),
+        steep,
+    )
+    pen_along = across(m("DIVIDE", m("MULTIPLY", ny, -1.0), level_run), m("DIVIDE", nx, level_run), 0.0)
+
+    def joints(where, step: float, width):
+        """By ones, twos (…): never closer than a joint to TILE_LINE_SHARE of a step; beyond, none."""
+        crowded = m("DIVIDE", width, step * TILE_LINE_SHARE)
+        level = m("MINIMUM", m("MAXIMUM", m("CEIL", m("LOGARITHM", m("MAXIMUM", crowded, 1e-6), 2.0)), 0.0), float(TILE_LEVELS))
+        wide = m("MULTIPLY", m("POWER", 2.0, level), step)
+        on = m("LESS_THAN", m("FRACT", m("DIVIDE", where, wide)), m("DIVIDE", width, wide))
+        return m("MULTIPLY", on, m("LESS_THAN", crowded, float(2**TILE_LEVELS)))
+
+    # Only a slope is tiled: not a flat top, not a side (the edge of a roof's slab), not its underside.
+    sloped = m("MULTIPLY", m("GREATER_THAN", steep, TILE_SLOPE_LEAST), m("GREATER_THAN", nz, TILE_SLOPE_LEAST))
+    line = m("MULTIPLY", m("MAXIMUM", joints(up, TILE_ROW_M, pen_up), joints(along, TILE_COL_M, pen_along)), sloped)
+    mix = nodes.new("ShaderNodeMix")
+    mix.data_type = "RGBA"
+    mix.inputs["A"].default_value = (grey, grey, grey, 1.0)
+    mix.inputs["B"].default_value = (joint, joint, joint, 1.0)
+    links.new(line, mix.inputs["Factor"])
+    emit = nodes.new("ShaderNodeEmission")
+    links.new(mix.outputs["Result"], emit.inputs["Color"])
     links.new(emit.outputs[0], out.inputs[0])
     return mat
 
@@ -197,7 +327,76 @@ def _linear(shown: float) -> float:
     return shown / 12.92 if shown <= 0.04045 else ((shown + 0.055) / 1.055) ** 2.4
 
 
+#: Leaves in the light pass. A crown is modelled as a few smooth lumps; its leaves stand in clumps this wide (m),
+#: each with a lit top and a shaded underside (a bump this strong on the white matte), and the sun falls through
+#: the crown in flecks: a shadow ray passes a leaf surface where a noise this wide (m) is over LEAF_HOLE_OVER (it
+#: crosses two surfaces of a crown, so about a quarter of the light comes through, more near the crown's rim).
+LEAF_CLUMP_M = 0.7
+LEAF_BUMP = 1.0
+LEAF_HOLE_M = 0.45
+LEAF_HOLE_OVER = 0.48
+#: A leaf surface lit squarer than this to the sun is a highlight: left white. (Measured on a target picture: a
+#: crown's sunny side is 16% white and 33% black, the rest a tone of about 0.6; its shade side 44% black. With
+#: 0.72 here and no gaps in the light, a first try gave 29% white and 17% black in the light, 54% black in the
+#: shade.)
+LEAF_HIGH = 0.85
+#: A leaf surface lower than this in its clump (1 at the clump's middle) lies in the gap between clumps: black.
+#: In the shade (about a third of a crown's surface), and in the light (a quarter).
+LEAF_GAP = 0.36
+LEAF_GAP_LIT = 0.3
+#: Far leaves are softer: from this many foregrounds off to this many, the black of their gaps comes up to a tone
+#: (LEAF_FAR_SOFTER from black: 50%, the lit leaves' own tone); their white stays. (Measured on a target picture:
+#: the trees down a street are 8–9% white and 1–8% black, where a near crown is a third black.)
+LEAF_FAR = (3.0, 8.0)
+LEAF_FAR_SOFTER = 0.5
+#: The clumps' cells are pushed about by a noise this many clumps wide, by up to this share of a clump.
+LEAF_PUSH_WIDE = 1.5
+LEAF_PUSH = 0.8
+
+
+def _clump_height(nodes, links):
+    """The nodes of a leaf's height in its clump (1 at a clump's middle, less toward the gaps between clumps; 0
+    where the face is no leaf): a dome over each cell of a Voronoi pattern fixed to the place (the same tree, the
+    same clumps), its cells pushed about by a noise so that no two are alike. Returns the height's socket, the
+    leaf attribute's and the place's position's."""
+    leaf = nodes.new("ShaderNodeAttribute")
+    leaf.attribute_type = "GEOMETRY"
+    leaf.attribute_name = "nb_leaf"
+    place = nodes.new("ShaderNodeNewGeometry")
+    push = nodes.new("ShaderNodeTexNoise")
+    push.noise_dimensions = "3D"
+    push.inputs["Scale"].default_value = 1.0 / (LEAF_CLUMP_M * LEAF_PUSH_WIDE)
+    push.inputs["Detail"].default_value = 1.0
+    links.new(place.outputs["Position"], push.inputs["Vector"])
+    centred = nodes.new("ShaderNodeVectorMath")
+    centred.operation = "SUBTRACT"
+    centred.inputs[1].default_value = (0.5, 0.5, 0.5)
+    links.new(push.outputs["Color"], centred.inputs[0])
+    pushed = nodes.new("ShaderNodeVectorMath")
+    pushed.operation = "MULTIPLY_ADD"
+    pushed.inputs[1].default_value = (LEAF_CLUMP_M * LEAF_PUSH,) * 3
+    links.new(centred.outputs["Vector"], pushed.inputs[0])
+    links.new(place.outputs["Position"], pushed.inputs[2])
+    clumps = nodes.new("ShaderNodeTexVoronoi")
+    clumps.voronoi_dimensions = "3D"
+    clumps.feature = "F1"
+    clumps.inputs["Scale"].default_value = 1.0 / LEAF_CLUMP_M
+    clumps.inputs["Randomness"].default_value = 1.0
+    links.new(pushed.outputs["Vector"], clumps.inputs["Vector"])
+    dome = nodes.new("ShaderNodeMath")
+    dome.operation = "SUBTRACT"
+    dome.use_clamp = True
+    dome.inputs[0].default_value = 1.0
+    links.new(clumps.outputs["Distance"], dome.inputs[1])
+    height = nodes.new("ShaderNodeMath")
+    height.operation = "MULTIPLY"
+    links.new(dome.outputs[0], height.inputs[0])
+    links.new(leaf.outputs["Fac"], height.inputs[1])
+    return height.outputs[0], leaf.outputs["Fac"], place.outputs["Position"]
+
+
 def _white_matte():
+    """White and matte, for the light pass; leaves (faces marked nb_leaf) with their clumps and their flecks."""
     mat = bpy.data.materials.get(PREFIX + "white_matte") or bpy.data.materials.new(PREFIX + "white_matte")
     mat.use_nodes = True
     nodes, links = mat.node_tree.nodes, mat.node_tree.links
@@ -205,7 +404,37 @@ def _white_matte():
     out = nodes.new("ShaderNodeOutputMaterial")
     diffuse = nodes.new("ShaderNodeBsdfDiffuse")
     diffuse.inputs["Color"].default_value = (1.0, 1.0, 1.0, 1.0)
-    links.new(diffuse.outputs[0], out.inputs[0])
+    height, leaf, position = _clump_height(nodes, links)
+    bump = nodes.new("ShaderNodeBump")
+    bump.inputs["Strength"].default_value = LEAF_BUMP
+    bump.inputs["Distance"].default_value = LEAF_CLUMP_M
+    links.new(height, bump.inputs["Height"])
+    links.new(bump.outputs["Normal"], diffuse.inputs["Normal"])
+    # The flecks: shadow rays pass through the holes of a noise.
+    holes = nodes.new("ShaderNodeTexNoise")
+    holes.noise_dimensions = "3D"
+    holes.inputs["Scale"].default_value = 1.0 / LEAF_HOLE_M
+    holes.inputs["Detail"].default_value = 1.0
+    links.new(position, holes.inputs["Vector"])
+    over = nodes.new("ShaderNodeMath")
+    over.operation = "GREATER_THAN"
+    over.inputs[1].default_value = LEAF_HOLE_OVER
+    links.new(holes.outputs["Fac"], over.inputs[0])
+    path = nodes.new("ShaderNodeLightPath")
+    of_leaf = nodes.new("ShaderNodeMath")
+    of_leaf.operation = "MULTIPLY"
+    links.new(over.outputs[0], of_leaf.inputs[0])
+    links.new(leaf, of_leaf.inputs[1])
+    of_shadow = nodes.new("ShaderNodeMath")
+    of_shadow.operation = "MULTIPLY"
+    links.new(of_leaf.outputs[0], of_shadow.inputs[0])
+    links.new(path.outputs["Is Shadow Ray"], of_shadow.inputs[1])
+    clear = nodes.new("ShaderNodeBsdfTransparent")
+    mix = nodes.new("ShaderNodeMixShader")
+    links.new(of_shadow.outputs[0], mix.inputs[0])
+    links.new(diffuse.outputs[0], mix.inputs[1])
+    links.new(clear.outputs[0], mix.inputs[2])
+    links.new(mix.outputs[0], out.inputs[0])
     return mat
 
 
@@ -288,24 +517,39 @@ def _set_materials(built: dict, plan: dict, which: str, ground) -> None:
     materials = plan["develop"]["materials"]
     lighting = plan["develop"]["lighting"]
 
+    # How wide the finest pen's line is (m) on a surface 1 m from the camera.
+    scene = bpy.context.scene
+    focal_px = scene.camera.data.lens / scene.camera.data.sensor_width * max(scene.render.resolution_x, scene.render.resolution_y)
+    pen_per_m = W_MIN_MM * plan["render"]["dpi"] / 25.4 / focal_px
+
     def grey(m):
         # A tone's density is how dark it shows: 1 − density on the screen (glass: as this light shows it).
         m = seen(m, lighting.get("setting"), lighting.get("timeOfDay"))
         return 0.0 if m["beta"] else _linear(1.0 - m[which])
 
+    def flat(name: str, m):
+        # Glass by day mirrors what is before it; everything else is its flat tone.
+        if mirrors(m, lighting.get("setting"), lighting.get("timeOfDay")):
+            return _mirror(f"dev_mirror_{which}", _linear(1.0 - GLASS_MIRROR_BASE), GLASS_MIRROR)
+        if m.get("name") == TILED and not m["beta"]:
+            # A tiled roof: its tiles' joints in a denser tone.
+            joint = _linear(max(0.0, 1.0 - m[which] - TILE_JOINT_DARKER))
+            return _tiles(f"dev_tiles_{which}", grey(m), joint, pen_per_m)
+        return _emission(name, grey(m))
+
     for ident, objs in list(built["objects"].items()) + [(f"figure:{k}", v) for k, v in built["figures"].items()]:
         m = materials.get(ident) or (FIGURE if ident.startswith("figure:") else None)
         if not m:
             continue
-        mat = _emission(f"dev_{ident.replace(':', '_')}_{which}", grey(m))
+        mat = flat(f"dev_{ident.replace(':', '_')}_{which}", m)
         for obj in objs:
             # A part of a 素材 the author gave its own material (look.materials by the part's name).
             part = materials.get(_part_name(obj.get("nb_part", "")))
-            own = _emission(f"dev_part_{_part_name(obj['nb_part'])}_{which}", grey(part)) if part and part.get("part") else None
+            own = flat(f"dev_part_{_part_name(obj['nb_part'])}_{which}", part) if part and part.get("part") else None
             # A part of a shape the tool made carries its own material (glass, tyres…), unless the author named one.
             made = LIBRARY.get(obj.get("nb_material", ""))
             if own is None and made is not None:
-                own = _emission(f"dev_lib_{made.name}_{which}", grey(made.as_dict()))
+                own = flat(f"dev_lib_{made.name}_{which}", made.as_dict())
             obj.data.materials.clear()
             obj.data.materials.append(own or mat)
     # A place's meshes: each material slot as the library material its names suggest (or the author's, by name).
@@ -330,7 +574,7 @@ def _set_materials(built: dict, plan: dict, which: str, ground) -> None:
             elif cells:
                 slot.material = _emission(f"dev_cell_faces_{m['name']}_{which}", dark)
             else:
-                slot.material = _emission(f"dev_lib_{m['name']}_{which}", grey(m))
+                slot.material = flat(f"dev_lib_{m['name']}_{which}", m)
     walls = materials.get("walls")
     if walls:
         mat = _emission(f"dev_walls_{which}", grey(walls))
@@ -372,8 +616,8 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
     setup(plan)
     tone_far()
     ground.pass_index = GROUND_INDEX
-    for obj in place:
-        if obj.get("nb_ground"):
+    for obj in [*place, *(built.get("surroundings") or [])]:
+        if obj.get("nb_ground") or obj.get("nb_street"):
             obj.pass_index = GROUND_INDEX
     for obj in scene.objects:
         if obj.get("nb_natural") and obj.pass_index == 0:
@@ -428,9 +672,15 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
     standing = seen & ~backdrop & (normals[..., 2] < UP_NORMAL)
     distance = depths[::by, ::by, 0][:h, :w].copy()
     least_tone = tone_floor(distance, standing[::by, ::by][:h, :w], line_info["foregroundM"])
-    # The tops in the light (not a crown's lumps), for the tones below.
-    tops = (seen & ~backdrop & ~standing & (depths[..., 1] < 0.5))[::by, ::by][:h, :w].copy()
+    # The tops in the light (not a crown's lumps, nor the ground: a lawn and a road keep their tones), for the
+    # tones below.
+    tops = (seen & ~backdrop & ~standing & ~lot & (depths[..., 1] < 0.5))[::by, ::by][:h, :w].copy()
+    # The faces turned toward the sun: in shadow, theirs is a cast shadow (影), not their own shade (陰).
+    toward = np.asarray((light.get("sun") or {}).get("direction") or (0.0, 0.0, 1.0), dtype=np.float32)
+    faces_sun = ((normals @ (toward / max(float(np.linalg.norm(toward)), 1e-6))) > CAST_FACING)[::by, ::by][:h, :w].copy()
     del depths, normals, seen, backdrop, lot, standing
+    # The marks that say what a white ground is made of (a lawn's blades, soil's dots), as far as texture goes.
+    marks, mark_info, laid = ground_marks(plan, built, out_dir, distance, line_info["foregroundM"])
 
     # 線画: the texture lines (marked edges, the ground's grid) by Freestyle, fading with distance, without the
     # light's ground; 遠景: the far band alone, its tones.
@@ -498,10 +748,18 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
 
     # 2. The tones, lit and in shadow (flat: no light needed).
     scene.world = keep_world
+    # (One bounce, off a mirror: a pane of glass gives back the tones of what stands before it.)
+    scene.cycles.max_bounces = scene.cycles.glossy_bounces = 1
     _set_materials(built, plan, "tone", ground)
     lit_tones = _render(out_dir / "_lit.png", 4)
     _set_materials(built, plan, "shadowTone", ground)
     shadow_tones = _render(out_dir / "_shadow.png", 4)
+    scene.cycles.max_bounces = 0
+    # Which pixels show leaves, and how high in their clump.
+    clumps = None
+    if any(o.get("nb_leaves") for o in scene.objects):
+        layer.material_override = _leaf_clumps()
+        clumps = _render(out_dir / "_leaves.exr", 1, exact=True)
     # Which solar cell (a face of the model) each pixel shows: light joints between them.
     cell_ids = None
     if any(o.get("nb_cell_faces") for o in built.get("place", [])):
@@ -509,8 +767,35 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
         cell_ids = _render(out_dir / "_cells.exr", 1, exact=True)[..., 0]
     layer.material_override = None
 
+    # A street of the town laid over the place's lawn or soil: a road's tones there, and its white lines.
+    if laid is not None:
+        street, line = laid
+        for tones, which in ((lit_tones, "tone"), (shadow_tones, "shadowTone")):
+            road, white_line = (1.0 - getattr(LIBRARY[name], which) for name in ("アスファルト", "白線"))
+            tones[street, :3] = (road + (white_line - road) * line[street])[:, None]
+
     # 3. Put together; at dawn, dusk and night the sky is toned too.
     tone = np.where(shadow[..., None], shadow_tones, lit_tones)
+    deeper = cast_deeper(light) if sun is not None else 0.0
+    if deeper:
+        cast = shadow & faces_sun & (tone[..., 3] > 0.5)
+        density = 1.0 - tone[cast, :3]
+        tone[cast, :3] = 1.0 - np.where(density >= CAST_MOST, density, np.minimum(density + deeper, CAST_MOST))
+    if clumps is not None:
+        # Leaves are drawn by their shade, in white, tones and black: the clumps' tops squarest to the sun are left
+        # white; the gaps between the clumps are black, wider in the shade than in the light. (Where the sun does
+        # not reach between the clumps of the sunny side, the cast shadow's tone above.)
+        leaves = (clumps[..., 3] > 0.5) & (clumps[..., 2] > 0.5) & (tone[..., 3] > 0.5)
+        sunny = sun is not None and float((light.get("sun") or {}).get("strength") or 0.0) > 0.0
+        in_light = leaves & ~shadow if sunny else np.zeros_like(leaves)
+        # Far off (in foregrounds: LEAF_FAR) the black comes up to the lit leaves' tone, as the air between lifts
+        # a far tree's darks and leaves its lights: a tree at the end of a street is not the picture's strongest
+        # black and white.
+        softer = leaf_softer(distance, line_info["foregroundM"])[..., None]
+        white = in_light & (lit[..., 0] > _srgb(LEAF_HIGH))
+        black = (in_light & (clumps[..., 0] < LEAF_GAP_LIT)) | (leaves & ~in_light & (clumps[..., 0] < LEAF_GAP))
+        tone[..., :3] = np.where(white[..., None], 1.0, tone[..., :3])
+        tone[..., :3] = np.where(black[..., None], softer, tone[..., :3])
     if sun is not None:
         tone[..., :3] = top_lighter(tone[..., :3], tops & ~shadow & (tone[..., 3] > 0.5))
     tone[..., :3] = np.minimum(tone[..., :3], (1.0 - least_tone)[..., None])
@@ -539,14 +824,16 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
     if "線画" in files:
         lines[..., 3] *= texture_reach(distance, line_info["foregroundM"])
         black = np.zeros((h, w, 4), dtype=np.float32)
-        black[..., 3] = ink[:h, :w]
+        black[..., 3] = ink[:h, :w] if marks is None else np.maximum(ink[:h, :w], marks)
         lines = _over(black, lines)
         _save(files["線画"], lines)
     files["完成"] = _save(out_dir / "完成.png", _over(white_on_beta(lines, tone, reach), _over(tone, white)))
     check = shadow_check(plan, built, shadow, lit, sun)
     check["lines"] = line_info
+    if mark_info:
+        check["groundMarks"] = mark_info
     if not os.environ.get(KEEP_ENV):
-        for name in ("_lit.png", "_shadow.png", "_depth.exr", "_normal.exr", "_cells.exr"):
+        for name in ("_lit.png", "_shadow.png", "_depth.exr", "_normal.exr", "_cells.exr", "_leaves.exr"):
             (out_dir / name).unlink(missing_ok=True)
     if grid is not None:
         grid.hide_render = False
@@ -642,6 +929,25 @@ SUPERSAMPLE_UNDER = 4_000_000
 FAR_TONES = ((100.0, 0.26), (6000.0, 0.07))
 
 
+def _leaf_clumps():
+    """A material showing, on a leaf's face (nb_leaf), how high it stands in its clump (1 at the clump's middle,
+    less toward the gaps between clumps: the same pattern as the light pass's bump) and that it is a leaf; black
+    elsewhere. To be read back exactly."""
+    mat = bpy.data.materials.get(PREFIX + "leaf_clumps") or bpy.data.materials.new(PREFIX + "leaf_clumps")
+    mat.use_nodes = True
+    nodes, links = mat.node_tree.nodes, mat.node_tree.links
+    nodes.clear()
+    out = nodes.new("ShaderNodeOutputMaterial")
+    height, leaf, _ = _clump_height(nodes, links)
+    rgb = nodes.new("ShaderNodeCombineXYZ")
+    links.new(height, rgb.inputs[0])
+    links.new(leaf, rgb.inputs[2])
+    emit = nodes.new("ShaderNodeEmission")
+    links.new(rgb.outputs[0], emit.inputs["Color"])
+    links.new(emit.outputs[0], out.inputs[0])
+    return mat
+
+
 def _depths():
     """A material showing each surface's depth from the camera (m), whether its face is marked soft
     (freestyle_face: a crown's lumps, a louvre's slats) and its object's number (BACKDROP_INDEX, GROUND_INDEX,
@@ -664,6 +970,69 @@ def _depths():
     links.new(rgb.outputs[0], emit.inputs["Color"])
     links.new(emit.outputs[0], out.inputs[0])
     return mat
+
+
+#: The ground-spot pass shows where a surface lies from the camera, within this (m), as 0–1.
+SPOT_RANGE_M = 4096.0
+
+
+def _ground_spots(camera_at):
+    """A material showing where each surface lies on the place (x and y from the camera, as ½ + ½ · offset /
+    SPOT_RANGE_M) and what ground its face is (the face attribute nb_ground_kind; 0: none); to be read back
+    exactly."""
+    mat = bpy.data.materials.get(PREFIX + "ground_spots") or bpy.data.materials.new(PREFIX + "ground_spots")
+    mat.use_nodes = True
+    nodes, links = mat.node_tree.nodes, mat.node_tree.links
+    nodes.clear()
+    out = nodes.new("ShaderNodeOutputMaterial")
+    geo = nodes.new("ShaderNodeNewGeometry")
+    moved = nodes.new("ShaderNodeVectorMath")
+    moved.operation = "SUBTRACT"
+    moved.inputs[1].default_value = tuple(camera_at)
+    links.new(geo.outputs["Position"], moved.inputs[0])
+    half = nodes.new("ShaderNodeVectorMath")
+    half.operation = "MULTIPLY_ADD"
+    half.inputs[1].default_value = (0.5 / SPOT_RANGE_M,) * 3
+    half.inputs[2].default_value = (0.5, 0.5, 0.5)
+    links.new(moved.outputs["Vector"], half.inputs[0])
+    split = nodes.new("ShaderNodeSeparateXYZ")
+    links.new(half.outputs["Vector"], split.inputs[0])
+    kind = nodes.new("ShaderNodeAttribute")
+    kind.attribute_type = "GEOMETRY"
+    kind.attribute_name = "nb_ground_kind"
+    rgb = nodes.new("ShaderNodeCombineXYZ")
+    links.new(split.outputs["X"], rgb.inputs[0])
+    links.new(split.outputs["Y"], rgb.inputs[1])
+    links.new(kind.outputs["Fac"], rgb.inputs[2])
+    emit = nodes.new("ShaderNodeEmission")
+    links.new(rgb.outputs[0], emit.inputs["Color"])
+    links.new(emit.outputs[0], out.inputs[0])
+    return mat
+
+
+def ground_marks(plan: dict, built: dict, out_dir: Path, distance: np.ndarray, foreground: float):
+    """The marks on the place's lawns and soil (groundmarks.py) as ink, their numbers, and where a street of the
+    town is laid over such ground (the pixels, and how much of each a white line covers: the town's streets carry
+    on over the place's land, which may be a lawn all over); (None, {}, None) where the place has no such ground."""
+    if not any(o.get("nb_ground_kinds") and set(o["nb_ground_kinds"]) & set(KIND_CODES) for o in built.get("place") or []):
+        return None, {}, None
+    scene = bpy.context.scene
+    at = scene.camera.matrix_world.translation
+    bpy.context.view_layer.material_override = _ground_spots(at)
+    spot = _render(out_dir / "_spots.exr", 1, exact=True)
+    bpy.context.view_layer.material_override = None
+    x = (spot[..., 0].astype(np.float64) - 0.5) * 2.0 * SPOT_RANGE_M + at.x
+    y = (spot[..., 1].astype(np.float64) - 0.5) * 2.0 * SPOT_RANGE_M + at.y
+    kind = np.where(spot[..., 3] > 0.5, spot[..., 2], 0.0)
+    streets = (plan.get("surroundings") or {}).get("streets") or []
+    street, line = laid_streets(kind, x, y, streets, street_lines(streets))
+    px_per_mm = plan["render"]["dpi"] / 25.4
+    marks = mark_spots(kind, x, y, distance, px_per_mm, TEXTURE_REACH * foreground, street, near=foreground)
+    if not os.environ.get(KEEP_ENV):
+        (out_dir / "_spots.exr").unlink(missing_ok=True)
+    on = (kind > 0.05) & ~street
+    ink = draw_marks(marks, on, px_per_mm, W_MIN_MM)
+    return ink, mark_counts(marks), ((street, line) if street.any() else None)
 
 
 def _normals():
@@ -783,6 +1152,14 @@ def top_lighter(shown: np.ndarray, tops: np.ndarray) -> np.ndarray:
     return out
 
 
+def leaf_softer(distance: np.ndarray, foreground: float) -> np.ndarray:
+    """How far a leaf's black comes up toward the tones at each pixel's distance (m), as a density: 0 up to
+    LEAF_FAR's first number of foregrounds off, LEAF_FAR_SOFTER from its second on."""
+    first, last = LEAF_FAR
+    off = distance / max(foreground, 1e-6)
+    return (np.clip((off - first) / (last - first), 0.0, 1.0) * LEAF_FAR_SOFTER).astype(np.float32)
+
+
 def texture_reach(distance: np.ndarray, foreground: float) -> np.ndarray:
     """How much of a texture line is kept at each pixel's distance (m): all of it up to TEXTURE_REACH foregrounds
     off, none a little farther (the lines end there; they are never drawn paler)."""
@@ -809,13 +1186,17 @@ def white_on_beta(lines: np.ndarray, tone: np.ndarray, reach: int = 0) -> np.nda
     return out
 
 
-def _blocked(scene, depsgraph, start: Vector, ray: Vector) -> bool:
-    """Whether something between `start` and the light (along `ray`) casts a shadow there; a room's walls do not."""
+def _blocked(scene, depsgraph, start: Vector, ray: Vector) -> bool | None:
+    """Whether something between `start` and the light (along `ray`) casts a shadow there; a room's walls do not.
+    None where only leaves stand between: the sun falls through a crown in flecks, here or not."""
+    leaves = False
     for _ in range(8):
         hit, location, _, _, obj, _ = scene.ray_cast(depsgraph, start, ray, distance=1e5)
         if not hit:
-            return False
-        if not obj.get("nb_noshadow"):
+            return None if leaves else False
+        if obj.get("nb_leaves"):
+            leaves = True
+        elif not obj.get("nb_noshadow"):
             return True
         start = location + ray * 1e-3
     return True
@@ -899,8 +1280,8 @@ def shadow_check(plan: dict, built: dict, shadow: np.ndarray, lit: np.ndarray, s
                     continue
                 start = location + Vector((0, 0, 1e-3 + 1e-4 * direction.length))
                 hidden = [_blocked(scene, depsgraph, start, ray) for ray in rays]
-                if (kind == "shadow" and not all(hidden)) or (kind == "sunny" and any(hidden)):
-                    continue  # in a soft shadow's half-light, or lit or shaded by something else
+                if None in hidden or (kind == "shadow" and not all(hidden)) or (kind == "sunny" and any(hidden)):
+                    continue  # in a soft shadow's half-light, under leaves, or lit or shaded by something else
                 x, y = int(v.x * (w - 1)), int((1 - v.y) * (h - 1))
                 results[kind][1] += 1
                 if bool(shadow[y, x]) == (kind == "shadow"):
@@ -922,17 +1303,17 @@ def shadow_check(plan: dict, built: dict, shadow: np.ndarray, lit: np.ndarray, s
                 normal = -normal
             v = world_to_camera_view(scene, cam, location)
             x, y = int(v.x * (w - 1)), int((1 - v.y) * (h - 1))
-            if not (0 <= x < w and 0 <= y < h) or _edge(shadow, x, y, edge):
-                continue
+            if not (0 <= x < w and 0 <= y < h) or _edge(shadow, x, y, edge) or hit_obj.get("nb_leaves"):
+                continue  # (leaves: lit and shaded clump by clump)
             facing = normal.dot(toward)
             start = location + normal * (1e-3 + 1e-4 * (location - origin).length)
             hidden = [_blocked(scene, depsgraph, start, ray) for ray in rays]
-            if facing < FACE_AWAY or all(hidden):
+            if facing < FACE_AWAY or all(v is True for v in hidden):
                 kind = "shadow"
-            elif facing > FACE_LIT and not any(hidden):
+            elif facing > FACE_LIT and all(v is False for v in hidden):
                 kind = "sunny"
             else:
-                continue  # grazing, or in a soft shadow's half-light
+                continue  # grazing, in a soft shadow's half-light, or under leaves
             faces[kind][1] += 1
             if bool(shadow[y, x]) == (kind == "shadow"):
                 faces[kind][0] += 1
