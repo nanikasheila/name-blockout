@@ -128,6 +128,107 @@ def _mirror(name: str, grey: float, share: float):
     return mat
 
 
+#: A tiled roof: its rows (up the slope) and columns (along the eaves) of tiles (m), a little wider than real
+#: tiles, as an artist draws them; a joint is as wide as the finest pen and this much denser than the tiles. A
+#: joint takes at most TILE_LINE_SHARE of a row: farther off the tiles are drawn by twos
+#: (TILE_LEVELS doublings), and beyond that the roof is its flat tone.
+TILE_ROW_M = 0.3
+TILE_COL_M = 0.3
+TILE_JOINT_DARKER = 0.45
+TILE_LINE_SHARE = 0.22
+TILE_LEVELS = 1
+#: The least share of a step the camera is taken to see (looking almost along it).
+TILE_SEEN_LEAST = 0.15
+#: A face is a slope when its normal leans at least this much from straight up and from level.
+TILE_SLOPE_LEAST = 0.1
+TILED = "瓦"
+
+
+def _math(nodes, links, operation: str, *values):
+    """A Math node of sockets and numbers; returns its output."""
+    node = nodes.new("ShaderNodeMath")
+    node.operation = operation
+    for i, value in enumerate(values):
+        if isinstance(value, (int, float)):
+            node.inputs[i].default_value = value
+        else:
+            links.new(value, node.inputs[i])
+    return node.outputs[0]
+
+
+def _tiles(name: str, grey: float, joint: float, pen_per_m: float):
+    """A flat tone with the joints of a tiled roof over it: rows at even steps up the slope, columns at even steps
+    along the eaves, whichever way the roof's face looks (from its normal and its place in the world).
+    `pen_per_m`: how wide the finest pen's line is (m) on a surface 1 m from the camera."""
+    mat = bpy.data.materials.get(PREFIX + name) or bpy.data.materials.new(PREFIX + name)
+    mat.use_nodes = True
+    nodes, links = mat.node_tree.nodes, mat.node_tree.links
+    nodes.clear()
+
+    def m(operation: str, *values):
+        return _math(nodes, links, operation, *values)
+
+    out = nodes.new("ShaderNodeOutputMaterial")
+    geo = nodes.new("ShaderNodeNewGeometry")
+    at = nodes.new("ShaderNodeSeparateXYZ")
+    links.new(geo.outputs["Position"], at.inputs[0])
+    normal = nodes.new("ShaderNodeSeparateXYZ")
+    links.new(geo.outputs["True Normal"], normal.inputs[0])
+    nx, ny, nz = normal.outputs
+    px, py, pz = at.outputs
+    # How far up the slope, and how far along the eaves.
+    steep = m("SQRT", m("MAXIMUM", m("SUBTRACT", 1.0, m("MULTIPLY", nz, nz)), 0.0025))
+    level_run = m("SQRT", m("MAXIMUM", m("ADD", m("MULTIPLY", nx, nx), m("MULTIPLY", ny, ny)), 0.0025))
+    up = m("DIVIDE", pz, steep)
+    along = m("DIVIDE", m("SUBTRACT", m("MULTIPLY", nx, py), m("MULTIPLY", ny, px)), level_run)
+    # The pen's width on the surface (m), across a row and across a column: each wider the more the camera looks
+    # along that way (a roof seen from the street keeps its columns and loses its rows).
+    pen = m("MULTIPLY", nodes.new("ShaderNodeCameraData").outputs["View Distance"], pen_per_m)
+
+    def across(x, y, z):
+        way = nodes.new("ShaderNodeCombineXYZ")
+        for socket, value in zip(way.inputs, (x, y, z), strict=True):
+            if isinstance(value, (int, float)):
+                socket.default_value = value
+            else:
+                links.new(value, socket)
+        looks = nodes.new("ShaderNodeVectorMath")
+        looks.operation = "DOT_PRODUCT"
+        links.new(way.outputs[0], looks.inputs[0])
+        links.new(geo.outputs["Incoming"], looks.inputs[1])
+        along_it = looks.outputs["Value"]
+        seen = m("SQRT", m("MAXIMUM", m("SUBTRACT", 1.0, m("MULTIPLY", along_it, along_it)), TILE_SEEN_LEAST**2))
+        return m("DIVIDE", pen, seen)
+
+    pen_up = across(
+        m("DIVIDE", m("MULTIPLY", m("MULTIPLY", nx, nz), -1.0), steep),
+        m("DIVIDE", m("MULTIPLY", m("MULTIPLY", ny, nz), -1.0), steep),
+        steep,
+    )
+    pen_along = across(m("DIVIDE", m("MULTIPLY", ny, -1.0), level_run), m("DIVIDE", nx, level_run), 0.0)
+
+    def joints(where, step: float, width):
+        """By ones, twos (…): never closer than a joint to TILE_LINE_SHARE of a step; beyond, none."""
+        crowded = m("DIVIDE", width, step * TILE_LINE_SHARE)
+        level = m("MINIMUM", m("MAXIMUM", m("CEIL", m("LOGARITHM", m("MAXIMUM", crowded, 1e-6), 2.0)), 0.0), float(TILE_LEVELS))
+        wide = m("MULTIPLY", m("POWER", 2.0, level), step)
+        on = m("LESS_THAN", m("FRACT", m("DIVIDE", where, wide)), m("DIVIDE", width, wide))
+        return m("MULTIPLY", on, m("LESS_THAN", crowded, float(2**TILE_LEVELS)))
+
+    # Only a slope is tiled: not a flat top, not a side (the edge of a roof's slab), not its underside.
+    sloped = m("MULTIPLY", m("GREATER_THAN", steep, TILE_SLOPE_LEAST), m("GREATER_THAN", nz, TILE_SLOPE_LEAST))
+    line = m("MULTIPLY", m("MAXIMUM", joints(up, TILE_ROW_M, pen_up), joints(along, TILE_COL_M, pen_along)), sloped)
+    mix = nodes.new("ShaderNodeMix")
+    mix.data_type = "RGBA"
+    mix.inputs["A"].default_value = (grey, grey, grey, 1.0)
+    mix.inputs["B"].default_value = (joint, joint, joint, 1.0)
+    links.new(line, mix.inputs["Factor"])
+    emit = nodes.new("ShaderNodeEmission")
+    links.new(mix.outputs["Result"], emit.inputs["Color"])
+    links.new(emit.outputs[0], out.inputs[0])
+    return mat
+
+
 #: A solar panel's cell (m), the share of a cell its joint takes, how much darker the joint is (density), and the
 #: least a cell may show (px): smaller, cells are drawn by twos (fours…), as an artist simplifies a far roof.
 CELL_M = 0.16
@@ -411,6 +512,11 @@ def _set_materials(built: dict, plan: dict, which: str, ground) -> None:
     materials = plan["develop"]["materials"]
     lighting = plan["develop"]["lighting"]
 
+    # How wide the finest pen's line is (m) on a surface 1 m from the camera.
+    scene = bpy.context.scene
+    focal_px = scene.camera.data.lens / scene.camera.data.sensor_width * max(scene.render.resolution_x, scene.render.resolution_y)
+    pen_per_m = W_MIN_MM * plan["render"]["dpi"] / 25.4 / focal_px
+
     def grey(m):
         # A tone's density is how dark it shows: 1 − density on the screen (glass: as this light shows it).
         m = seen(m, lighting.get("setting"), lighting.get("timeOfDay"))
@@ -420,6 +526,10 @@ def _set_materials(built: dict, plan: dict, which: str, ground) -> None:
         # Glass by day mirrors what is before it; everything else is its flat tone.
         if mirrors(m, lighting.get("setting"), lighting.get("timeOfDay")):
             return _mirror(f"dev_mirror_{which}", _linear(1.0 - GLASS_MIRROR_BASE), GLASS_MIRROR)
+        if m.get("name") == TILED and not m["beta"]:
+            # A tiled roof: its tiles' joints in a denser tone.
+            joint = _linear(max(0.0, 1.0 - m[which] - TILE_JOINT_DARKER))
+            return _tiles(f"dev_tiles_{which}", grey(m), joint, pen_per_m)
         return _emission(name, grey(m))
 
     for ident, objs in list(built["objects"].items()) + [(f"figure:{k}", v) for k, v in built["figures"].items()]:

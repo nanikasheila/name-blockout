@@ -947,6 +947,11 @@ def test_develop_a_town_round_the_place_and_a_tree_by_its_shade(tmp_path):
         inked += int((alpha[area] > 0.5).sum())
         toned += int(((tone[area][..., 3] > 0.5) & (tone[area][..., :3].max(axis=-1) < 0.8)).sum())
     assert inked > 50 and toned > 200, (inked, toned)
+    # Their tiled roofs show their tiles: joints darker than the tiles (瓦 0.35 + 0.45) in the light, over a part of
+    # the roofs only (most of a roof stays its tone).
+    joints = ~shade & (np.abs(tone[..., 0] - 0.2) < 0.01) & (tone[..., 3] > 0.5)
+    tiles = ~shade & (np.abs(tone[..., 0] - 0.65) < 0.01) & (tone[..., 3] > 0.5)
+    assert joints.sum() > 300 and joints.sum() < tiles.sum(), (joints.sum(), tiles.sum())
     # A wire between two poles is drawn: a black hair where it hangs (the lowest of them, the telephone cable, along
     # its sag).
     from name_blockout.blender.scene import TOWN_WIRES
