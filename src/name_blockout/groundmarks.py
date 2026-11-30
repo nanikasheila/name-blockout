@@ -35,11 +35,12 @@ BLADE_MM = (0.3, 0.7)
 #: full height. No two tufts alike: one sign laid all over reads as a wallpaper, not as grass.
 #: Beyond the foreground the marks thin out: at n times its distance, 1/n**THIN as many to the paper.
 THIN = 1.0
-#: A lawn's marks stand thick in patches and thin in others: patches this wide (m), with this share of the marks
-#: at the thinnest and the thickest. (Two evaluators who knew nothing of the picture: "one sign laid all over
-#: like a wallpaper".)
+#: A lawn's marks stand in patches, and between the patches the lawn is bare: patches this wide (m); the share of
+#: the marks from a noise's lowest (below 0: none) to its highest. (Two evaluators who knew nothing of the
+#: picture, of marks spread evenly, and of marks from 0.2 to 1.6 of them: "one sign laid all over like a
+#: wallpaper", "a stamp every 3–4 mm".)
 PATCH_M = 2.5
-PATCH = (0.2, 1.6)
+PATCH = (-1.2, 3.0)
 #: …and shrink: a tuft's most on the paper (BLADE_MM's larger) is 1/n**SHRINK of it there. (Slower than things
 #: shrink: at twice the foreground a tuft half as tall is a dot, and a lawn of dots reads as gravel.)
 SHRINK = 0.5
@@ -118,7 +119,7 @@ def spots(
         # A cell is up to twice as wide as its marks' gap asks (the grid doubles): the wider, the more of its
         # cells carry a mark, so the marks are as dense on the paper all over (no step where the grid doubles).
         # A lawn is not even: thick in patches and thin in others (PATCH_M wide), the same patches from any camera.
-        thick = PATCH[0] + (PATCH[1] - PATCH[0]) * _patches(x / PATCH_M, y / PATCH_M)
+        thick = np.maximum(PATCH[0] + (PATCH[1] - PATCH[0]) * _patches(x / PATCH_M, y / PATCH_M), 0.0)
         kept = _hash(level, ix, iy, salt=1) < KEEP * thick * (size / np.maximum(need, 1e-6)) ** 2 / 4.0 / farther**THIN
         # The cell's spot, and each pixel's distance from it.
         sx = (ix + 0.15 + 0.7 * _hash(level, ix, iy, salt=2)) * size

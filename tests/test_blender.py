@@ -776,7 +776,7 @@ def test_develop_from_above_roof_white_windows_dark_lines_black(tmp_path):
     # A dark pane that mirrors what is before it (the lawn's tone here), not a solid black; across it the sky's
     # slanting streaks, left white (a pane in the light, near enough for a streak to show a pen wide).
     pane = np.array([tone[at((x / 10.0, -0.05, z / 10.0))][0] for x in range(-27, 28) for z in range(6, 25)])
-    assert 0.3 < np.median(pane) < 0.6 and 0.02 < (pane > 0.9).mean() < 0.3, (np.median(pane), (pane > 0.9).mean())
+    assert 0.3 < np.median(pane) < 0.7 and 0.01 < (pane > 0.9).mean() < 0.3, (np.median(pane), (pane > 0.9).mean())
     # The lot's two materials keep their own tones (a lawn's, paving's: the top of a ground is not made lighter),
     # and are told apart by a line.
     bpy.ops.wm.open_mainfile(filepath=str(tmp_path / "blockout" / "panel1" / r["take"] / "scene.blend"))

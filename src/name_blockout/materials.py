@@ -78,8 +78,9 @@ NO_DAYLIGHT = ("dawn", "dusk", "night")
 #: By day from outside, a pane also mirrors what stands before it: the sky's white, a tree's dark, the ground's tone
 #: (映り込み). It is drawn as a dark pane (GLASS_MIRROR_BASE, a density) that gives back this share of what it
 #: mirrors. (Measured on a target picture: glass in the light 0.68 at the median, from 0.33 where it mirrors the
-#: sky to 0.89; a flat 0.5 before.)
-GLASS_MIRROR = 0.3
+#: sky to 0.89; a flat 0.5 before. The share is of light: at 0.3 a pane ran from 0.42, the sky, to 0.85, and two
+#: evaluators who knew nothing of the picture called it "a dark flat board"; at 0.4 the sky in it is 0.33.)
+GLASS_MIRROR = 0.4
 GLASS_MIRROR_BASE = 0.85
 
 

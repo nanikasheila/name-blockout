@@ -159,4 +159,4 @@ def test_glass_mirrors_what_is_before_it_by_day_from_outside_only():
     assert not mirrors(glass, "indoor", "noon") and not mirrors(glass, "outdoor", "night")
     assert not mirrors(wall, "outdoor", "afternoon") and not mirrors({**glass, "beta": True}, "outdoor", "noon")
     # A dark pane giving back a share of what it mirrors: the sky's white comes out a middle tone, never white.
-    assert GLASS_MIRROR_BASE > 0.8 and 0.2 <= GLASS_MIRROR <= 0.4
+    assert GLASS_MIRROR_BASE > 0.8 and 0.3 <= GLASS_MIRROR <= 0.5

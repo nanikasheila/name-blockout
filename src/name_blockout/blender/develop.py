@@ -213,20 +213,23 @@ def _worn(name: str, density: float, mirrored: float, pen_per_m: float, grain: f
 GLASS_WAVE_M = 0.9
 GLASS_WAVE_DEEP_M = 0.03
 GLASS_WAVE_PENS = (30.0, 90.0)
-#: A pane in the light shows the sky in slanting streaks, left white (the sign of glass in a drawing): a pair, this
-#: wide each (m, along the wall) and this far apart, in one of every two bands GLASS_STREAK_EVERY_M wide (which
+#: A pane shows the sky in slanting streaks, left white in the light (the sign of glass in a drawing): a pair, this
+#: wide each (m, along the wall) and this far apart, in GLASS_STREAK_KEPT of the bands GLASS_STREAK_EVERY_M wide (which
 #: ones is fixed to the place: two panes side by side do not show the same). Drawn where the wider one shows a
 #: pen wide or more (whole from two): a far window is its tone alone.
-GLASS_STREAK_M = (0.16, 0.05)
+GLASS_STREAK_M = (0.12, 0.04)
 GLASS_STREAK_APART_M = 0.07
-GLASS_STREAK_EVERY_M = 1.3
-GLASS_STREAK_KEPT = 0.5
+GLASS_STREAK_EVERY_M = 1.1
+GLASS_STREAK_KEPT = 0.3
+#: …and a pane in the shade shows them too (the sky is mirrored whether the sun reaches the pane or not), this
+#: dense instead of white: under deep eaves a glass wall is otherwise one grey board.
+GLASS_STREAK_SHADE = 0.3
 
 
-def _mirror(name: str, grey: float, share: float, pen_per_m: float, streaks: bool):
+def _mirror(name: str, grey: float, share: float, pen_per_m: float, streaks: float | None):
     """A dark pane (`grey`) that gives back `share` of what stands before it (the other things' flat tones, the
     sky's white): glass by day. `pen_per_m`: how wide the finest pen's line is (m) on a surface 1 m from the
-    camera; `streaks`: with the sky's white streaks (a pane in the light)."""
+    camera; `streaks`: the density of the sky's streaks across it (0 white; None: no streaks)."""
     mat = bpy.data.materials.get(PREFIX + name) or bpy.data.materials.new(PREFIX + name)
     mat.use_nodes = True
     nodes, links = mat.node_tree.nodes, mat.node_tree.links
@@ -262,7 +265,7 @@ def _mirror(name: str, grey: float, share: float, pen_per_m: float, streaks: boo
     mix.inputs[0].default_value = share
     links.new(emit.outputs[0], mix.inputs[1])
     links.new(glossy.outputs[0], mix.inputs[2])
-    if not streaks:
+    if streaks is None:
         links.new(mix.outputs[0], out.inputs[0])
         return mat
     at = nodes.new("ShaderNodeSeparateXYZ")
@@ -282,7 +285,7 @@ def _mirror(name: str, grey: float, share: float, pen_per_m: float, streaks: boo
     told = m("MINIMUM", m("MAXIMUM", m("SUBTRACT", m("DIVIDE", wide, pen), 1.0), 0.0), 1.0)
     streak = m("MULTIPLY", m("MULTIPLY", m("MAXIMUM", first, second), m("LESS_THAN", kept.outputs["Value"], GLASS_STREAK_KEPT)), told)
     white = nodes.new("ShaderNodeEmission")
-    white.inputs["Color"].default_value = (1.0, 1.0, 1.0, 1.0)
+    white.inputs["Color"].default_value = (*(_linear(1.0 - streaks),) * 3, 1.0)
     # (Seen by the eye alone: a pane mirrored in another shows no streak.)
     seen_by_eye = m("MULTIPLY", streak, nodes.new("ShaderNodeLightPath").outputs["Is Camera Ray"])
     with_streak = nodes.new("ShaderNodeMixShader")
@@ -515,10 +518,13 @@ LEAF_GAP_LIT = 0.3
 LEAF_FAR = (3.0, 8.0)
 LEAF_FAR_SOFTER = 0.5
 #: The leaves over a crown's masses (leafmarks.py): tufts of small leaves, each with its shade (black; far off
-#: as soft as the gaps) under it. In the light a leaf is white, one in a few LEAF_RIM (a leaf's own shade among
-#: the white; a white leaf is LEAF_RIM too where it reaches past the crown: a white leaf on a white sky is no rim).
-#: In the shade a leaf is the shade's tone, one in a few LEAF_LIGHTER lighter; in a gap between clumps, and deep
-#: in the shade side (lower in its clump than LEAF_DEEP), LEAF_DEEPER denser than the shade's tone.
+#: as soft as the gaps) under it. On a white mass a leaf is white; elsewhere in the light LEAF_RIM (a leaf's own
+#: shade), one in a few white. A white leaf is LEAF_RIM too where it reaches past the crown (a white leaf on a
+#: white sky is no rim). In the shade, and in a gap between clumps, a leaf is the shade's tone, one in a few
+#: LEAF_LIGHTER lighter. Deep in the shade side (lower in its clump than LEAF_DEEP) the mass under the leaves is
+#: LEAF_DEEPER denser than the shade's tone. (r23, every leaf in the light white and the leaves in a gap LEAF_DEEPER
+#: denser: a crown's sunny side 25% white and 52% black, its shade side 71% black, where a target's are 16%, 33%
+#: and 44%.)
 #: (Tried and left out. r20: a second, finer pattern in the clumps' heights and a crown's surface pushed in and
 #: out by a noise: "a lump of grains, a cauliflower, moth-eaten rims", and the lines' pass took twice as long.
 #: r21: tufts white in the sun over the tones, none in the gaps: "white star flowers, confetti, snow"; a crown's
@@ -729,7 +735,8 @@ def _set_materials(built: dict, plan: dict, which: str, ground, foreground: floa
     def flat(name: str, m):
         # Glass by day mirrors what is before it; everything else is its flat tone.
         if mirrors(m, lighting.get("setting"), lighting.get("timeOfDay")):
-            return _mirror(f"dev_mirror_{which}", _linear(1.0 - GLASS_MIRROR_BASE), GLASS_MIRROR, pen_per_m, which == "tone")
+            streak = 0.0 if which == "tone" else GLASS_STREAK_SHADE
+            return _mirror(f"dev_mirror_{which}", _linear(1.0 - GLASS_MIRROR_BASE), GLASS_MIRROR, pen_per_m, streak)
         if m.get("name") == TILED and not m["beta"]:
             # A tiled roof: its tiles' joints in a denser tone.
             joint = _linear(max(0.0, 1.0 - m[which] - TILE_JOINT_DARKER))
@@ -1024,9 +1031,9 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
         tone[..., :3] = np.where(deep[..., None], np.maximum(tone[..., :3] - LEAF_DEEPER, 0.0), tone[..., :3])
         tone[..., :3] = np.where(white[..., None], 1.0, tone[..., :3])
         tone[..., :3] = np.where(black[..., None], softer, tone[..., :3])
-        # The leaves themselves, over those masses: tufts of small leaves, each leaf with its shade under it. In the
-        # light a leaf is white (one in a few LEAF_RIM); in the shade the shade's tone (one in a few LEAF_LIGHTER
-        # lighter); in a gap between clumps a step denser than the shade's tone.
+        # The leaves themselves, over those masses: tufts of small leaves, each leaf with its shade under it. On
+        # a white mass a leaf is white; elsewhere in the light LEAF_RIM (one in a few white); in the shade and in
+        # a gap between clumps the shade's tone (one in a few LEAF_LIGHTER lighter).
         camera = plan["camera"]
         pixel = camera.get("sensorMm", 36.0) / (camera["lensMm"] * max(plan["render"]["sizePx"]))
         found = leaf_tufts(leaves, places, distance, distance * pixel, plan["render"]["dpi"] / 25.4)
@@ -1035,9 +1042,11 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
             c, r = tuft["px"]
             shaded = 1.0 - float(shadow_tones[r, c, 0])
             if black[r, c]:
-                leaf_tone = {"leaf": min(shaded + LEAF_DEEPER, 1.0), "light": shaded}
+                leaf_tone = {"leaf": shaded, "light": max(shaded - LEAF_LIGHTER, 0.0)}
+            elif white[r, c]:
+                leaf_tone = {"leaf": 0.0, "light": 0.0}
             elif in_light[r, c]:
-                leaf_tone = {"leaf": 0.0, "light": LEAF_RIM}
+                leaf_tone = {"leaf": LEAF_RIM, "light": 0.0}
             else:
                 dense = 1.0 - float(tone[r, c, 0])
                 leaf_tone = {"leaf": dense, "light": max(dense - LEAF_LIGHTER, 0.0)}
@@ -1184,14 +1193,14 @@ def cell_gaps(ids: np.ndarray, min_px: float) -> np.ndarray:
 SUPERSAMPLE_UNDER = 4_000_000
 #: The far band's tones: flat, lighter with distance (the air between), from the first density at the first
 #: distance (m) to the second at the second. Far things have no lines: their shapes are told by these.
-FAR_TONES = ((100.0, 0.26), (6000.0, 0.12))
+FAR_TONES = ((100.0, 0.26), (6000.0, 0.1))
 #: A far thing thins toward its foot, where the haze lies: to this share of its tone at the ground, its whole
 #: tone from this share of its distance up (m of height for each m off). (An evaluator who knew nothing of the
 #: picture: "the mountains are one flat sheet". Tried and left out, r22: its slopes wooded in patches of a noise,
 #: "a camouflage pattern": mountains are told apart by standing one behind another (far.py), each thinning to
 #: its foot, not by marks on them.)
-FAR_FOOT = 0.4
-FAR_FOOT_UP = 0.03
+FAR_FOOT = 0.25
+FAR_FOOT_UP = 0.1
 
 
 def _leaf_clumps():

@@ -44,10 +44,10 @@ LEAF_WIDE = 0.62
 LEAF_TURN = 0.7
 #: One leaf in this many is its tuft's lighter tone (a leaf turned to the light among its neighbours).
 LIGHTER_ONE = 3
-#: A leaf's shade lies under it, this far down the picture (in the tuft's half width) and this much wider than the
-#: leaf (px on each side, at the least 1).
-SHADE_DOWN = 0.22
-SHADE_WIDER = 0.06
+#: A leaf's shade lies under it, this far down the picture (in the tuft's half width), a pixel wider than the leaf
+#: on each side. (At 0.22 and wider by 0.06 of the tuft's half width, r23, two evaluators who knew nothing of the
+#: picture: "too much black": a crown's sunny side 52% black where a target's is 33%.)
+SHADE_DOWN = 0.12
 
 
 def tufts(leaf: np.ndarray, place: np.ndarray, distance: np.ndarray, per: np.ndarray, px_per_mm: float) -> list[dict]:
@@ -142,7 +142,7 @@ def draw(
         behind = distance[y0:y1, x0:x1]
         free = (behind <= 0.0) | (behind >= tuft["distanceM"] - 1.5 * tuft["radiusM"])
         on_leaf = leaf[y0:y1, x0:x1] if leaf is not None else np.ones(free.shape, dtype=bool)
-        wider = max(1.0, SHADE_WIDER * radius)
+        wider = 1.0
         marks = _leaves(tuft)
         tones = np.full(free.shape, -1.0, dtype=np.float32)
         for under in (True, False) if value.get("shade") is not None else (False,):
