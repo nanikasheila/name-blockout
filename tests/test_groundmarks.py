@@ -72,7 +72,8 @@ def test_marks_stand_all_over_a_lawn_and_soil_as_dense_near_and_far_and_nowhere_
         assert 0 < m["distanceM"] <= 80.0
         # …at its cell's spot of the place (the nearest pixel to it).
         size = CELL_M * 2 ** m["cell"][0]
-        assert math.hypot(x[r, c] - m["atM"][0], y[r, c] - m["atM"][1]) < NEAR_SPOT * size
+        # (atM is written to the millimetre.)
+        assert math.hypot(x[r, c] - m["atM"][0], y[r, c] - m["atM"][1]) < NEAR_SPOT * size + 0.001
     # A texture, not a pattern: about a mark to every few gap × gap of the paper, as many far off as near by
     # (looking down, and along the ground, where its rows close up).
     for cam, pitch in (((0.0, -30.0, 12.0), 25.0), ((0.0, -30.0, 1.6), 3.0)):

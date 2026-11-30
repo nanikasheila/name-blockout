@@ -8,6 +8,7 @@ from name_blockout.lines import (
     FADE_FROM,
     FADE_POWER,
     FOLD_DEPTH,
+    FOREGROUND_MIN_M,
     MID_TONE,
     OUTLINE_REACH,
     TONE_FROM,
@@ -92,14 +93,18 @@ def test_beyond_the_foreground_a_boundary_counts_less_and_tones_take_over():
         z[10:30, 10 + 40 * i : 30 + 40 * i] = metres
     depth, *_ = boundary_depths(z, thing, None, None, d_ref=5.0, deepest=5.0)
     got = [float(depth[20, 10 + 40 * i]) for i in range(5)]
-    # 1/distance, and beyond the foreground again by the distance squared: twice as far, an eighth as deep.
-    assert got[0] == 1.0 and abs(got[1] - 0.5 * 0.5**FADE_POWER) < 1e-3
+    # 1/distance, and beyond the foreground again by the distance's FADE_POWER: twice as far, a sixteenth as deep,
+    # which is less than an outline counts (the finest line).
+    assert got[0] == 1.0 and 0.5 * 0.5**FADE_POWER < FOLD_DEPTH and abs(got[1] - FOLD_DEPTH) < 1e-4
+    near, *_ = boundary_depths(z, thing, None, None, d_ref=8.0, deepest=5.0)
+    assert abs(float(near[20, 50]) - 0.5 * 0.8**FADE_POWER) < 1e-3
     # Farther still it is its outline that counts: the finest line up to OUTLINE_REACH foregrounds, then less.
     assert abs(got[2] - FOLD_DEPTH) < 1e-4 and abs(got[4] - FOLD_DEPTH * OUTLINE_REACH * 5 / 80) < 1e-5
     mm = widths(depth, 1.0)
-    # 10 m: a thinner line; 20 m and 40 m: the finest (black, never a paler hair); 80 m: none.
-    assert mm[20, 10] == W_MAX_MM and W_MIN_MM < mm[20, 50] < 0.5 * W_MAX_MM
-    assert mm[20, 90] == mm[20, 130] == W_MIN_MM and W_MAX_MM * got[4] ** 0.5 < W_DROP_MM and mm[20, 170] == 0
+    # 10 m, 20 m and 40 m: the finest (black, never a paler hair); 80 m: none. A little beyond the foreground (10 m
+    # with the foreground at 8 m): a thinner line.
+    assert mm[20, 10] == W_MAX_MM and W_MIN_MM < widths(near, 1.0)[20, 50] < W_MAX_MM
+    assert mm[20, 50] == mm[20, 90] == mm[20, 130] == W_MIN_MM and W_MAX_MM * got[4] ** 0.5 < W_DROP_MM and mm[20, 170] == 0
     # …and there the tone takes over: the far post is toned, the near one left as it is; the ground never.
     floor = tone_floor(z, thing, 5.0)
     assert floor[20, 20] == 0 and abs(floor[20, 180] - MID_TONE * (1 - TONE_FROM * 5 / 80)) < 1e-4 and floor[5, 180] == 0
@@ -271,10 +276,19 @@ def test_a_line_is_black_and_no_thinner_than_the_finest_or_not_there():
 
 def test_the_foreground_is_found_from_the_nearest_clear_boundaries():
     z, thing, normal = _scene()
+    _, d_ref, deepest = boundary_depths(z * 10, thing, normal, None)
+    assert 35 <= d_ref <= 45
+    # The deepest boundaries here: the near box before the wall (1/40 − 1/200: as a thing 50 m off against the sky).
+    assert 45 <= deepest <= 55
+    # However near the nearest thing is (the box 4 m off), the foreground reaches FOREGROUND_MIN_M: a house 30 m down
+    # a street keeps its lines though one stands beside a car. How deep the deepest boundaries are is as found.
     _, d_ref, deepest = boundary_depths(z, thing, normal, None)
-    assert 3.5 <= d_ref <= 4.5
-    # The deepest boundaries here: the near box before the wall (1/4 − 1/20: as a thing 5 m off against the sky).
-    assert 4.5 <= deepest <= 5.5
+    assert d_ref == FOREGROUND_MIN_M and 4.5 <= deepest <= 5.5
+    far = z.copy()
+    far[10:40, 70:100] = 30.0
+    far[far == 20.0] = 60.0
+    kept, _, _ = boundary_depths(far, thing, normal, None)
+    assert kept[10:40, 70].max() >= FOLD_DEPTH * 0.99
 
 
 def test_a_room_s_deepest_boundary_is_as_thick_as_a_lot_s():

@@ -20,7 +20,7 @@ KIND_CODES = {"草": 0.25, "土": 0.5}
 CELL_M = 0.1
 #: A mark to about every GAP_MM × GAP_MM of the paper (mm), at most (KEEP). (Measured on a target picture: a lawn
 #: in the light shows a third of its paper inked, 0.33; its tone gives 0.25 of that, its blades the rest.)
-GAP_MM = 0.62
+GAP_MM = 0.4
 #: The share of cells that carry a mark where the cells are widest (the rest stay empty: a lawn's marks are not
 #: a pattern); a quarter of it where they are narrowest.
 KEEP = 0.9
@@ -28,7 +28,7 @@ KEEP = 0.9
 NEAR_SPOT = 0.2
 #: A tuft's height (m), and what it may show as on the paper (mm): smaller, the marks end.
 BLADE_M = (0.2, 0.3)
-BLADE_MM = (0.3, 0.7)
+BLADE_MM = (0.25, 0.5)
 #: A tuft's blades, side by side (from one point they would make an arrowhead): one to BLADES_MOST of them, each
 #: standing up to BLADE_ASIDE of the tuft's height to either side, leaning up to BLADE_LEAN degrees from upright
 #: (outward the farther aside, LEAN_JITTER either way) and BLADE_SHARE of the tuft's height tall; the first one
@@ -44,9 +44,13 @@ PATCH = (-1.2, 3.0)
 #: …and shrink: a tuft's most on the paper (BLADE_MM's larger) is 1/n**SHRINK of it there. (Slower than things
 #: shrink: at twice the foreground a tuft half as tall is a dot, and a lawn of dots reads as gravel.)
 SHRINK = 0.5
-BLADES_MOST = 4
+#: (r23–r28, tufts of up to four blades, 0.7 mm tall at the most, one to every 0.62 mm, in patches from none to
+#: three times as many: every round "the same ハ-shaped stamp, a symbol". Now one or two short blades, leaning
+#: more, two and a half times as many to the paper: a hatching of short strokes, as a pen
+#: draws a lawn, not a sign for grass.)
+BLADES_MOST = 2
 BLADE_ASIDE = 0.5
-BLADE_LEAN = 24.0
+BLADE_LEAN = 35.0
 BLADE_SHARE = (0.45, 0.9)
 LEAN_JITTER = 8.0
 #: A dot of soil: as wide as this many pen widths; this many to a mark, within a blade's height of each other.

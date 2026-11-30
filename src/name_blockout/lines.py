@@ -58,14 +58,22 @@ FOLD_MIN_DEG = 30.0
 #: as it gets; from the far band on nothing is deep.
 D_REF_MIN = 1.5
 D_REF_MAX = FAR_M
+#: However near the nearest things are, the foreground counts as reaching at least this far (m): what is counted in
+#: foregrounds (a boundary's fade, an outline's and a fold's reach, the tones' floor, the texture lines' and the
+#: leaves' reach) is counted from here. (r28: a street seen from beside a car had its foreground 5 m off, so the
+#: houses 25–50 m down the street, 5–10 foregrounds, were pale shapes with no line and no window; in a target they
+#: are drawn in fine lines, windows and all, and only from 80 m or so does the air take them.)
+FOREGROUND_MIN_M = 20.0
 #: Boundaries deeper than this share of their distance are clear ones: the nearest of them tell where the
 #: picture's foreground is, the deepest how deep its boundaries get.
 D_REF_GAP = 0.05
 D_REF_PERCENTILE = 5.0
 DEEPEST_PERCENTILE = 95.0
 #: Beyond this many foregrounds off a boundary counts less: × (FADE_FROM × foreground / distance) ^ FADE_POWER.
+#: (With the square, a house's eaves 2.4 foregrounds off were still drawn 0.25 mm wide: by the cube they are the
+#: finest line from 2.2 foregrounds on.)
 FADE_FROM = 1.0
-FADE_POWER = 2.0
+FADE_POWER = 3.0
 #: Where one surface stands before another by more than this share of its distance, it is a thing's outline (not a
 #: curved surface's own turn): it counts at least as a fold in the foreground, up to OUTLINE_REACH foregrounds off
 #: (as far as a floor's joints are drawn: an outline matters more than a joint), then less with distance. So does
@@ -101,15 +109,15 @@ def _shift(a: np.ndarray, dy: int, dx: int) -> np.ndarray:
 
 def scales(z: np.ndarray, thing: np.ndarray, gap: np.ndarray) -> tuple[float, float]:
     """The picture's foreground distance (m: where its nearest clear boundaries are) and the distance a thing
-    against the sky would be at to make the picture's deepest boundaries (1 / their jump of 1/z), both kept within
-    D_REF_MIN–D_REF_MAX. `gap`: each pixel's jump of 1/z."""
+    against the sky would be at to make the picture's deepest boundaries (1 / their jump of 1/z): the first kept
+    within FOREGROUND_MIN_M–D_REF_MAX, the second within D_REF_MIN–D_REF_MAX. `gap`: each pixel's jump of 1/z."""
     clear = thing & (gap * z > D_REF_GAP)
     if clear.any():
         near = float(np.percentile(z[clear], D_REF_PERCENTILE))
         deepest = 1.0 / max(float(np.percentile(gap[clear], DEEPEST_PERCENTILE)), 1e-6)
     else:
         near = deepest = float(np.percentile(z[thing], D_REF_PERCENTILE)) if thing.any() else D_REF_MAX
-    return tuple(float(min(D_REF_MAX, max(D_REF_MIN, v))) for v in (near, deepest))
+    return (float(min(D_REF_MAX, max(FOREGROUND_MIN_M, near))), float(min(D_REF_MAX, max(D_REF_MIN, deepest))))
 
 
 def line_fade(z: np.ndarray, thing: np.ndarray, d_ref: float) -> np.ndarray:

@@ -950,10 +950,18 @@ def test_develop_a_town_round_the_place_and_a_tree_by_its_shade(tmp_path):
     lawn = tone[foot][..., 0][~shade[foot]]
     own, deeper = ((np.abs(lawn - v) < 0.01).sum() for v in (0.75, 0.65))
     assert own > 10 * deeper > 0, (own, deeper)
-    # The air between thins what is far off: nothing up to 30 m, 0.35 of the density from 200 m on.
+    # The air between thins what is far off: nothing up to 30 m, 0.6 of the density from 90 m on…
     from name_blockout.blender.develop import air
 
-    assert [round(float(v), 3) for v in air(np.array([10.0, 30.0, 115.0, 200.0, 500.0]))] == [0.0, 0.0, 0.175, 0.35, 0.35]
+    assert [round(float(v), 3) for v in air(np.array([10.0, 30.0, 60.0, 90.0, 500.0]))] == [0.0, 0.0, 0.3, 0.6, 0.6]
+    # …and nothing up to 1.5 foregrounds: what the picture is of keeps its tones (a house 45 m off, seen from 40 m).
+    assert [round(float(v), 3) for v in air(np.array([45.0, 60.0, 90.0, 120.0]), 40.0)] == [0.0, 0.0, 0.3, 0.6]
+    # A standing thing's face takes a veil of tone from the air (a far wall is not paper white); the ground does not.
+    from name_blockout.blender.develop import AIR_VEIL, air_veil
+
+    veil = air_veil(np.array([10.0, 60.0, 90.0, 500.0, 500.0]), np.array([True, True, True, True, False]))
+    assert [round(float(v), 3) for v in veil] == [0.0, round(AIR_VEIL / 2, 3), AIR_VEIL, AIR_VEIL, 0.0]
+    assert 0.1 <= AIR_VEIL <= 0.3
     # The lot lies on the ground round it and casts no shadow of its own: no strip of shade along its edge, where
     # the town's ground begins (the town stands on that ground, just under the lot).
     assert around["levelM"] == -0.05 and {h["centreM"][2] for h in around["houses"]} == {-0.05}

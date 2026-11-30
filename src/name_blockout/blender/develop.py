@@ -595,11 +595,17 @@ LEAF_DEEPER = 0.15
 #: A place pass's range (m from the camera each way).
 PLACE_RANGE_M = 2048.0
 #: The air between: from this far off (m) to this far, every tone thins out, to this share of its density lost
-#: at the most (the far band has tones of its own, FAR_TONES). A far house is not as dark as a near one. (In
+#: at the most (the far band has tones of its own, FAR_TONES), and a standing thing's face takes at least AIR_VEIL
+#: of tone there. A far house is neither as dark nor as white as a near one: its tones close up into greys. (In
 #: metres, not in foregrounds: with 1.5–6 foregrounds, a street seen from 10 m lost its road and its houses'
-#: windows 60 m off, "the asphalt is gone, the houses melt into white".)
-AIR_M = (30.0, 200.0)
-AIR_MOST = 0.35
+#: windows 60 m off, "the asphalt is gone, the houses melt into white". r28, 30–200 m and 0.35 with no veil: seen
+#: from above, the houses 50–100 m off across the road were 11% black and 23% white where a target's are 1.5% and
+#: 5%, "the far houses are as heavy as the near one".) The air starts no nearer than AIR_FROM foregrounds: what
+#: the picture is of (a house 25–45 m off, seen from above) keeps its blacks.
+AIR_M = (30.0, 90.0)
+AIR_FROM = 1.5
+AIR_MOST = 0.6
+AIR_VEIL = 0.2
 #: Where a thing meets another (a wall's foot, under the eaves, an inner corner): within CONTACT_M (m) of the other,
 #: where less than CONTACT_UNDER of the sky's half shows, the tone is CONTACT_DEEPER denser (to CAST_MOST at the
 #: most): a wall's lowest 0.1 m. (A wider, lighter step round it, under 0.8, was tried: on a flight of steps it
@@ -980,6 +986,7 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
     standing = seen & ~backdrop & (normals[..., 2] < UP_NORMAL)
     distance = depths[::by, ::by, 0][:h, :w].copy()
     least_tone = tone_floor(distance, standing[::by, ::by][:h, :w], line_info["foregroundM"])
+    least_tone = np.maximum(least_tone, air_veil(distance, standing[::by, ::by][:h, :w], line_info["foregroundM"]))
     # The tops in the light (not a crown's lumps, nor the ground: a lawn and a road keep their tones), for the
     # tones below.
     tops = (seen & ~backdrop & ~standing & ~lot & (depths[..., 1] < 0.5))[::by, ::by][:h, :w].copy()
@@ -1161,7 +1168,7 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
     if sun is not None:
         tone[..., :3] = top_lighter(tone[..., :3], tops & ~shadow & (tone[..., 3] > 0.5))
     # The air between the eye and a far thing.
-    thin = np.where(far_band, 0.0, air(distance))
+    thin = np.where(far_band, 0.0, air(distance, line_info["foregroundM"]))
     tone[..., :3] = 1.0 - (1.0 - tone[..., :3]) * (1.0 - thin[..., None])
     tone[..., :3] = np.minimum(tone[..., :3], (1.0 - least_tone)[..., None])
     if cell_ids is not None:
@@ -1543,11 +1550,12 @@ def top_lighter(shown: np.ndarray, tops: np.ndarray) -> np.ndarray:
     return out
 
 
-def air(distance: np.ndarray) -> np.ndarray:
+def air(distance: np.ndarray, foreground: float = 0.0) -> np.ndarray:
     """The share of its density a tone loses to the air at each pixel's distance (m): none up to AIR_M's first
-    number, AIR_MOST from its second on."""
-    first, last = AIR_M
-    return (np.clip((distance - first) / (last - first), 0.0, 1.0) * AIR_MOST).astype(np.float32)
+    number (or AIR_FROM foregrounds, if that is farther: the picture's own subject keeps its tones), AIR_MOST from
+    AIR_M's span farther on."""
+    first = max(AIR_M[0], AIR_FROM * foreground)
+    return (np.clip((distance - first) / (AIR_M[1] - AIR_M[0]), 0.0, 1.0) * AIR_MOST).astype(np.float32)
 
 
 def _places(camera_at):
@@ -1598,6 +1606,12 @@ def leaf_softer(distance: np.ndarray, foreground: float) -> np.ndarray:
     first, last = LEAF_FAR
     off = distance / max(foreground, 1e-6)
     return (np.clip((off - first) / (last - first), 0.0, 1.0) * LEAF_FAR_SOFTER).astype(np.float32)
+
+
+def air_veil(distance: np.ndarray, standing: np.ndarray, foreground: float = 0.0) -> np.ndarray:
+    """The least tone the air gives a standing thing at each pixel's distance (m): none where the air takes
+    nothing, AIR_VEIL where it takes the most (a far wall is not paper white)."""
+    return np.where(standing, air(distance, foreground) * (AIR_VEIL / AIR_MOST), 0.0).astype(np.float32)
 
 
 def texture_reach(distance: np.ndarray, foreground: float) -> np.ndarray:
