@@ -892,11 +892,11 @@ def test_develop_a_town_round_the_place_and_a_tree_by_its_shade(tmp_path):
     # Its leaves in clumps: the lit tone (草 0.5), the shade (0.7), and black in the gaps between the clumps.
     assert {round(float(v), 2) for v in tone[crown][..., 0].ravel()} >= {0.5, 0.3, 0.0}
     assert bpy.data.objects["tree_crown"].get("nb_leaves") and bpy.data.objects["NB_town_trees"].get("nb_leaves")
-    # (Far off, in foregrounds, a leaf's white and black come toward the tones: none of it up to 3 foregrounds,
-    # 0.3 of the way from 8 on.)
+    # (Far off, in foregrounds, a leaf's black comes up toward the tones: none of it up to 3 foregrounds, half the
+    # way from 8 on.)
     from name_blockout.blender.develop import leaf_softer
 
-    assert [round(float(v), 3) for v in leaf_softer(np.array([5.0, 30.0, 55.0, 200.0]), 10.0)] == [0.0, 0.0, 0.15, 0.3]
+    assert [round(float(v), 3) for v in leaf_softer(np.array([5.0, 30.0, 55.0, 200.0]), 10.0)] == [0.0, 0.0, 0.25, 0.5]
     assert {round(v.value) for v in bpy.data.objects["tree_crown"].data.attributes["nb_leaf"].data} == {0, 1}  # not the planter
     # The street before the lot (its middle on y = −17, 5 m wide): a road's tone, a white line 0.6 m in from its
     # edge, and no line drawn where it lies on the ground.

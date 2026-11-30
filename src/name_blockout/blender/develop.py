@@ -344,10 +344,11 @@ LEAF_HIGH = 0.85
 #: In the shade (about a third of a crown's surface), and in the light (a quarter).
 LEAF_GAP = 0.36
 LEAF_GAP_LIT = 0.3
-#: Far leaves are softer: from this many foregrounds off to this many, their white goes to a light tone and their
-#: black to a dark one (LEAF_FAR_SOFTER from white and from black: 30% and 70%, the lit leaves' tone between).
+#: Far leaves are softer: from this many foregrounds off to this many, the black of their gaps comes up to a tone
+#: (LEAF_FAR_SOFTER from black: 50%, the lit leaves' own tone); their white stays. (Measured on a target picture:
+#: the trees down a street are 8–9% white and 1–8% black, where a near crown is a third black.)
 LEAF_FAR = (3.0, 8.0)
-LEAF_FAR_SOFTER = 0.3
+LEAF_FAR_SOFTER = 0.5
 #: The clumps' cells are pushed about by a noise this many clumps wide, by up to this share of a clump.
 LEAF_PUSH_WIDE = 1.5
 LEAF_PUSH = 0.8
@@ -787,12 +788,13 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
         leaves = (clumps[..., 3] > 0.5) & (clumps[..., 2] > 0.5) & (tone[..., 3] > 0.5)
         sunny = sun is not None and float((light.get("sun") or {}).get("strength") or 0.0) > 0.0
         in_light = leaves & ~shadow if sunny else np.zeros_like(leaves)
-        # Far off (in foregrounds: LEAF_FAR) the white and the black come toward the tones, as the air between
-        # softens a far tree: a tree at the end of a street is not the picture's strongest black and white.
+        # Far off (in foregrounds: LEAF_FAR) the black comes up to the lit leaves' tone, as the air between lifts
+        # a far tree's darks and leaves its lights: a tree at the end of a street is not the picture's strongest
+        # black and white.
         softer = leaf_softer(distance, line_info["foregroundM"])[..., None]
         white = in_light & (lit[..., 0] > _srgb(LEAF_HIGH))
         black = (in_light & (clumps[..., 0] < LEAF_GAP_LIT)) | (leaves & ~in_light & (clumps[..., 0] < LEAF_GAP))
-        tone[..., :3] = np.where(white[..., None], 1.0 - softer, tone[..., :3])
+        tone[..., :3] = np.where(white[..., None], 1.0, tone[..., :3])
         tone[..., :3] = np.where(black[..., None], softer, tone[..., :3])
     if sun is not None:
         tone[..., :3] = top_lighter(tone[..., :3], tops & ~shadow & (tone[..., 3] > 0.5))
@@ -1151,7 +1153,7 @@ def top_lighter(shown: np.ndarray, tops: np.ndarray) -> np.ndarray:
 
 
 def leaf_softer(distance: np.ndarray, foreground: float) -> np.ndarray:
-    """How far a leaf's white and black come toward the tones at each pixel's distance (m), as a density: 0 up to
+    """How far a leaf's black comes up toward the tones at each pixel's distance (m), as a density: 0 up to
     LEAF_FAR's first number of foregrounds off, LEAF_FAR_SOFTER from its second on."""
     first, last = LEAF_FAR
     off = distance / max(foreground, 1e-6)

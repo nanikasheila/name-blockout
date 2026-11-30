@@ -34,6 +34,9 @@ BLADE_MM = (0.3, 0.7)
 #: three of them (the middle one first).
 #: Beyond the foreground the marks thin out: at n times its distance, 1/n**THIN as many to the paper.
 THIN = 1.0
+#: …and shrink: a tuft's most on the paper (BLADE_MM's larger) is 1/n**SHRINK of it there. (Slower than things
+#: shrink: at twice the foreground a tuft half as tall is a dot, and a lawn of dots reads as gravel.)
+SHRINK = 0.5
 BLADES = ((0.0, 2.0, 1.0), (-0.4, -14.0, 0.6), (0.38, 12.0, 0.75))
 LEAN_JITTER = 8.0
 #: A dot of soil: as wide as this many pen widths; this many to a mark, within a blade's height of each other.
@@ -193,7 +196,7 @@ def draw(marks: list[dict], on: np.ndarray, px_per_mm: float, pen_mm: float) -> 
         tall = BLADE_M[0] + (BLADE_M[1] - BLADE_M[0]) * float(_hash(*key, salt=4))
         # As tall as it shows, at most BLADE_MM's larger in the foreground and less the farther (as things shrink
         # with distance), never under its smaller.
-        most = max(BLADE_MM[1] / mark.get("farther", 1.0), BLADE_MM[0])
+        most = max(BLADE_MM[1] / mark.get("farther", 1.0) ** SHRINK, BLADE_MM[0])
         tall_px = min(max(tall / per, BLADE_MM[0] * px_per_mm), most * px_per_mm)
         stamps: list[tuple[float, float, float]] = []
         if mark["kind"] == "土":
