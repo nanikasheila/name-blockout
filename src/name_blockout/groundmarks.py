@@ -29,9 +29,10 @@ NEAR_SPOT = 0.2
 #: A tuft's height (m), and what it may show as on the paper (mm): smaller, the marks end.
 BLADE_M = (0.2, 0.3)
 BLADE_MM = (0.3, 0.7)
-#: A tuft's blades, side by side (from one point they would make an arrowhead): where each stands (across, in
-#: tuft heights), how far it leans (degrees from upright) and its share of the tuft's height. A tuft has one to
-#: three of them (the middle one first).
+#: A tuft's blades, side by side (from one point they would make an arrowhead): one to BLADES_MOST of them, each
+#: standing up to BLADE_ASIDE of the tuft's height to either side, leaning up to BLADE_LEAN degrees from upright
+#: (outward the farther aside, LEAN_JITTER either way) and BLADE_SHARE of the tuft's height tall; the first one
+#: full height. No two tufts alike: one sign laid all over reads as a wallpaper, not as grass.
 #: Beyond the foreground the marks thin out: at n times its distance, 1/n**THIN as many to the paper.
 THIN = 1.0
 #: A lawn's marks stand thick in patches and thin in others: patches this wide (m), with this share of the marks
@@ -42,7 +43,10 @@ PATCH = (0.2, 1.6)
 #: …and shrink: a tuft's most on the paper (BLADE_MM's larger) is 1/n**SHRINK of it there. (Slower than things
 #: shrink: at twice the foreground a tuft half as tall is a dot, and a lawn of dots reads as gravel.)
 SHRINK = 0.5
-BLADES = ((0.0, 2.0, 1.0), (-0.4, -14.0, 0.6), (0.38, 12.0, 0.75))
+BLADES_MOST = 4
+BLADE_ASIDE = 0.5
+BLADE_LEAN = 24.0
+BLADE_SHARE = (0.45, 0.9)
 LEAN_JITTER = 8.0
 #: A dot of soil: as wide as this many pen widths; this many to a mark, within a blade's height of each other.
 DOT_WIDTHS = 1.3
@@ -196,7 +200,7 @@ def _stamp(ink: np.ndarray, cx: float, cy: float, radius: float) -> None:
 
 def draw(marks: list[dict], on: np.ndarray, px_per_mm: float, pen_mm: float) -> np.ndarray:
     """The marks as ink (0–1) on a picture the size of `on` (the pixels that show a ground to mark): each tuft
-    three strokes of the finest pen side by side, upward from its spot; each mark of soil a few dots a pen's width
+    a few strokes of the finest pen side by side, upward from its spot; each mark of soil a few dots a pen's width
     across. A mark that would run over anything else (a thing standing by its spot, a path's edge) is left out:
     a mark is not to be mistaken for a part of a thing."""
     ink = np.zeros(on.shape, dtype=np.float32)
@@ -222,9 +226,12 @@ def draw(marks: list[dict], on: np.ndarray, px_per_mm: float, pen_mm: float) -> 
                 d = tall_px * (0.3 + 0.7 * float(_hash(*key, salt=20 + i)))
                 stamps.append((cx + d * math.cos(a), cy + 0.4 * d * math.sin(a), radius * DOT_WIDTHS))
         else:
-            blades = BLADES[: 1 + min(len(BLADES) - 1, int(len(BLADES) * float(_hash(*key, salt=5))))]
-            for i, (aside, lean, share) in enumerate(blades):
-                lean += LEAN_JITTER * (2.0 * float(_hash(*key, salt=30 + i)) - 1.0)
+            for i in range(1 + min(BLADES_MOST - 1, int(BLADES_MOST * float(_hash(*key, salt=5))))):
+                aside, share = 0.0, 1.0
+                if i:
+                    aside = BLADE_ASIDE * (2.0 * float(_hash(*key, salt=40 + i)) - 1.0)
+                    share = BLADE_SHARE[0] + (BLADE_SHARE[1] - BLADE_SHARE[0]) * float(_hash(*key, salt=50 + i))
+                lean = BLADE_LEAN * aside / BLADE_ASIDE + LEAN_JITTER * (2.0 * float(_hash(*key, salt=30 + i)) - 1.0)
                 dx, dy = math.sin(math.radians(lean)), -math.cos(math.radians(lean))
                 steps = max(2, int(tall_px * share * 2))
                 for s in range(steps + 1):

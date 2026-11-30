@@ -318,12 +318,14 @@ def add_skyline(layer: dict, coll, material):
 
 
 def add_mountains(layer: dict, coll, material):
-    """The ridge as one strip from the ground up to it; only its outline is drawn (silhouette)."""
+    """The ridge, and the lower one before it, each as one strip from the ground up to it; only their outlines are
+    drawn (silhouette)."""
     bm = bmesh.new()
-    top = [bm.verts.new(tuple(p)) for p in layer["ridge"]]
-    foot = [bm.verts.new((p[0], p[1], 0.0)) for p in layer["ridge"]]
-    for i in range(len(top) - 1):
-        bm.faces.new((foot[i], foot[i + 1], top[i + 1], top[i]))
+    for ridge in (layer["ridge"], layer.get("front") or []):
+        top = [bm.verts.new(tuple(p)) for p in ridge]
+        foot = [bm.verts.new((p[0], p[1], 0.0)) for p in ridge]
+        for i in range(len(top) - 1):
+            bm.faces.new((foot[i], foot[i + 1], top[i + 1], top[i]))
     return _mesh_object(PREFIX + "mountains", bm, coll, material)
 
 

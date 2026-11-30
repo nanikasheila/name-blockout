@@ -1,8 +1,8 @@
-"""Tufts of leaves over a crown's tones: where they stand and what they cover (synthetic passes only)."""
+"""Tufts of small leaves over a crown's tones: where they stand and what they cover (synthetic passes only)."""
 
 import numpy as np
 
-from name_blockout.leafmarks import SMALLEST_MM, TUFT_MM, draw, tufts
+from name_blockout.leafmarks import LIGHTER_ONE, SHADE_DOWN, SMALLEST_MM, TUFT_MM, draw, tufts
 
 PX_PER_MM = 300 / 25.4
 
@@ -46,30 +46,66 @@ def test_far_off_a_tuft_is_too_small_to_draw():
     assert tufts(leaf, place, distance, per, PX_PER_MM) == []
 
 
+def _tones(found, leaf=0.3, light=0.0, shade=1.0):
+    return [{"leaf": leaf, "light": light, "shade": shade} for _ in found]
+
+
+def test_a_tuft_is_small_leaves_each_with_its_shade_under_it():
+    leaf, place, distance, per = _crown()
+    found = tufts(leaf, place, distance, per, PX_PER_MM)
+    cover, density = draw(found, _tones(found), distance, leaf)
+    assert cover.any()
+    shown = {round(float(v), 2) for v in density[cover]}
+    assert shown == {0.0, 0.3, 1.0}  # the leaves, the lighter ones among them, and the shade
+    inside = cover & leaf
+    leaves, shade = inside & (density < 0.5), inside & (density > 0.5)
+    # Most of a crown is leaves; the black between them is their shade (a fifth to a half of it).
+    assert 0.3 < leaves[leaf].mean() < 0.75 and 0.15 < shade[leaf].mean() < 0.5, (leaves[leaf].mean(), shade[leaf].mean())
+    # One leaf in LIGHTER_ONE is the lighter tone.
+    lighter = (inside & (density < 0.1)).sum() / leaves.sum()
+    assert abs(lighter - 1.0 / LIGHTER_ONE) < 0.12, lighter
+    # A leaf is small: a run of leaf pixels along a row is far shorter than its tuft is wide.
+    runs = []
+    for row in leaves[::7]:
+        edges = np.flatnonzero(np.diff(np.concatenate([[0], row.astype(np.int8), [0]])))
+        runs += list(edges[1::2] - edges[::2])
+    assert np.median(runs) < 0.35 * TUFT_MM * PX_PER_MM, np.median(runs)
+    # The shade lies under its leaf: one tuft alone has its shade lower down the picture than its leaves, by a
+    # share of its width.
+    one = max(found, key=lambda t: t["radiusPx"])
+    cover, density = draw([one], _tones([one]), np.zeros_like(distance), np.ones_like(leaf))
+    rows = np.nonzero(cover)[0]
+    lower = rows[density[cover] > 0.5].mean() - rows[density[cover] < 0.5].mean()
+    assert SHADE_DOWN * one["radiusPx"] < lower < one["radiusPx"], (lower, one["radiusPx"])
+    # Without a shade, leaves alone.
+    cover, density = draw(found, _tones(found, shade=None), distance, leaf)
+    assert {round(float(v), 2) for v in density[cover]} == {0.0, 0.3}
+
+
 def test_a_tuft_reaches_over_the_sky_and_not_over_a_nearer_thing():
     leaf, place, distance, per = _crown()
     found = tufts(leaf, place, distance, per, PX_PER_MM)
     # A roof before the crown's left half, 5 m nearer.
     distance = distance.copy()
     distance[:, :150] = 24.0
-    values = [0.0 if i % 2 else 0.3 for i in range(len(found))]
-    cover, density = draw(found, values, distance)
+    cover, density = draw(found, _tones(found, 0.5, 0.3), distance, leaf)
     assert cover.any() and not cover[:, :150].any()
-    assert (cover & ~leaf).sum() > 50  # past the crown's rim, over the sky
-    assert 0.2 < cover[leaf & (distance > 24.5)].mean() < 0.95  # leaves, and the tones between them
-    assert {round(float(v), 2) for v in density[cover]} == {0.0, 0.3}
+    past = cover & ~leaf
+    assert past.sum() > 50  # past the crown's rim, over the sky
+    # Leaves only out there: the shade stays on the crown.
+    assert {round(float(v), 2) for v in density[past]} == {0.3, 0.5}
     # A tuft that is not drawn covers nothing.
     none, _ = draw(found, [None] * len(found), distance)
     assert not none.any()
 
 
-def test_a_light_tuft_is_a_shade_past_its_crowns_rim():
+def test_a_light_leaf_is_a_shade_past_its_crowns_rim():
     leaf, place, distance, per = _crown()
     found = tufts(leaf, place, distance, per, PX_PER_MM)
-    cover, density = draw(found, [0.0] * len(found), distance, leaf, 0.3)
+    cover, density = draw(found, _tones(found, 0.0, 0.0, None), distance, leaf, 0.3)
     past = cover & ~leaf
     assert past.sum() > 50 and {round(float(v), 2) for v in density[past]} == {0.3}
     assert {round(float(v), 2) for v in density[cover & leaf]} == {0.0}
-    # A tuft denser than that keeps its tone past the rim.
-    cover, density = draw(found, [0.7] * len(found), distance, leaf, 0.3)
+    # A leaf denser than that keeps its tone past the rim.
+    cover, density = draw(found, _tones(found, 0.7, 0.7, None), distance, leaf, 0.3)
     assert {round(float(v), 2) for v in density[cover]} == {0.7}

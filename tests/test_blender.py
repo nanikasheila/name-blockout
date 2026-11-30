@@ -738,6 +738,7 @@ def test_develop_from_above_roof_white_windows_dark_lines_black(tmp_path):
     same; its concrete roof's top in the light is white, its glass front dark; where the lawn meets the paving the
     lot has a line; and no line is a pale hair."""
     import bpy
+    import numpy as np
 
     from name_blockout.blender.picture import load
     from name_blockout.camera import fit_camera
@@ -769,11 +770,13 @@ def test_develop_from_above_roof_white_windows_dark_lines_black(tmp_path):
         return round(y * 2), round(x * 2)  # the instruction's pixels (150 dpi) → the picture's (300 dpi)
 
     tone = load(tmp_path / "案" / "panel1" / r["take"] / "トーン.png")
-    roof, glass = at((-4.5, -0.5, 3.3)), at((0.0, -0.05, 1.5))
+    roof = at((-4.5, -0.5, 3.3))
     assert 0 <= roof[0] < tone.shape[0] and 0 <= roof[1] < tone.shape[1], roof
     assert tone[roof][3] > 0.99 and tone[roof][:3].min() > 0.99, tone[roof]  # コンクリート 0.1 − the top's 0.15: white
-    # A dark pane that mirrors what is before it (the lawn's tone here), not a solid black.
-    assert 0.3 < tone[glass][:3].max() < 0.6, tone[glass]
+    # A dark pane that mirrors what is before it (the lawn's tone here), not a solid black; across it the sky's
+    # slanting streaks, left white (a pane in the light, near enough for a streak to show a pen wide).
+    pane = np.array([tone[at((x / 10.0, -0.05, z / 10.0))][0] for x in range(-27, 28) for z in range(6, 25)])
+    assert 0.3 < np.median(pane) < 0.6 and 0.02 < (pane > 0.9).mean() < 0.3, (np.median(pane), (pane > 0.9).mean())
     # The lot's two materials keep their own tones (a lawn's, paving's: the top of a ground is not made lighter),
     # and are told apart by a line.
     bpy.ops.wm.open_mainfile(filepath=str(tmp_path / "blockout" / "panel1" / r["take"] / "scene.blend"))
@@ -898,9 +901,10 @@ def test_develop_a_town_round_the_place_and_a_tree_by_its_shade(tmp_path):
     from name_blockout.blender.develop import leaf_softer
 
     assert [round(float(v), 3) for v in leaf_softer(np.array([5.0, 30.0, 55.0, 200.0]), 10.0)] == [0.0, 0.0, 0.25, 0.5]
-    # Its leaves in tufts along the masses' edges (leafmarks.py), each of its mass's tone, one in three a step
-    # lighter (the lit tone 0.5 → 0.3 dense); deep in a clump on the shade side, 0.15 deeper than the shade (0.85).
-    assert {round(float(v), 2) for v in tone[wider][..., 0].ravel()} >= {0.7, 0.15}
+    # Its leaves in tufts of small leaves over those masses (leafmarks.py), each leaf with its black shade under
+    # it: white in the light, one in three 0.3 dense; in the shade the shade's tone (0.7), one in three 0.2
+    # lighter; in a gap between clumps 0.15 deeper than the shade (0.85).
+    assert {round(float(v), 2) for v in tone[wider][..., 0].ravel()} >= {1.0, 0.7, 0.5, 0.3, 0.15, 0.0}
     said = next(c["leafTufts"] for c in json.loads((work / "check.json").read_text(encoding="utf-8"))["checks"] if "leafTufts" in c)
     assert said["tufts"] > 20 and said["white"] < said["tufts"], said
     # The crown is not pushed about for it: the scene's meshes are as they were built.

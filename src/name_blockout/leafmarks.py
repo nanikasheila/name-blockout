@@ -1,14 +1,15 @@
-"""The leaves of a crown, a hedge, a bush: tufts of leaves along the edges of its tones.
+"""The leaves of a crown, a hedge, a bush: tufts of small leaves, each leaf with its shade under it.
 
 A crown's tones (develop.py: white, tones and black by its clumps) give its light and its shade in masses, and
-masses with smooth edges read as rocks, not as leaves. A tuft is a rosette of a few pointed leaves, a few
-millimetres across on the paper, of the tone of the mass it stands in: inside its mass it does not show, and where
-it crosses into the next mass, or past the crown's rim, the edge between them becomes leaves. (One tuft in a few
-is a step lighter than its mass: single leaves catching the light.) No line is drawn: a natural thing is told by
-its shade.
+masses alone read as rocks, not as leaves. A tuft is a handful of small leaves (each pointed at both ends, a
+millimetre or so long on the paper) scattered about a spot, the leaves of the tone their spot's light gives them,
+and under each leaf its shade, a little down the picture: the black between the leaves is what tells them apart.
+No line is drawn: a natural thing is told by its shade.
 
-Tufts of white alone over a crown's tones were tried (r21) and read as "white star flowers, confetti, snow": a
-leaf is told by the edge of a mass, not by a mark of its own.
+Tried and left out. r21: rosettes of a few long leaves, white alone, over the tones: "white star flowers,
+confetti, snow". r22: the same rosettes of the tone of the mass each stood in, so that only the edges between
+masses were leaves: "star cut-outs, broccoli": the masses stayed flat greys with round edges, and a leaf as long
+as its tuft is a star.
 
 The tufts stand at fixed spots of the place (a grid over x, y and z, one tuft a cell at most), so the same tree
 has the same tufts from any camera, and the same instruction gives the same picture. Blender-free: from the
@@ -33,12 +34,20 @@ CELL_M = 0.4
 KEEP = 0.85
 #: A tuft is about this many cells wide: the tufts lie over one another, as leaves do.
 TUFTS_OVER = 2.2
-#: A tuft's leaves (how many, at the least and the most), a leaf's length (in the tuft's half width) and its width
-#: (a share of its length), how far its direction strays from an even fan (a share of the angle between two).
-LEAVES = (4, 7)
-LEAF_LONG = (0.55, 1.0)
-LEAF_WIDE = 0.42
-LEAF_STRAY = 0.35
+#: A tuft's leaves: how many (at the least and the most), how far from the tuft's middle a leaf's own middle lies
+#: (in the tuft's half width, at the most), a leaf's length (in the tuft's half width) and its width (a share of
+#: its length), and how far it turns from pointing straight out of the tuft (radians, either way).
+LEAVES = (9, 14)
+LEAF_OUT = 0.8
+LEAF_LONG = (0.38, 0.62)
+LEAF_WIDE = 0.62
+LEAF_TURN = 0.7
+#: One leaf in this many is its tuft's lighter tone (a leaf turned to the light among its neighbours).
+LIGHTER_ONE = 3
+#: A leaf's shade lies under it, this far down the picture (in the tuft's half width) and this much wider than the
+#: leaf (px on each side, at the least 1).
+SHADE_DOWN = 0.22
+SHADE_WIDER = 0.06
 
 
 def tufts(leaf: np.ndarray, place: np.ndarray, distance: np.ndarray, per: np.ndarray, px_per_mm: float) -> list[dict]:
@@ -88,14 +97,35 @@ def tufts(leaf: np.ndarray, place: np.ndarray, distance: np.ndarray, per: np.nda
     return out
 
 
+def _leaves(tuft: dict) -> list[tuple[float, float, float, float, float, bool]]:
+    """A tuft's leaves, each an ellipse on the picture: its middle (px, from the tuft's), its half length and half
+    width (px), its direction (radians), and whether it is one of the lighter ones."""
+    key = [np.asarray(v) for v in tuft["cell"]]
+    radius = tuft["radiusPx"]
+    n = LEAVES[0] + min(int(float(_hash(*key, salt=21)) * (LEAVES[1] - LEAVES[0] + 1)), LEAVES[1] - LEAVES[0])
+    turn = 2.0 * math.pi * float(_hash(*key, salt=22))
+    out = []
+    for i in range(n):
+        h = [float(_hash(*key, np.asarray(i), salt=23 + k)) for k in range(5)]
+        # (Evenly round the tuft, by the golden angle; farther out the later ones.)
+        angle = turn + 2.399963 * i + (h[0] - 0.5) * 0.6
+        off = radius * LEAF_OUT * math.sqrt((i + h[1]) / n)
+        long = radius * (LEAF_LONG[0] + (LEAF_LONG[1] - LEAF_LONG[0]) * h[2]) / 2.0
+        facing = angle + (h[3] - 0.5) * 2.0 * LEAF_TURN
+        out.append((off * math.cos(angle), off * math.sin(angle), long, long * LEAF_WIDE, facing, h[4] < 1.0 / LIGHTER_ONE))
+    return out
+
+
 def draw(
-    found: list[dict], values: list[float | None], distance: np.ndarray, leaf: np.ndarray | None = None, rim: float | None = None
+    found: list[dict], values: list[dict | None], distance: np.ndarray, leaf: np.ndarray | None = None, rim: float | None = None
 ) -> tuple[np.ndarray, np.ndarray]:
-    """The tufts on a picture the size of `distance`: which pixels a tuft's leaves cover, and the density (0 white
-    – 1 black) of each of those. `values`: each tuft's density (None: not drawn). A tuft does not cover what
-    stands nearer than it (a roof before the tree), and does reach over what lies behind (the sky, a far house): a
-    crown's rim is leaves. With `leaf` (the pixels that show leaves) and `rim`, a tuft lighter than `rim` is `rim`
-    where it reaches past the leaves: a white leaf over a white sky would be no rim at all."""
+    """The tufts on a picture the size of `distance`: which pixels a tuft covers, and the density (0 white – 1
+    black) of each of those. `values`: for each tuft (None: not drawn) the density of its leaves (`leaf`), of its
+    lighter leaves (`light`) and of the shade under its leaves (`shade`; None: no shade). A tuft does not cover
+    what stands nearer than it (a roof before the tree), and its leaves do reach over what lies behind (the sky, a
+    far house): a crown's rim is leaves. The shade stays on the leaves (`leaf`: the pixels that show leaves). With
+    `rim`, a leaf lighter than `rim` is `rim` where it reaches past the leaves: a white leaf over a white sky
+    would be no rim at all."""
     h, w = distance.shape
     cover = np.zeros((h, w), dtype=bool)
     density = np.zeros((h, w), dtype=np.float32)
@@ -103,30 +133,35 @@ def draw(
         if value is None:
             continue
         (cx, cy), radius = tuft["px"], tuft["radiusPx"]
-        x0, x1 = max(0, int(cx - radius - 1)), min(w, int(cx + radius + 2))
-        y0, y1 = max(0, int(cy - radius - 1)), min(h, int(cy + radius + 2))
+        down = SHADE_DOWN * radius
+        x0, x1 = max(0, int(cx - radius - 2)), min(w, int(cx + radius + 3))
+        y0, y1 = max(0, int(cy - radius - 2)), min(h, int(cy + radius + down + 3))
         if x0 >= x1 or y0 >= y1:
             continue
-        key = [np.asarray(v) for v in tuft["cell"]]
-        n = LEAVES[0] + min(int(float(_hash(*key, salt=21)) * (LEAVES[1] - LEAVES[0] + 1)), LEAVES[1] - LEAVES[0])
-        turn = 2.0 * math.pi * float(_hash(*key, salt=22))
         yy, xx = np.mgrid[y0:y1, x0:x1]
-        dx, dy = xx - cx, yy - cy
-        inked = np.zeros(dx.shape, dtype=bool)
-        for i in range(n):
-            stray = float(_hash(*key, np.asarray(i), salt=23)) - 0.5
-            angle = turn + 2.0 * math.pi * (i + LEAF_STRAY * stray) / n
-            long = radius * (LEAF_LONG[0] + (LEAF_LONG[1] - LEAF_LONG[0]) * float(_hash(*key, np.asarray(i), salt=24)))
-            along = dx * math.cos(angle) + dy * math.sin(angle)
-            across = -dx * math.sin(angle) + dy * math.cos(angle)
-            # Pointed at both ends, widest in its middle.
-            half = long * LEAF_WIDE / 2.0 * np.sin(math.pi * np.clip(along / max(long, 1e-6), 0.0, 1.0)) ** 0.7
-            inked |= (along >= 0.0) & (along <= long) & (np.abs(across) <= half)
         behind = distance[y0:y1, x0:x1]
-        inked &= (behind <= 0.0) | (behind >= tuft["distanceM"] - 1.5 * tuft["radiusM"])
+        free = (behind <= 0.0) | (behind >= tuft["distanceM"] - 1.5 * tuft["radiusM"])
+        on_leaf = leaf[y0:y1, x0:x1] if leaf is not None else np.ones(free.shape, dtype=bool)
+        wider = max(1.0, SHADE_WIDER * radius)
+        marks = _leaves(tuft)
+        tones = np.full(free.shape, -1.0, dtype=np.float32)
+        for under in (True, False) if value.get("shade") is not None else (False,):
+            for mx, my, long, wide, facing, lighter in marks:
+                dx, dy = xx - (cx + mx), yy - (cy + my + (down if under else 0.0))
+                along = dx * math.cos(facing) + dy * math.sin(facing)
+                across = -dx * math.sin(facing) + dy * math.cos(facing)
+                more = wider if under else 0.0
+                # Pointed at both ends, widest in its middle.
+                inked = np.abs(across) <= (wide + more) * (1.0 - (along / (long + more)) ** 2)
+                if under:
+                    tones[inked & on_leaf] = value["shade"]
+                else:
+                    tone = value["light"] if lighter else value["leaf"]
+                    if rim is not None and tone < rim:
+                        tones[inked] = np.where(on_leaf[inked], tone, rim)
+                    else:
+                        tones[inked] = tone
+        inked = (tones >= 0.0) & free
         cover[y0:y1, x0:x1] |= inked
-        if leaf is not None and rim is not None and value < rim:
-            density[y0:y1, x0:x1][inked] = np.where(leaf[y0:y1, x0:x1][inked], value, rim)
-        else:
-            density[y0:y1, x0:x1][inked] = value
+        density[y0:y1, x0:x1][inked] = tones[inked]
     return cover, density

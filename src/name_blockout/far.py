@@ -114,10 +114,16 @@ def skyline(camera: Camera, layer: dict, span: tuple[float, float]) -> dict:
 
 #: A ridge's small ups and downs (a share of the height's range, for the roughest of them).
 RIDGE_ROUGH = 0.12
+#: Before the ridge a lower one, nearer (this share of the ridge's distance), as high in the picture as this share
+#: of the ridge's middle height (at its lowest and its highest): mountains stand one behind another, the nearer
+#: the darker, and that is what tells them from a wall.
+FRONT_NEARER = 0.35
+FRONT_HIGH = (0.3, 0.8)
 
 
 def mountains(camera: Camera, layer: dict, span: tuple[float, float]) -> dict:
-    """A ridge along the far arc: heights from a few waves with seeded phases (rough, but the same each time)."""
+    """A ridge along the far arc: heights from a few waves with seeded phases (rough, but the same each time); and
+    a lower ridge before it (`front`)."""
     rng = random.Random(layer.get("seed", 0))
     d, (lo, hi) = _range(layer, "mountains")
     waves = [(rng.uniform(0.6, 1.4) * k, rng.uniform(0, 2 * math.pi), 1.0 / k**1.3) for k in (1, 2, 3, 5, 8, 13, 21)]
@@ -136,7 +142,18 @@ def mountains(camera: Camera, layer: dict, span: tuple[float, float]) -> dict:
         dist = d * (1.0 + 0.08 * math.sin(u * 2.3 + waves[0][1]))
         x, y = _at(camera, a, dist)
         ridge.append([round(x, 2), round(y, 2), round(height, 2)])
-    return {"kind": "mountains", "distanceM": d, "ridge": ridge}
+    # (After the ridge's numbers, so the ridge keeps its shape.)
+    lower = [(rng.uniform(0.6, 1.4) * k, rng.uniform(0, 2 * math.pi), 1.0 / k**1.3) for k in (2, 3, 5, 8, 13, 21)]
+    lower_total = sum(w for _, _, w in lower)
+    front = []
+    for i in range(n + 1):
+        a = span[0] + (span[1] - span[0]) * i / n
+        u = math.radians(a) * 3.0
+        value = sum(w * math.sin(f * u + p) for f, p, w in lower) / lower_total
+        share = FRONT_HIGH[0] + (FRONT_HIGH[1] - FRONT_HIGH[0]) * (0.5 + 0.5 * value)
+        x, y = _at(camera, a, d * FRONT_NEARER)
+        front.append([round(x, 2), round(y, 2), round(share * FRONT_NEARER * (lo + hi) / 2.0, 2)])
+    return {"kind": "mountains", "distanceM": d, "ridge": ridge, "front": front}
 
 
 def trees(camera: Camera, layer: dict, span: tuple[float, float]) -> dict:

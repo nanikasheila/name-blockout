@@ -206,41 +206,90 @@ def _worn(name: str, density: float, mirrored: float, pen_per_m: float, grain: f
     return mat
 
 
-#: A pane of glass waves by this much (m) over this width (m).
+#: A pane of glass waves by this much (m) over this width (m), where a wave shows this many pens wide or more on
+#: the paper (none under the first number, whole from the second): the waves of a far pane are smaller than a
+#: pen's line can tell, and read as stains on it. (Two evaluators who knew nothing of the picture, r22: "black
+#: stains without meaning, wriggling dirt".)
 GLASS_WAVE_M = 0.9
-GLASS_WAVE_DEEP_M = 0.05
+GLASS_WAVE_DEEP_M = 0.03
+GLASS_WAVE_PENS = (30.0, 90.0)
+#: A pane in the light shows the sky in slanting streaks, left white (the sign of glass in a drawing): a pair, this
+#: wide each (m, along the wall) and this far apart, in one of every two bands GLASS_STREAK_EVERY_M wide (which
+#: ones is fixed to the place: two panes side by side do not show the same). Drawn where the wider one shows a
+#: pen wide or more (whole from two): a far window is its tone alone.
+GLASS_STREAK_M = (0.16, 0.05)
+GLASS_STREAK_APART_M = 0.07
+GLASS_STREAK_EVERY_M = 1.3
+GLASS_STREAK_KEPT = 0.5
 
 
-def _mirror(name: str, grey: float, share: float):
+def _mirror(name: str, grey: float, share: float, pen_per_m: float, streaks: bool):
     """A dark pane (`grey`) that gives back `share` of what stands before it (the other things' flat tones, the
-    sky's white): glass by day."""
+    sky's white): glass by day. `pen_per_m`: how wide the finest pen's line is (m) on a surface 1 m from the
+    camera; `streaks`: with the sky's white streaks (a pane in the light)."""
     mat = bpy.data.materials.get(PREFIX + name) or bpy.data.materials.new(PREFIX + name)
     mat.use_nodes = True
     nodes, links = mat.node_tree.nodes, mat.node_tree.links
     nodes.clear()
+
+    def m(op, *values):
+        return _math(nodes, links, op, *values)
+
     out = nodes.new("ShaderNodeOutputMaterial")
     emit = nodes.new("ShaderNodeEmission")
     emit.inputs["Color"].default_value = (grey, grey, grey, 1.0)
     glossy = nodes.new("ShaderNodeBsdfGlossy")
     glossy.inputs["Color"].default_value = (1.0, 1.0, 1.0, 1.0)
     glossy.inputs["Roughness"].default_value = 0.0
+    # One pen's width (m) at this pane.
+    pen = m("MULTIPLY", nodes.new("ShaderNodeCameraData").outputs["View Distance"], pen_per_m)
+    position = nodes.new("ShaderNodeNewGeometry").outputs["Position"]
     # A pane is not quite flat: what it gives back bends across it (a roof's edge in it is a wave, and two panes
     # side by side do not show the same).
     waves = nodes.new("ShaderNodeTexNoise")
     waves.noise_dimensions = "3D"
     waves.inputs["Scale"].default_value = 1.0 / GLASS_WAVE_M
     waves.inputs["Detail"].default_value = 0.0
-    links.new(nodes.new("ShaderNodeNewGeometry").outputs["Position"], waves.inputs["Vector"])
+    links.new(position, waves.inputs["Vector"])
     bump = nodes.new("ShaderNodeBump")
-    bump.inputs["Strength"].default_value = 1.0
     bump.inputs["Distance"].default_value = GLASS_WAVE_DEEP_M
+    lo, hi = GLASS_WAVE_PENS
+    shown = m("MINIMUM", m("MAXIMUM", m("DIVIDE", m("SUBTRACT", m("DIVIDE", GLASS_WAVE_M, pen), lo), hi - lo), 0.0), 1.0)
+    links.new(shown, bump.inputs["Strength"])
     links.new(waves.outputs["Fac"], bump.inputs["Height"])
     links.new(bump.outputs["Normal"], glossy.inputs["Normal"])
     mix = nodes.new("ShaderNodeMixShader")
     mix.inputs[0].default_value = share
     links.new(emit.outputs[0], mix.inputs[1])
     links.new(glossy.outputs[0], mix.inputs[2])
-    links.new(mix.outputs[0], out.inputs[0])
+    if not streaks:
+        links.new(mix.outputs[0], out.inputs[0])
+        return mat
+    at = nodes.new("ShaderNodeSeparateXYZ")
+    links.new(position, at.inputs[0])
+    # Slanting across a wall along x or along y alike.
+    slant = m("DIVIDE", m("ADD", m("ADD", at.outputs["X"], at.outputs["Y"]), at.outputs["Z"]), GLASS_STREAK_EVERY_M)
+    band = m("FLOOR", slant)
+    within = m("MULTIPLY", m("SUBTRACT", slant, band), GLASS_STREAK_EVERY_M)
+    kept = nodes.new("ShaderNodeTexWhiteNoise")
+    kept.noise_dimensions = "1D"
+    links.new(band, kept.inputs["W"])
+    wide, thin = GLASS_STREAK_M
+    first = m("LESS_THAN", within, wide)
+    second = m(
+        "MULTIPLY", m("GREATER_THAN", within, wide + GLASS_STREAK_APART_M), m("LESS_THAN", within, wide + GLASS_STREAK_APART_M + thin)
+    )
+    told = m("MINIMUM", m("MAXIMUM", m("SUBTRACT", m("DIVIDE", wide, pen), 1.0), 0.0), 1.0)
+    streak = m("MULTIPLY", m("MULTIPLY", m("MAXIMUM", first, second), m("LESS_THAN", kept.outputs["Value"], GLASS_STREAK_KEPT)), told)
+    white = nodes.new("ShaderNodeEmission")
+    white.inputs["Color"].default_value = (1.0, 1.0, 1.0, 1.0)
+    # (Seen by the eye alone: a pane mirrored in another shows no streak.)
+    seen_by_eye = m("MULTIPLY", streak, nodes.new("ShaderNodeLightPath").outputs["Is Camera Ray"])
+    with_streak = nodes.new("ShaderNodeMixShader")
+    links.new(seen_by_eye, with_streak.inputs[0])
+    links.new(mix.outputs[0], with_streak.inputs[1])
+    links.new(white.outputs[0], with_streak.inputs[2])
+    links.new(with_streak.outputs[0], out.inputs[0])
     return mat
 
 
@@ -465,17 +514,19 @@ LEAF_GAP_LIT = 0.3
 #: the trees down a street are 8–9% white and 1–8% black, where a near crown is a third black.)
 LEAF_FAR = (3.0, 8.0)
 LEAF_FAR_SOFTER = 0.5
-#: Tufts of leaves along the edges of a crown's masses (leafmarks.py): each of its mass's tone; one in
-#: LEAF_LIGHTER_ONE a step lighter (LEAF_LIGHTER less dense; in a white mass, LEAF_RIM: a leaf's shade among the
-#: white). A white tuft is LEAF_RIM where it reaches past the crown (a white leaf on a white sky is no rim). Deep
-#: in the shade side (lower in its clump than LEAF_DEEP) a leaf is LEAF_DEEPER denser than the shade's tone.
+#: The leaves over a crown's masses (leafmarks.py): tufts of small leaves, each with its shade (black; far off
+#: as soft as the gaps) under it. In the light a leaf is white, one in a few LEAF_RIM (a leaf's own shade among
+#: the white; a white leaf is LEAF_RIM too where it reaches past the crown: a white leaf on a white sky is no rim).
+#: In the shade a leaf is the shade's tone, one in a few LEAF_LIGHTER lighter; in a gap between clumps, and deep
+#: in the shade side (lower in its clump than LEAF_DEEP), LEAF_DEEPER denser than the shade's tone.
 #: (Tried and left out. r20: a second, finer pattern in the clumps' heights and a crown's surface pushed in and
 #: out by a noise: "a lump of grains, a cauliflower, moth-eaten rims", and the lines' pass took twice as long.
 #: r21: tufts white in the sun over the tones, none in the gaps: "white star flowers, confetti, snow"; a crown's
-#: sunny side 25% white and 17% black, where a target's is 16% and 33%.)
+#: sunny side 25% white and 17% black, where a target's is 16% and 33%. r22: rosettes of a few long pointed
+#: leaves, each of its mass's tone, so that only the masses' edges were leaves: "star cut-outs, broccoli", the
+#: masses still flat greys with round edges.)
 #: No boundary line within this many pixels of a tuft (a line's end between two leaves is a stray dash).
 LEAF_CLEAR_PX = 3
-LEAF_LIGHTER_ONE = 3
 LEAF_LIGHTER = 0.2
 LEAF_RIM = 0.3
 LEAF_DEEP = 0.5
@@ -678,7 +729,7 @@ def _set_materials(built: dict, plan: dict, which: str, ground, foreground: floa
     def flat(name: str, m):
         # Glass by day mirrors what is before it; everything else is its flat tone.
         if mirrors(m, lighting.get("setting"), lighting.get("timeOfDay")):
-            return _mirror(f"dev_mirror_{which}", _linear(1.0 - GLASS_MIRROR_BASE), GLASS_MIRROR)
+            return _mirror(f"dev_mirror_{which}", _linear(1.0 - GLASS_MIRROR_BASE), GLASS_MIRROR, pen_per_m, which == "tone")
         if m.get("name") == TILED and not m["beta"]:
             # A tiled roof: its tiles' joints in a denser tone.
             joint = _linear(max(0.0, 1.0 - m[which] - TILE_JOINT_DARKER))
@@ -973,22 +1024,28 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
         tone[..., :3] = np.where(deep[..., None], np.maximum(tone[..., :3] - LEAF_DEEPER, 0.0), tone[..., :3])
         tone[..., :3] = np.where(white[..., None], 1.0, tone[..., :3])
         tone[..., :3] = np.where(black[..., None], softer, tone[..., :3])
-        # The leaves themselves: tufts of the tone of the mass each stands in, so every edge between two masses,
-        # and the crown's rim, is leaves; one tuft in LEAF_LIGHTER_ONE a step lighter than its mass.
+        # The leaves themselves, over those masses: tufts of small leaves, each leaf with its shade under it. In the
+        # light a leaf is white (one in a few LEAF_RIM); in the shade the shade's tone (one in a few LEAF_LIGHTER
+        # lighter); in a gap between clumps a step denser than the shade's tone.
         camera = plan["camera"]
         pixel = camera.get("sensorMm", 36.0) / (camera["lensMm"] * max(plan["render"]["sizePx"]))
         found = leaf_tufts(leaves, places, distance, distance * pixel, plan["render"]["dpi"] / 25.4)
         values = []
         for tuft in found:
             c, r = tuft["px"]
-            dense = 1.0 - float(tone[r, c, 0])
-            if not black[r, c] and sum(tuft["cell"]) % LEAF_LIGHTER_ONE == 0:
-                dense = LEAF_RIM if white[r, c] else max(dense - LEAF_LIGHTER, 0.0)
-            values.append(dense)
+            shaded = 1.0 - float(shadow_tones[r, c, 0])
+            if black[r, c]:
+                leaf_tone = {"leaf": min(shaded + LEAF_DEEPER, 1.0), "light": shaded}
+            elif in_light[r, c]:
+                leaf_tone = {"leaf": 0.0, "light": LEAF_RIM}
+            else:
+                dense = 1.0 - float(tone[r, c, 0])
+                leaf_tone = {"leaf": dense, "light": max(dense - LEAF_LIGHTER, 0.0)}
+            values.append({**leaf_tone, "shade": 1.0 - float(softer[r, c, 0])})
         tufted, tuft_density = draw_tufts(found, values, distance, leaves, LEAF_RIM)
         tone[tufted, :3] = (1.0 - tuft_density[tufted])[:, None]
         tone[tufted, 3] = 1.0
-        leaf_info = {"tufts": len(values), "white": sum(v == 0.0 for v in values)}
+        leaf_info = {"tufts": len(values), "white": sum(v["leaf"] == 0.0 for v in values)}
     if sun is not None:
         tone[..., :3] = top_lighter(tone[..., :3], tops & ~shadow & (tone[..., 3] > 0.5))
     # The air between the eye and a far thing.
@@ -1127,16 +1184,14 @@ def cell_gaps(ids: np.ndarray, min_px: float) -> np.ndarray:
 SUPERSAMPLE_UNDER = 4_000_000
 #: The far band's tones: flat, lighter with distance (the air between), from the first density at the first
 #: distance (m) to the second at the second. Far things have no lines: their shapes are told by these.
-FAR_TONES = ((100.0, 0.26), (6000.0, 0.14))
+FAR_TONES = ((100.0, 0.26), (6000.0, 0.12))
 #: A far thing thins toward its foot, where the haze lies: to this share of its tone at the ground, its whole
-#: tone from this share of its distance up (m of height for each m off). Its slopes are wooded in patches: where a
-#: noise (this share of its distance wide, three times as wide as high) is over FAR_WOODS_OVER, this much more of
-#: its tone. (An evaluator who knew nothing of the picture: "the mountains are one flat sheet".)
+#: tone from this share of its distance up (m of height for each m off). (An evaluator who knew nothing of the
+#: picture: "the mountains are one flat sheet". Tried and left out, r22: its slopes wooded in patches of a noise,
+#: "a camouflage pattern": mountains are told apart by standing one behind another (far.py), each thinning to
+#: its foot, not by marks on them.)
 FAR_FOOT = 0.4
 FAR_FOOT_UP = 0.03
-FAR_WOODS = 0.02
-FAR_WOODS_OVER = 0.52
-FAR_WOODS_MORE = 0.4
 
 
 def _leaf_clumps():
@@ -1287,7 +1342,7 @@ def tone_far() -> None:
     shown.inputs["To Min"].default_value = 1.0 - t0
     shown.inputs["To Max"].default_value = 1.0 - t1
     links.new(log.outputs[0], shown.inputs["Value"])
-    # Thinner toward its foot, deeper where it is wooded.
+    # Thinner toward its foot.
     geo = nodes.new("ShaderNodeNewGeometry")
     at = nodes.new("ShaderNodeSeparateXYZ")
     links.new(geo.outputs["Position"], at.inputs[0])
@@ -1300,29 +1355,7 @@ def tone_far() -> None:
         _math(nodes, links, "MULTIPLY", _math(nodes, links, "MINIMUM", _math(nodes, links, "MAXIMUM", up, 0.0), 1.0), 1.0 - FAR_FOOT),
         FAR_FOOT,
     )
-    seen_at = nodes.new("ShaderNodeCombineXYZ")
-    wide = _math(nodes, links, "MULTIPLY", far, FAR_WOODS)
-    for k, (axis, squeeze) in enumerate((("X", 1.0), ("Y", 1.0), ("Z", 3.0))):
-        links.new(_math(nodes, links, "MULTIPLY", _math(nodes, links, "DIVIDE", at.outputs[axis], wide), squeeze), seen_at.inputs[k])
-    woods = nodes.new("ShaderNodeTexNoise")
-    woods.noise_dimensions = "3D"
-    woods.inputs["Scale"].default_value = 1.0
-    woods.inputs["Detail"].default_value = 3.0
-    links.new(seen_at.outputs[0], woods.inputs["Vector"])
-    wooded = _math(
-        nodes,
-        links,
-        "ADD",
-        _math(nodes, links, "MULTIPLY", _math(nodes, links, "GREATER_THAN", woods.outputs["Fac"], FAR_WOODS_OVER), FAR_WOODS_MORE),
-        1.0,
-    )
-    dense = _math(
-        nodes,
-        links,
-        "MULTIPLY",
-        _math(nodes, links, "MULTIPLY", _math(nodes, links, "SUBTRACT", 1.0, shown.outputs["Result"]), foot),
-        wooded,
-    )
+    dense = _math(nodes, links, "MULTIPLY", _math(nodes, links, "SUBTRACT", 1.0, shown.outputs["Result"]), foot)
     # As shown on the screen → the light that shows so (about sRGB).
     light = nodes.new("ShaderNodeMath")
     light.operation = "POWER"
