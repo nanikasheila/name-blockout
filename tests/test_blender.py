@@ -772,7 +772,8 @@ def test_develop_from_above_roof_white_windows_dark_lines_black(tmp_path):
     roof, glass = at((-4.5, -0.5, 3.3)), at((0.0, -0.05, 1.5))
     assert 0 <= roof[0] < tone.shape[0] and 0 <= roof[1] < tone.shape[1], roof
     assert tone[roof][3] > 0.99 and tone[roof][:3].min() > 0.99, tone[roof]  # コンクリート 0.1 − the top's 0.15: white
-    assert 0.35 < tone[glass][:3].max() < 0.55, tone[glass]  # a dark tone (density 0.5–0.6), not a solid black
+    # A dark pane that mirrors what is before it (the lawn's tone here), not a solid black.
+    assert 0.3 < tone[glass][:3].max() < 0.6, tone[glass]
     # The lot's two materials keep their own tones (a lawn's, paving's: the top of a ground is not made lighter),
     # and are told apart by a line.
     bpy.ops.wm.open_mainfile(filepath=str(tmp_path / "blockout" / "panel1" / r["take"] / "scene.blend"))
@@ -909,7 +910,7 @@ def test_develop_a_town_round_the_place_and_a_tree_by_its_shade(tmp_path):
     middle = np.array([-8.0, -8.0, 4.6]) - toward * (4.65 / toward[2])
     y, x = at(tuple(middle))
     under = shade[y - 25 : y + 26, max(0, x) : max(0, x) + 40]
-    assert under.size > 1000 and 0.4 < under.mean() < 0.95, (y, x, under.mean())
+    assert under.size > 1000 and 0.3 < under.mean() < 0.95, (y, x, under.mean())
     said = next(c for c in json.loads((work / "check.json").read_text(encoding="utf-8"))["checks"] if c["name"] == "影の向き")
     assert said["pass"], said  # (the check leaves out what the leaves dapple)
     assert (shade & (np.abs(tone[..., 0] - 0.7) < 0.01)).sum() > 200

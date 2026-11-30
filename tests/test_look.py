@@ -149,3 +149,14 @@ def test_a_ground_keeps_what_it_is_made_of_and_a_cast_shadow_is_deeper_under_a_c
     assert cast_deeper({"setting": "indoor", "weather": "clear", "sun": sun}) == 0.0
     assert cast_deeper({"setting": "outdoor", "weather": "overcast", "sun": {**sun, "strength": 0.0}}) == 0.0
     assert cast_deeper({"setting": "outdoor", "weather": "clear", "sun": None}) == 0.0
+
+
+def test_glass_mirrors_what_is_before_it_by_day_from_outside_only():
+    from name_blockout.materials import GLASS_MIRROR, GLASS_MIRROR_BASE, mirrors
+
+    glass, wall = LIBRARY["ガラス"].as_dict(), LIBRARY["白壁"].as_dict()
+    assert mirrors(glass, "outdoor", "afternoon") and mirrors(glass, None, None)
+    assert not mirrors(glass, "indoor", "noon") and not mirrors(glass, "outdoor", "night")
+    assert not mirrors(wall, "outdoor", "afternoon") and not mirrors({**glass, "beta": True}, "outdoor", "noon")
+    # A dark pane giving back a share of what it mirrors: the sky's white comes out a middle tone, never white.
+    assert GLASS_MIRROR_BASE > 0.8 and 0.2 <= GLASS_MIRROR <= 0.4

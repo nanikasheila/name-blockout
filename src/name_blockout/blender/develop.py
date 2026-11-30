@@ -41,7 +41,7 @@ from ..groundmarks import counts as mark_counts
 from ..groundmarks import draw as draw_marks
 from ..groundmarks import spots as mark_spots
 from ..lines import W_MIN_MM, boundary_lines, tone_floor
-from ..materials import CAST_MOST, DEFAULT, LIBRARY, cast_deeper, seen
+from ..materials import CAST_MOST, DEFAULT, GLASS_MIRROR, GLASS_MIRROR_BASE, LIBRARY, cast_deeper, mirrors, seen
 from ..town import street_lines
 from .picture import load as _load
 from .picture import save as _save
@@ -104,6 +104,27 @@ def _emission(name: str, grey: float):
     emit = nodes.new("ShaderNodeEmission")
     emit.inputs["Color"].default_value = (grey, grey, grey, 1.0)
     links.new(emit.outputs[0], out.inputs[0])
+    return mat
+
+
+def _mirror(name: str, grey: float, share: float):
+    """A dark pane (`grey`) that gives back `share` of what stands before it (the other things' flat tones, the
+    sky's white): glass by day."""
+    mat = bpy.data.materials.get(PREFIX + name) or bpy.data.materials.new(PREFIX + name)
+    mat.use_nodes = True
+    nodes, links = mat.node_tree.nodes, mat.node_tree.links
+    nodes.clear()
+    out = nodes.new("ShaderNodeOutputMaterial")
+    emit = nodes.new("ShaderNodeEmission")
+    emit.inputs["Color"].default_value = (grey, grey, grey, 1.0)
+    glossy = nodes.new("ShaderNodeBsdfGlossy")
+    glossy.inputs["Color"].default_value = (1.0, 1.0, 1.0, 1.0)
+    glossy.inputs["Roughness"].default_value = 0.0
+    mix = nodes.new("ShaderNodeMixShader")
+    mix.inputs[0].default_value = share
+    links.new(emit.outputs[0], mix.inputs[1])
+    links.new(glossy.outputs[0], mix.inputs[2])
+    links.new(mix.outputs[0], out.inputs[0])
     return mat
 
 
@@ -212,13 +233,16 @@ def _linear(shown: float) -> float:
 LEAF_CLUMP_M = 0.7
 LEAF_BUMP = 1.0
 LEAF_HOLE_M = 0.45
-LEAF_HOLE_OVER = 0.5
+LEAF_HOLE_OVER = 0.48
 #: A leaf surface lit squarer than this to the sun is a highlight: left white. (Measured on a target picture: a
-#: crown's sunny side is 16% white and 33% black, the rest a tone of about 0.6; its shade side 44% black.)
-LEAF_HIGH = 0.72
-#: A leaf surface lower than this in its clump (1 at the clump's middle) lies in the gap between clumps: black in
-#: the shade.
-LEAF_GAP = 0.4
+#: crown's sunny side is 16% white and 33% black, the rest a tone of about 0.6; its shade side 44% black. With
+#: 0.72 here and no gaps in the light, a first try gave 29% white and 17% black in the light, 54% black in the
+#: shade.)
+LEAF_HIGH = 0.85
+#: A leaf surface lower than this in its clump (1 at the clump's middle) lies in the gap between clumps: black.
+#: In the shade (about a third of a crown's surface), and in the light (a quarter).
+LEAF_GAP = 0.36
+LEAF_GAP_LIT = 0.3
 #: The clumps' cells are pushed about by a noise this many clumps wide, by up to this share of a clump.
 LEAF_PUSH_WIDE = 1.5
 LEAF_PUSH = 0.8
@@ -392,19 +416,25 @@ def _set_materials(built: dict, plan: dict, which: str, ground) -> None:
         m = seen(m, lighting.get("setting"), lighting.get("timeOfDay"))
         return 0.0 if m["beta"] else _linear(1.0 - m[which])
 
+    def flat(name: str, m):
+        # Glass by day mirrors what is before it; everything else is its flat tone.
+        if mirrors(m, lighting.get("setting"), lighting.get("timeOfDay")):
+            return _mirror(f"dev_mirror_{which}", _linear(1.0 - GLASS_MIRROR_BASE), GLASS_MIRROR)
+        return _emission(name, grey(m))
+
     for ident, objs in list(built["objects"].items()) + [(f"figure:{k}", v) for k, v in built["figures"].items()]:
         m = materials.get(ident) or (FIGURE if ident.startswith("figure:") else None)
         if not m:
             continue
-        mat = _emission(f"dev_{ident.replace(':', '_')}_{which}", grey(m))
+        mat = flat(f"dev_{ident.replace(':', '_')}_{which}", m)
         for obj in objs:
             # A part of a 素材 the author gave its own material (look.materials by the part's name).
             part = materials.get(_part_name(obj.get("nb_part", "")))
-            own = _emission(f"dev_part_{_part_name(obj['nb_part'])}_{which}", grey(part)) if part and part.get("part") else None
+            own = flat(f"dev_part_{_part_name(obj['nb_part'])}_{which}", part) if part and part.get("part") else None
             # A part of a shape the tool made carries its own material (glass, tyres…), unless the author named one.
             made = LIBRARY.get(obj.get("nb_material", ""))
             if own is None and made is not None:
-                own = _emission(f"dev_lib_{made.name}_{which}", grey(made.as_dict()))
+                own = flat(f"dev_lib_{made.name}_{which}", made.as_dict())
             obj.data.materials.clear()
             obj.data.materials.append(own or mat)
     # A place's meshes: each material slot as the library material its names suggest (or the author's, by name).
@@ -429,7 +459,7 @@ def _set_materials(built: dict, plan: dict, which: str, ground) -> None:
             elif cells:
                 slot.material = _emission(f"dev_cell_faces_{m['name']}_{which}", dark)
             else:
-                slot.material = _emission(f"dev_lib_{m['name']}_{which}", grey(m))
+                slot.material = flat(f"dev_lib_{m['name']}_{which}", m)
     walls = materials.get("walls")
     if walls:
         mat = _emission(f"dev_walls_{which}", grey(walls))
@@ -603,10 +633,13 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
 
     # 2. The tones, lit and in shadow (flat: no light needed).
     scene.world = keep_world
+    # (One bounce, off a mirror: a pane of glass gives back the tones of what stands before it.)
+    scene.cycles.max_bounces = scene.cycles.glossy_bounces = 1
     _set_materials(built, plan, "tone", ground)
     lit_tones = _render(out_dir / "_lit.png", 4)
     _set_materials(built, plan, "shadowTone", ground)
     shadow_tones = _render(out_dir / "_shadow.png", 4)
+    scene.cycles.max_bounces = 0
     # Which pixels show leaves, and how high in their clump.
     clumps = None
     if any(o.get("nb_leaves") for o in scene.objects):
@@ -634,15 +667,15 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
         density = 1.0 - tone[cast, :3]
         tone[cast, :3] = 1.0 - np.where(density >= CAST_MOST, density, np.minimum(density + deeper, CAST_MOST))
     if clumps is not None:
-        # Leaves are drawn by their shade, in white, a tone and black: the clumps' tops squarest to the sun are
-        # left white; on the sunny side, where the sun does not reach between the clumps, black; on the shade side
-        # (and with no sun at all) the gaps between the clumps are black.
+        # Leaves are drawn by their shade, in white, tones and black: the clumps' tops squarest to the sun are left
+        # white; the gaps between the clumps are black, wider in the shade than in the light. (Where the sun does
+        # not reach between the clumps of the sunny side, the cast shadow's tone above.)
         leaves = (clumps[..., 3] > 0.5) & (clumps[..., 2] > 0.5) & (tone[..., 3] > 0.5)
         sunny = sun is not None and float((light.get("sun") or {}).get("strength") or 0.0) > 0.0
-        if sunny:
-            tone[leaves & ~shadow & (lit[..., 0] > _srgb(LEAF_HIGH)), :3] = 1.0
-            tone[leaves & shadow & faces_sun, :3] = 0.0
-        tone[leaves & (shadow | (not sunny)) & (clumps[..., 0] < LEAF_GAP), :3] = 0.0
+        in_light = leaves & ~shadow if sunny else np.zeros_like(leaves)
+        tone[in_light & (lit[..., 0] > _srgb(LEAF_HIGH)), :3] = 1.0
+        tone[in_light & (clumps[..., 0] < LEAF_GAP_LIT), :3] = 0.0
+        tone[leaves & ~in_light & (clumps[..., 0] < LEAF_GAP), :3] = 0.0
     if sun is not None:
         tone[..., :3] = top_lighter(tone[..., :3], tops & ~shadow & (tone[..., 3] > 0.5))
     tone[..., :3] = np.minimum(tone[..., :3], (1.0 - least_tone)[..., None])

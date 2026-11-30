@@ -75,6 +75,20 @@ GLASS_BY_DAY = {"outdoor": (0.5, 0.6), "indoor": (0.05, 0.2)}
 NO_DAYLIGHT = ("dawn", "dusk", "night")
 
 
+#: By day from outside, a pane also mirrors what stands before it: the sky's white, a tree's dark, the ground's tone
+#: (映り込み). It is drawn as a dark pane (GLASS_MIRROR_BASE, a density) that gives back this share of what it
+#: mirrors. (Measured on a target picture: glass in the light 0.68 at the median, from 0.33 where it mirrors the
+#: sky to 0.89; a flat 0.5 before.)
+GLASS_MIRROR = 0.3
+GLASS_MIRROR_BASE = 0.85
+
+
+def mirrors(material: dict, setting: str | None, time_of_day: str | None) -> bool:
+    """Whether a material is drawn mirroring what is before it: glass by day, seen from outside."""
+    by_day = time_of_day not in NO_DAYLIGHT
+    return material.get("name") == GLASS and not material.get("beta") and by_day and (setting or "outdoor") == "outdoor"
+
+
 def seen(material: dict, setting: str | None, time_of_day: str | None) -> dict:
     """A material's tones as they show in this light: glass by day by the side it is seen from; the rest as the
     library has them."""
