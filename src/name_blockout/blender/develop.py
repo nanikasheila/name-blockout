@@ -134,12 +134,22 @@ WOOD_LINE_M = 0.012
 WOOD_PENS = 6.0
 WOOD_DEEPER = 0.3
 WOOD_KEPT = 0.45
-WORN = (*GRAIN, WOOD)
+#: Bark (a tree's trunk and boughs): streaks running up it, BARK_M wide in the scene and BARK_PENS pens on the paper
+#: at the least, BARK_LONG times as long as wide, where a noise is over BARK_OVER (about a quarter of the bark),
+#: BARK_DEEPER denser. (Two evaluators who knew nothing of the picture, r24: "the trunks are plain posts, no bark".)
+BARK = "樹皮"
+BARK_M = 0.02
+BARK_PENS = 1.5
+BARK_LONG = 7.0
+BARK_OVER = 0.55
+BARK_DEEPER = 0.3
+WORN = (*GRAIN, WOOD, BARK)
 
 
-def _worn(name: str, density: float, mirrored: float, pen_per_m: float, grain: float, wood: bool, reach: float):
-    """A tone (`density`) with its wear over it: a grain of dots (`grain`: their share of the surface) or wood's
-    grain lines; `mirrored`: the density a mirror shows of it; `reach`: how far off the grain goes (m)."""
+def _worn(name: str, density: float, mirrored: float, pen_per_m: float, grain: float, wood: bool, reach: float, bark: bool = False):
+    """A tone (`density`) with its wear over it: a grain of dots (`grain`: their share of the surface), wood's
+    grain lines or bark's streaks; `mirrored`: the density a mirror shows of it; `reach`: how far off the wear
+    goes (m)."""
     mat = bpy.data.materials.get(PREFIX + name) or bpy.data.materials.new(PREFIX + name)
     mat.use_nodes = True
     nodes, links = mat.node_tree.nodes, mat.node_tree.links
@@ -194,6 +204,21 @@ def _worn(name: str, density: float, mirrored: float, pen_per_m: float, grain: f
         kept = m("GREATER_THAN", breaks.outputs["Fac"], WOOD_KEPT)
         line = m("MULTIPLY", m("MULTIPLY", m("MULTIPLY", on, kept), upright), near)
         deeper = m("ADD", deeper, m("MULTIPLY", line, WOOD_DEEPER))
+    if bark:
+        wide = doubling(BARK_M, BARK_PENS)
+        at = nodes.new("ShaderNodeSeparateXYZ")
+        links.new(geo.outputs["Position"], at.inputs[0])
+        where = nodes.new("ShaderNodeCombineXYZ")
+        for i in (0, 1):
+            links.new(m("DIVIDE", at.outputs[i], wide), where.inputs[i])
+        links.new(m("DIVIDE", at.outputs[2], m("MULTIPLY", wide, BARK_LONG)), where.inputs[2])
+        streaks = nodes.new("ShaderNodeTexNoise")
+        streaks.noise_dimensions = "3D"
+        streaks.inputs["Scale"].default_value = 1.2
+        streaks.inputs["Detail"].default_value = 0.0
+        links.new(where.outputs[0], streaks.inputs["Vector"])
+        streak = m("MULTIPLY", m("GREATER_THAN", streaks.outputs["Fac"], BARK_OVER), near)
+        deeper = m("ADD", deeper, m("MULTIPLY", streak, BARK_DEEPER))
     shown = m("SUBTRACT", 1.0, m("MINIMUM", m("ADD", deeper, density), 1.0))
     # As light (the picture is stored for the screen).
     light = m("POWER", m("DIVIDE", m("ADD", shown, 0.055), 1.055), 2.4)
@@ -744,7 +769,14 @@ def _set_materials(built: dict, plan: dict, which: str, ground, foreground: floa
         if m.get("name") in WORN and not m["beta"] and foreground > 0.0:
             kind = m["name"]
             return _worn(
-                f"dev_worn_{kind}_{which}", m[which], m[which], pen_per_m, GRAIN.get(kind, 0.0), kind == WOOD, GRAIN_REACH * foreground
+                f"dev_worn_{kind}_{which}",
+                m[which],
+                m[which],
+                pen_per_m,
+                GRAIN.get(kind, 0.0),
+                kind == WOOD,
+                GRAIN_REACH * foreground,
+                kind == BARK,
             )
         # (A mirror shows the lit world: a pane in the shade is not a mirror of shadows.)
         return _emission(name, grey(m))

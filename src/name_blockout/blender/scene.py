@@ -1081,7 +1081,7 @@ def add_surroundings(made: dict, points, camera_at, grounds=(), level: float = 0
         obj = add_trees({"trees": kept["trees"]}, coll, material, trunk_slot=1)
         obj.name = PREFIX + "town_trees"
         obj.data.materials.append(material)
-        obj["nb_place_materials"] = ["草", "木"]
+        obj["nb_place_materials"] = ["草", "樹皮"]
         out.append(obj)
     if kept["hedges"]:
         bm = bmesh.new()
@@ -1162,7 +1162,8 @@ def _part_mesh(part: dict) -> bmesh.types.BMesh:
     sx, sy, sz = part["s"]
     kind = part.get("shape", "box")
     if kind == "cylinder":
-        bmesh.ops.create_cone(bm, cap_ends=True, segments=24, radius1=0.5, radius2=0.5, depth=1.0)
+        # (`taper`: its far end this share as wide: a trunk, a bough.)
+        bmesh.ops.create_cone(bm, cap_ends=True, segments=24, radius1=0.5, radius2=0.5 * float(part.get("taper", 1.0)), depth=1.0)
         turn = {"X": Matrix.Rotation(math.pi / 2, 4, "Y"), "Y": Matrix.Rotation(math.pi / 2, 4, "X")}.get(part.get("axis", "Z"))
         if turn is not None:
             bmesh.ops.transform(bm, matrix=turn, verts=bm.verts)
@@ -1191,9 +1192,10 @@ def _part_mesh(part: dict) -> bmesh.types.BMesh:
         bmesh.ops.create_cube(bm, size=1.0)
     bmesh.ops.scale(bm, vec=(sx, sy, sz), verts=bm.verts)
     if part.get("tilt"):
-        # A bough: leaning out from the trunk toward `tilt`.
-        tx, ty = part["tilt"]
-        bmesh.ops.transform(bm, matrix=Matrix.Rotation(math.radians(50), 4, Vector((-ty, tx, 0.0))), verts=bm.verts)
+        # A bough: leaning out from the trunk toward `tilt` (by its third number, degrees from upright; 50
+        # without one).
+        tx, ty, *lean = part["tilt"]
+        bmesh.ops.transform(bm, matrix=Matrix.Rotation(math.radians(lean[0] if lean else 50.0), 4, Vector((-ty, tx, 0.0))), verts=bm.verts)
     bmesh.ops.translate(bm, vec=tuple(part["c"]), verts=bm.verts)
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
     return bm

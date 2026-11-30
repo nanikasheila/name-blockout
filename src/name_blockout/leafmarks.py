@@ -122,10 +122,12 @@ def draw(
     """The tufts on a picture the size of `distance`: which pixels a tuft covers, and the density (0 white – 1
     black) of each of those. `values`: for each tuft (None: not drawn) the density of its leaves (`leaf`), of its
     lighter leaves (`light`) and of the shade under its leaves (`shade`; None: no shade). A tuft does not cover
-    what stands nearer than it (a roof before the tree), and its leaves do reach over what lies behind (the sky, a
-    far house): a crown's rim is leaves. The shade stays on the leaves (`leaf`: the pixels that show leaves). With
-    `rim`, a leaf lighter than `rim` is `rim` where it reaches past the leaves: a white leaf over a white sky
-    would be no rim at all."""
+    what stands nearer than it (a roof before the tree). A leaf whose middle lies on the leaves (`leaf`: the pixels
+    that show leaves) is drawn whole, its tip reaching over what lies behind (the sky, a far house): a crown's rim
+    is leaves. A leaf whose middle lies off them is not drawn: without the shade between them such leaves were a
+    pale blur round the crown (r24, two evaluators who knew nothing of the picture: "a white fringe round the
+    crowns"). The shade stays on the leaves. With `rim`, a leaf lighter than `rim` is `rim` where it reaches past
+    the leaves: a white leaf over a white sky would be no rim at all."""
     h, w = distance.shape
     cover = np.zeros((h, w), dtype=bool)
     density = np.zeros((h, w), dtype=np.float32)
@@ -147,6 +149,10 @@ def draw(
         tones = np.full(free.shape, -1.0, dtype=np.float32)
         for under in (True, False) if value.get("shade") is not None else (False,):
             for mx, my, long, wide, facing, lighter in marks:
+                # A leaf grows on the crown: one whose middle lies off the leaves is not drawn.
+                px, py = int(round(cx + mx)) - x0, int(round(cy + my)) - y0
+                if not (0 <= py < on_leaf.shape[0] and 0 <= px < on_leaf.shape[1] and on_leaf[py, px]):
+                    continue
                 dx, dy = xx - (cx + mx), yy - (cy + my + (down if under else 0.0))
                 along = dx * math.cos(facing) + dy * math.sin(facing)
                 across = -dx * math.sin(facing) + dy * math.cos(facing)

@@ -1,8 +1,10 @@
 """Tufts of small leaves over a crown's tones: where they stand and what they cover (synthetic passes only)."""
 
+import math
+
 import numpy as np
 
-from name_blockout.leafmarks import LIGHTER_ONE, SHADE_DOWN, SMALLEST_MM, TUFT_MM, draw, tufts
+from name_blockout.leafmarks import LEAF_LONG, LIGHTER_ONE, SHADE_DOWN, SMALLEST_MM, TUFT_MM, draw, tufts
 
 PX_PER_MM = 300 / 25.4
 
@@ -94,6 +96,16 @@ def test_a_tuft_reaches_over_the_sky_and_not_over_a_nearer_thing():
     assert past.sum() > 50  # past the crown's rim, over the sky
     # Leaves only out there: the shade stays on the crown.
     assert {round(float(v), 2) for v in density[past]} == {0.3, 0.5}
+    # …and only the tips of leaves that grow on the crown: nothing farther out than a leaf's half length (no
+    # fringe of loose leaves round it).
+    reach = math.ceil(LEAF_LONG[1] * max(t["radiusPx"] for t in found)) + 2
+    near = leaf.copy()
+    for _ in range(reach):
+        near[1:] |= near[:-1].copy()
+        near[:-1] |= near[1:].copy()
+        near[:, 1:] |= near[:, :-1].copy()
+        near[:, :-1] |= near[:, 1:].copy()
+    assert not (past & ~near).any()
     # A tuft that is not drawn covers nothing.
     none, _ = draw(found, [None] * len(found), distance)
     assert not none.any()

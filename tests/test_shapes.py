@@ -3,6 +3,7 @@
 their boxes, and the author's own parts."""
 
 import json
+import math
 from pathlib import Path
 
 import pytest
@@ -19,6 +20,7 @@ def test_kinds_by_words():
     assert kind_of({"label": "黒いバン"}) == "van"
     assert kind_of({"label": "本棚"}) == "shelf"  # 本棚 over 棚
     assert kind_of({"label": "木造の壁"}) is None  # 木造 is not a tree
+    assert kind_of({"label": "庭の大木"}) == "tree" and kind_of({"label": "低木"}) == "bush"  # 低木 over 木
     assert kind_of({"label": "なにか", "shape": "car"}) == "car"
     assert kind_of({"label": "宇宙船"}) is None
 
@@ -95,3 +97,32 @@ def test_unknown_things_are_noted():
     shot["objects"][0]["label"] = "宇宙船"
     plan = build_develop_plan(data, shot, path)
     assert any(n.startswith("形のひな形がない物: 宇宙船") for n in plan["notes"])
+
+
+def test_a_tree_forks_into_boughs_under_an_open_crown():
+    """A tree's trunk spreads at its foot, tapers, and forks into boughs that lean out; its leaves are clusters about
+    the boughs' ends and over the top, none down at the fork: the boughs show under the crown."""
+    import random
+
+    from name_blockout.shapes import BUILDERS, TREE_BOUGHS, TREE_FORK, fit
+
+    w, d, h = 9.0, 9.0, 11.0
+    parts = fit(BUILDERS["tree"](w, d, h, random.Random(3)), w, d, h)
+    trunk = [p for p in parts if p["name"] in ("根もと", "幹")]
+    boughs = [p for p in parts if p["name"] == "枝"]
+    leaves = [p for p in parts if p["name"] == "葉"]
+    assert all(p["material"] == "樹皮" and p["taper"] < 1.0 for p in trunk + boughs)
+    foot, stem = trunk[0], trunk[1]
+    assert foot["s"][0] > 1.3 * stem["s"][0] and 0.08 * w < stem["s"][0] < 0.14 * w  # a trunk a tenth of the crown
+    assert TREE_BOUGHS[0] <= len(boughs) <= TREE_BOUGHS[1]
+    assert all(len(b["tilt"]) == 3 and 25 < b["tilt"][2] < 80 for b in boughs)
+    # Round the trunk, not all to one side.
+    around = sorted(math.atan2(b["tilt"][1], b["tilt"][0]) % (2 * math.pi) for b in boughs)
+    assert max(b - a for a, b in zip(around, around[1:] + [around[0] + 2 * math.pi])) < math.pi
+    # Leaves: many clusters, each well under half the crown across, none reaching down to the fork.
+    assert len(leaves) >= 4 * len(boughs) + 4 and all(p["material"] == "草" and p["shape"] == "sphere" for p in leaves)
+    assert max(p["s"][0] for p in leaves) < 0.45 * w
+    fork = TREE_FORK * h
+    assert min(p["c"][2] - p["s"][2] / 2 for p in leaves) > fork * 0.9
+    # The same seed, the same tree.
+    assert parts == fit(BUILDERS["tree"](w, d, h, random.Random(3)), w, d, h)

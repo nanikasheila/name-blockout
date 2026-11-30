@@ -58,6 +58,7 @@ LIBRARY = {
         Material("白地", 0.9, 1.0, 0.0, 0.25, note="何でできているか分からない地面・床は白地のまま、影だけトーン。目地は線で"),
         Material("土", 0.4, 1.0, 0.2, 0.45),
         Material("草", 0.35, 1.0, 0.5, 0.7, lines="detail", note="木の葉・茂み。葉の塊の明るい所は白、中間はトーン、葉の間の暗がりはベタ"),
+        Material("樹皮", 0.3, 1.0, 0.4, 0.65, note="木の幹と枝。板の木目は入れない。陰の側はトーンで"),
         Material("布", 0.6, 1.0, 0.1, 0.4, note="しわは線で"),
         Material("黒い塗装", 0.08, 0.3, 1.0, 1.0, beta=True, note="ベタ。映り込みはホワイトで"),
         Material("水", 0.3, 0.02, 0.2, 0.5, note="映り込みと波の線"),
@@ -191,8 +192,8 @@ PLACE_WORDS = {
     "ivy": "草",
     "conifer": "草",
     "pine": "草",
-    "trunk": "木",
-    "bark": "木",
+    "trunk": "樹皮",
+    "bark": "樹皮",
     "wood": "木",
     "timber": "木",
     "deck": "木",
@@ -228,7 +229,7 @@ FOLIAGE = ("草",)
 NATURAL_WORDS = ("tree", "trunk", "bark", "bush", "shrub", "hedge", "plant", "rock", "boulder", "木", "幹", "植栽", "岩")
 #: In a plant that has leaves, the parts of these materials are its own (leaves, wood); a part whose material's
 #: name says something else (a pot's concrete, a stake's metal) is a made thing and keeps its lines.
-NATURAL_MATERIALS = ("草", "木")
+NATURAL_MATERIALS = ("草", "木", "樹皮")
 
 
 def natural_parts(names: list[str]) -> list[bool]:

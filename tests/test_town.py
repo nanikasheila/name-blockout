@@ -12,7 +12,7 @@ from name_blockout.camera import fit_camera
 from name_blockout.checks import check_shot
 from name_blockout.far import NEAR_M
 from name_blockout.instruction import read_instruction, schema_problems
-from name_blockout.materials import natural_parts
+from name_blockout.materials import NATURAL_MATERIALS, guess_part, natural_parts
 from name_blockout.plan import build_plan
 from name_blockout.requirement import effective
 from name_blockout.top import build_top, to_svg, top_words
@@ -210,6 +210,8 @@ def test_a_street_runs_where_the_place_s_road_does_and_along_either_axis():
 
 def test_a_potted_plant_s_pot_is_not_a_natural_part():
     assert natural_parts(["concrete", "plant", "trunk"]) == [False, True, True]
+    # A trunk and its bark are bark (no board's grain on a living tree), and bark is a plant's own.
+    assert guess_part("trunk") == guess_part("tree_bark") == "樹皮" and "樹皮" in NATURAL_MATERIALS
     assert natural_parts(["leaf", "bark", "Material.001"]) == [True, True, True]
     assert natural_parts(["stone"]) == [True]  # a rock has no leaves: all of it is the natural thing
     assert natural_parts(["leaves", "metal"]) == [True, False]

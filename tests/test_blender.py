@@ -909,8 +909,8 @@ def test_develop_a_town_round_the_place_and_a_tree_by_its_shade(tmp_path):
     assert said["tufts"] > 20 and said["white"] < said["tufts"], said
     # The crown is not pushed about for it: the scene's meshes are as they were built.
     assert not bpy.data.objects["tree_crown"].modifiers and not bpy.data.objects["NB_town_trees"].modifiers
-    # The town's trees have trunks of wood, spreading at their foot.
-    assert list(bpy.data.objects["NB_town_trees"]["nb_place_materials"]) == ["草", "木"]
+    # The town's trees have trunks of bark (no board's grain on them), spreading at their foot.
+    assert list(bpy.data.objects["NB_town_trees"]["nb_place_materials"]) == ["草", "樹皮"]
     assert {p.material_index for p in bpy.data.objects["NB_town_trees"].data.polygons} == {0, 1}
     assert {round(v.value) for v in bpy.data.objects["tree_crown"].data.attributes["nb_leaf"].data} == {0, 1}  # not the planter
     # The street before the lot (its middle on y = −17, 5 m wide): a road's tone, a white line 0.6 m in from its
@@ -1031,6 +1031,14 @@ def test_develop_a_town_round_the_place_and_a_tree_by_its_shade(tmp_path):
     assert {"ShaderNodeEmission", "ShaderNodeLightPath", "ShaderNodeTexNoise", "ShaderNodeCameraData"} <= kinds
     assert "ShaderNodeTexVoronoi" not in kinds  # (no dots on wood)
     assert "ShaderNodeTexVoronoi" in {n.bl_idname for n in _worn("test_road", 0.42, 0.42, 120.0, 0.2, False, 30.0).node_tree.nodes}
+    # Bark's wear is streaks running up it (a noise stretched along z), no board's rows and no dots.
+    from name_blockout.blender.develop import BARK, BARK_LONG, WORN
+
+    bark = _worn("test_bark", 0.4, 0.4, 120.0, 0.0, False, 30.0, True)
+    noises = [n for n in bark.node_tree.nodes if n.bl_idname == "ShaderNodeTexNoise"]
+    assert BARK == "樹皮" and BARK in WORN and BARK_LONG > 3.0
+    assert len(noises) == 1 and noises[0].noise_dimensions == "3D" and noises[0].inputs["Vector"].is_linked
+    assert "ShaderNodeTexVoronoi" not in {n.bl_idname for n in bark.node_tree.nodes}
 
 
 @needs_blender
