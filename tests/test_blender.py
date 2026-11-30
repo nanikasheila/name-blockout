@@ -887,7 +887,10 @@ def test_develop_a_town_round_the_place_and_a_tree_by_its_shade(tmp_path):
     ys, xs = zip(*(at((-8.0 + 2.2 * math.cos(a), -8.0 + 2.2 * math.sin(a), 4.6)) for a in (0.0, 1.57, 3.14, 4.71)), strict=True)
     box = (slice(min(ys), max(ys) + 1), slice(min(xs), max(xs) + 1))
     assert alpha[box].max() < 0.05, alpha[box].max()
-    assert {round(float(v), 2) for v in tone[crown][..., 0].ravel()} >= {0.8, 0.6}  # 草: its lit side and its shade
+    # Its leaves in clumps: the lit tone (草 0.5), the shade (0.7), and black in the gaps between the clumps.
+    assert {round(float(v), 2) for v in tone[crown][..., 0].ravel()} >= {0.5, 0.3, 0.0}
+    assert bpy.data.objects["tree_crown"].get("nb_leaves") and bpy.data.objects["NB_town_trees"].get("nb_leaves")
+    assert {round(v.value) for v in bpy.data.objects["tree_crown"].data.attributes["nb_leaf"].data} == {0, 1}  # not the planter
     # The street before the lot (its middle on y = −17, 5 m wide): a road's tone, a white line 0.6 m in from its
     # edge, and no line drawn where it lies on the ground.
     y, x = at((0.0, -17.0, -0.05))
@@ -900,6 +903,15 @@ def test_develop_a_town_round_the_place_and_a_tree_by_its_shade(tmp_path):
 
     shade = load(takes / "影.png")[..., 3] > 0.3
     assert (shade & (np.abs(tone[..., 0] - 0.35) < 0.01)).sum() > 200
+    # The sun falls through the crown in flecks: where the middle of its shadow lies on the ground (at the
+    # picture's left edge) there is shadow, and light in it.
+    toward = np.array(plan["develop"]["lighting"]["sun"]["direction"])
+    middle = np.array([-8.0, -8.0, 4.6]) - toward * (4.65 / toward[2])
+    y, x = at(tuple(middle))
+    under = shade[y - 25 : y + 26, max(0, x) : max(0, x) + 40]
+    assert under.size > 1000 and 0.4 < under.mean() < 0.95, (y, x, under.mean())
+    said = next(c for c in json.loads((work / "check.json").read_text(encoding="utf-8"))["checks"] if c["name"] == "影の向き")
+    assert said["pass"], said  # (the check leaves out what the leaves dapple)
     assert (shade & (np.abs(tone[..., 0] - 0.7) < 0.01)).sum() > 200
     # The planter it stands in is a made thing: lined as one.
     assert list(bpy.data.objects["tree_crown"]["nb_natural_slots"]) == [True, False]
@@ -1000,3 +1012,48 @@ def test_a_town_stands_on_the_land_a_place_was_modelled_on(tmp_path):
         on_land = all(-150 < x < 150 and -150 < y < 150 for x, y in rect(house))
         assert abs(house["centreM"][2] - (0.4 if on_land else 0.0)) < 2e-3, house  # off the land's edge: on the ground round it
     assert sum(h["centreM"][2] > 0.39 for h in around["houses"]) > 10
+
+
+@needs_blender
+def test_develop_a_street_of_the_town_laid_over_the_places_lawn(tmp_path):
+    """The town's street runs on over the place's own land (the place has no road modelled there): where that land
+    is a lawn the picture shows the road (its tone, its white line, no blades of grass); where it is paving, the
+    place's paving stays."""
+    from name_blockout.blender.picture import load
+    from name_blockout.camera import fit_camera
+    from name_blockout.pipeline import run_blockout
+
+    _lot_from_above(tmp_path / "素材", half=14.0)
+    data = json.loads((ROOT / "examples" / "develop" / "指示.json").read_text(encoding="utf-8"))
+    data["folders"] = {"assets": "素材"}
+    shot = data["shots"][0]
+    shot["objects"], shot["figures"] = [], []
+    shot["frame"] = {"boxMm": [17, 17, 110, 77], "dpi": 150, "shapeMm": [[20, 20], [107, 20], [107, 74], [20, 74]]}
+    shot["ruler"] = {"points": 2, "horizonMm": [[20, 8], [107, 8]], "vanishingMm": [[150, 8], [-40, 8]]}
+    shot["camera"] = {"heightM": 14.0, "positionM": [-30, -30, 14.0], "lensMm": 37}
+    shot["place"] = {"asset": "家"}
+    # A street 5 m wide along X with its middle on y = −10: over the lot's lawn (x < 0) and its paving (x > 0).
+    shot["surroundings"] = {"kind": "town", "seed": 4, "street": {"axis": "X", "atM": -10.0}}
+    shot["look"]["materials"] = []
+    (tmp_path / "指示.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    r = run_blockout(tmp_path / "指示.json", log=lambda *_: None, develop=True)[0]
+    camera = fit_camera(shot)
+
+    def at(point):
+        x, y = camera.project(point)
+        return round(y * 2), round(x * 2)
+
+    takes = tmp_path / "案" / "panel1" / r["take"]
+    tone, alpha = load(takes / "トーン.png"), load(takes / "線画.png")[..., 3]
+    y, x = at((-6.0, -10.0, 0.0))
+    assert abs(tone[y, x, 0] - 0.65) < 0.01, tone[y, x]  # the road on the lawn
+    assert alpha[y - 12 : y + 13, x - 12 : x + 13].max() < 0.05  # no blades on it
+    y, x = at((-6.0, -4.0, 0.0))
+    assert abs(tone[y, x, 0] - 0.75) < 0.01 and alpha[y - 12 : y + 13, x - 12 : x + 13].max() > 0.9  # the lawn beside it
+    y, x = at((6.0, -10.0, 0.0))
+    assert min(abs(tone[y, x, 0] - v) for v in (0.9, 0.4)) < 0.01, tone[y, x]  # the place's paving stays (in the light or a shadow)
+    # The white line 0.6 m in from the street's edge (y −7.5), on the lawn's side only.
+    y, x = at((-6.0, -8.1, 0.0))
+    assert tone[y - 3 : y + 4, x - 3 : x + 4, 0].max() > 0.95 and tone[y - 3 : y + 4, x - 3 : x + 4, 0].min() < 0.7
+    y, x = at((6.0, -8.1, 0.0))
+    assert tone[y - 3 : y + 4, x - 3 : x + 4, 0].max() < 0.95

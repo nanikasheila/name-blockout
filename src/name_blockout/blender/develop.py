@@ -36,12 +36,13 @@ import bpy
 import numpy as np
 from mathutils import Vector
 
-from ..groundmarks import KIND_CODES
+from ..groundmarks import KIND_CODES, laid_streets
 from ..groundmarks import counts as mark_counts
 from ..groundmarks import draw as draw_marks
 from ..groundmarks import spots as mark_spots
 from ..lines import W_MIN_MM, boundary_lines, tone_floor
 from ..materials import CAST_MOST, DEFAULT, LIBRARY, cast_deeper, seen
+from ..town import street_lines
 from .picture import load as _load
 from .picture import save as _save
 from .render import inner_px, line_px, render_passes, setup
@@ -204,7 +205,68 @@ def _linear(shown: float) -> float:
     return shown / 12.92 if shown <= 0.04045 else ((shown + 0.055) / 1.055) ** 2.4
 
 
+#: Leaves in the light pass. A crown is modelled as a few smooth lumps; its leaves stand in clumps this wide (m),
+#: each with a lit top and a shaded underside (a bump this strong on the white matte), and the sun falls through
+#: the crown in flecks: a shadow ray passes a leaf surface where a noise this wide (m) is over LEAF_HOLE_OVER (it
+#: crosses two surfaces of a crown, so about a quarter of the light comes through, more near the crown's rim).
+LEAF_CLUMP_M = 0.7
+LEAF_BUMP = 1.0
+LEAF_HOLE_M = 0.45
+LEAF_HOLE_OVER = 0.5
+#: A leaf surface lit squarer than this to the sun is a highlight: left white. (Measured on a target picture: a
+#: crown's sunny side is 16% white and 33% black, the rest a tone of about 0.6; its shade side 44% black.)
+LEAF_HIGH = 0.72
+#: A leaf surface lower than this in its clump (1 at the clump's middle) lies in the gap between clumps: black in
+#: the shade.
+LEAF_GAP = 0.4
+#: The clumps' cells are pushed about by a noise this many clumps wide, by up to this share of a clump.
+LEAF_PUSH_WIDE = 1.5
+LEAF_PUSH = 0.8
+
+
+def _clump_height(nodes, links):
+    """The nodes of a leaf's height in its clump (1 at a clump's middle, less toward the gaps between clumps; 0
+    where the face is no leaf): a dome over each cell of a Voronoi pattern fixed to the place (the same tree, the
+    same clumps), its cells pushed about by a noise so that no two are alike. Returns the height's socket, the
+    leaf attribute's and the place's position's."""
+    leaf = nodes.new("ShaderNodeAttribute")
+    leaf.attribute_type = "GEOMETRY"
+    leaf.attribute_name = "nb_leaf"
+    place = nodes.new("ShaderNodeNewGeometry")
+    push = nodes.new("ShaderNodeTexNoise")
+    push.noise_dimensions = "3D"
+    push.inputs["Scale"].default_value = 1.0 / (LEAF_CLUMP_M * LEAF_PUSH_WIDE)
+    push.inputs["Detail"].default_value = 1.0
+    links.new(place.outputs["Position"], push.inputs["Vector"])
+    centred = nodes.new("ShaderNodeVectorMath")
+    centred.operation = "SUBTRACT"
+    centred.inputs[1].default_value = (0.5, 0.5, 0.5)
+    links.new(push.outputs["Color"], centred.inputs[0])
+    pushed = nodes.new("ShaderNodeVectorMath")
+    pushed.operation = "MULTIPLY_ADD"
+    pushed.inputs[1].default_value = (LEAF_CLUMP_M * LEAF_PUSH,) * 3
+    links.new(centred.outputs["Vector"], pushed.inputs[0])
+    links.new(place.outputs["Position"], pushed.inputs[2])
+    clumps = nodes.new("ShaderNodeTexVoronoi")
+    clumps.voronoi_dimensions = "3D"
+    clumps.feature = "F1"
+    clumps.inputs["Scale"].default_value = 1.0 / LEAF_CLUMP_M
+    clumps.inputs["Randomness"].default_value = 1.0
+    links.new(pushed.outputs["Vector"], clumps.inputs["Vector"])
+    dome = nodes.new("ShaderNodeMath")
+    dome.operation = "SUBTRACT"
+    dome.use_clamp = True
+    dome.inputs[0].default_value = 1.0
+    links.new(clumps.outputs["Distance"], dome.inputs[1])
+    height = nodes.new("ShaderNodeMath")
+    height.operation = "MULTIPLY"
+    links.new(dome.outputs[0], height.inputs[0])
+    links.new(leaf.outputs["Fac"], height.inputs[1])
+    return height.outputs[0], leaf.outputs["Fac"], place.outputs["Position"]
+
+
 def _white_matte():
+    """White and matte, for the light pass; leaves (faces marked nb_leaf) with their clumps and their flecks."""
     mat = bpy.data.materials.get(PREFIX + "white_matte") or bpy.data.materials.new(PREFIX + "white_matte")
     mat.use_nodes = True
     nodes, links = mat.node_tree.nodes, mat.node_tree.links
@@ -212,7 +274,37 @@ def _white_matte():
     out = nodes.new("ShaderNodeOutputMaterial")
     diffuse = nodes.new("ShaderNodeBsdfDiffuse")
     diffuse.inputs["Color"].default_value = (1.0, 1.0, 1.0, 1.0)
-    links.new(diffuse.outputs[0], out.inputs[0])
+    height, leaf, position = _clump_height(nodes, links)
+    bump = nodes.new("ShaderNodeBump")
+    bump.inputs["Strength"].default_value = LEAF_BUMP
+    bump.inputs["Distance"].default_value = LEAF_CLUMP_M
+    links.new(height, bump.inputs["Height"])
+    links.new(bump.outputs["Normal"], diffuse.inputs["Normal"])
+    # The flecks: shadow rays pass through the holes of a noise.
+    holes = nodes.new("ShaderNodeTexNoise")
+    holes.noise_dimensions = "3D"
+    holes.inputs["Scale"].default_value = 1.0 / LEAF_HOLE_M
+    holes.inputs["Detail"].default_value = 1.0
+    links.new(position, holes.inputs["Vector"])
+    over = nodes.new("ShaderNodeMath")
+    over.operation = "GREATER_THAN"
+    over.inputs[1].default_value = LEAF_HOLE_OVER
+    links.new(holes.outputs["Fac"], over.inputs[0])
+    path = nodes.new("ShaderNodeLightPath")
+    of_leaf = nodes.new("ShaderNodeMath")
+    of_leaf.operation = "MULTIPLY"
+    links.new(over.outputs[0], of_leaf.inputs[0])
+    links.new(leaf, of_leaf.inputs[1])
+    of_shadow = nodes.new("ShaderNodeMath")
+    of_shadow.operation = "MULTIPLY"
+    links.new(of_leaf.outputs[0], of_shadow.inputs[0])
+    links.new(path.outputs["Is Shadow Ray"], of_shadow.inputs[1])
+    clear = nodes.new("ShaderNodeBsdfTransparent")
+    mix = nodes.new("ShaderNodeMixShader")
+    links.new(of_shadow.outputs[0], mix.inputs[0])
+    links.new(diffuse.outputs[0], mix.inputs[1])
+    links.new(clear.outputs[0], mix.inputs[2])
+    links.new(mix.outputs[0], out.inputs[0])
     return mat
 
 
@@ -443,7 +535,7 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
     faces_sun = ((normals @ (toward / max(float(np.linalg.norm(toward)), 1e-6))) > CAST_FACING)[::by, ::by][:h, :w].copy()
     del depths, normals, seen, backdrop, lot, standing
     # The marks that say what a white ground is made of (a lawn's blades, soil's dots), as far as texture goes.
-    marks, mark_info = ground_marks(plan, built, out_dir, distance, line_info["foregroundM"])
+    marks, mark_info, laid = ground_marks(plan, built, out_dir, distance, line_info["foregroundM"])
 
     # 線画: the texture lines (marked edges, the ground's grid) by Freestyle, fading with distance, without the
     # light's ground; 遠景: the far band alone, its tones.
@@ -515,12 +607,24 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
     lit_tones = _render(out_dir / "_lit.png", 4)
     _set_materials(built, plan, "shadowTone", ground)
     shadow_tones = _render(out_dir / "_shadow.png", 4)
+    # Which pixels show leaves, and how high in their clump.
+    clumps = None
+    if any(o.get("nb_leaves") for o in scene.objects):
+        layer.material_override = _leaf_clumps()
+        clumps = _render(out_dir / "_leaves.exr", 1, exact=True)
     # Which solar cell (a face of the model) each pixel shows: light joints between them.
     cell_ids = None
     if any(o.get("nb_cell_faces") for o in built.get("place", [])):
         layer.material_override = _face_value("nb_cell")
         cell_ids = _render(out_dir / "_cells.exr", 1, exact=True)[..., 0]
     layer.material_override = None
+
+    # A street of the town laid over the place's lawn or soil: a road's tones there, and its white lines.
+    if laid is not None:
+        street, line = laid
+        for tones, which in ((lit_tones, "tone"), (shadow_tones, "shadowTone")):
+            road, white_line = (1.0 - getattr(LIBRARY[name], which) for name in ("アスファルト", "白線"))
+            tones[street, :3] = (road + (white_line - road) * line[street])[:, None]
 
     # 3. Put together; at dawn, dusk and night the sky is toned too.
     tone = np.where(shadow[..., None], shadow_tones, lit_tones)
@@ -529,6 +633,16 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
         cast = shadow & faces_sun & (tone[..., 3] > 0.5)
         density = 1.0 - tone[cast, :3]
         tone[cast, :3] = 1.0 - np.where(density >= CAST_MOST, density, np.minimum(density + deeper, CAST_MOST))
+    if clumps is not None:
+        # Leaves are drawn by their shade, in white, a tone and black: the clumps' tops squarest to the sun are
+        # left white; on the sunny side, where the sun does not reach between the clumps, black; on the shade side
+        # (and with no sun at all) the gaps between the clumps are black.
+        leaves = (clumps[..., 3] > 0.5) & (clumps[..., 2] > 0.5) & (tone[..., 3] > 0.5)
+        sunny = sun is not None and float((light.get("sun") or {}).get("strength") or 0.0) > 0.0
+        if sunny:
+            tone[leaves & ~shadow & (lit[..., 0] > _srgb(LEAF_HIGH)), :3] = 1.0
+            tone[leaves & shadow & faces_sun, :3] = 0.0
+        tone[leaves & (shadow | (not sunny)) & (clumps[..., 0] < LEAF_GAP), :3] = 0.0
     if sun is not None:
         tone[..., :3] = top_lighter(tone[..., :3], tops & ~shadow & (tone[..., 3] > 0.5))
     tone[..., :3] = np.minimum(tone[..., :3], (1.0 - least_tone)[..., None])
@@ -566,7 +680,7 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
     if mark_info:
         check["groundMarks"] = mark_info
     if not os.environ.get(KEEP_ENV):
-        for name in ("_lit.png", "_shadow.png", "_depth.exr", "_normal.exr", "_cells.exr"):
+        for name in ("_lit.png", "_shadow.png", "_depth.exr", "_normal.exr", "_cells.exr", "_leaves.exr"):
             (out_dir / name).unlink(missing_ok=True)
     if grid is not None:
         grid.hide_render = False
@@ -662,6 +776,25 @@ SUPERSAMPLE_UNDER = 4_000_000
 FAR_TONES = ((100.0, 0.26), (6000.0, 0.07))
 
 
+def _leaf_clumps():
+    """A material showing, on a leaf's face (nb_leaf), how high it stands in its clump (1 at the clump's middle,
+    less toward the gaps between clumps: the same pattern as the light pass's bump) and that it is a leaf; black
+    elsewhere. To be read back exactly."""
+    mat = bpy.data.materials.get(PREFIX + "leaf_clumps") or bpy.data.materials.new(PREFIX + "leaf_clumps")
+    mat.use_nodes = True
+    nodes, links = mat.node_tree.nodes, mat.node_tree.links
+    nodes.clear()
+    out = nodes.new("ShaderNodeOutputMaterial")
+    height, leaf, _ = _clump_height(nodes, links)
+    rgb = nodes.new("ShaderNodeCombineXYZ")
+    links.new(height, rgb.inputs[0])
+    links.new(leaf, rgb.inputs[2])
+    emit = nodes.new("ShaderNodeEmission")
+    links.new(rgb.outputs[0], emit.inputs["Color"])
+    links.new(emit.outputs[0], out.inputs[0])
+    return mat
+
+
 def _depths():
     """A material showing each surface's depth from the camera (m), whether its face is marked soft
     (freestyle_face: a crown's lumps, a louvre's slats) and its object's number (BACKDROP_INDEX, GROUND_INDEX,
@@ -724,11 +857,12 @@ def _ground_spots(camera_at):
     return mat
 
 
-def ground_marks(plan: dict, built: dict, out_dir: Path, distance: np.ndarray, foreground: float) -> tuple[np.ndarray | None, dict]:
-    """The marks on the place's lawns and soil (groundmarks.py) as ink, and their numbers; None where the place has
-    no such ground. Not on a street of the town (it is laid over the land, which may be a lawn)."""
+def ground_marks(plan: dict, built: dict, out_dir: Path, distance: np.ndarray, foreground: float):
+    """The marks on the place's lawns and soil (groundmarks.py) as ink, their numbers, and where a street of the
+    town is laid over such ground (the pixels, and how much of each a white line covers: the town's streets carry
+    on over the place's land, which may be a lawn all over); (None, {}, None) where the place has no such ground."""
     if not any(o.get("nb_ground_kinds") and set(o["nb_ground_kinds"]) & set(KIND_CODES) for o in built.get("place") or []):
-        return None, {}
+        return None, {}, None
     scene = bpy.context.scene
     at = scene.camera.matrix_world.translation
     bpy.context.view_layer.material_override = _ground_spots(at)
@@ -737,16 +871,15 @@ def ground_marks(plan: dict, built: dict, out_dir: Path, distance: np.ndarray, f
     x = (spot[..., 0].astype(np.float64) - 0.5) * 2.0 * SPOT_RANGE_M + at.x
     y = (spot[..., 1].astype(np.float64) - 0.5) * 2.0 * SPOT_RANGE_M + at.y
     kind = np.where(spot[..., 3] > 0.5, spot[..., 2], 0.0)
-    skip = np.zeros(kind.shape, dtype=bool)
-    for street in (plan.get("surroundings") or {}).get("streets") or []:
-        along, across = (x, y) if street["axis"] == "X" else (y, x)
-        skip |= (np.abs(across - street["atM"]) <= street["widthM"] / 2) & (along >= street["fromM"]) & (along <= street["toM"])
+    streets = (plan.get("surroundings") or {}).get("streets") or []
+    street, line = laid_streets(kind, x, y, streets, street_lines(streets))
     px_per_mm = plan["render"]["dpi"] / 25.4
-    marks = mark_spots(kind, x, y, distance, px_per_mm, TEXTURE_REACH * foreground, skip)
+    marks = mark_spots(kind, x, y, distance, px_per_mm, TEXTURE_REACH * foreground, street)
     if not os.environ.get(KEEP_ENV):
         (out_dir / "_spots.exr").unlink(missing_ok=True)
-    on = (kind > 0.05) & ~skip
-    return draw_marks(marks, on, px_per_mm, W_MIN_MM), mark_counts(marks)
+    on = (kind > 0.05) & ~street
+    ink = draw_marks(marks, on, px_per_mm, W_MIN_MM)
+    return ink, mark_counts(marks), ((street, line) if street.any() else None)
 
 
 def _normals():
@@ -892,13 +1025,17 @@ def white_on_beta(lines: np.ndarray, tone: np.ndarray, reach: int = 0) -> np.nda
     return out
 
 
-def _blocked(scene, depsgraph, start: Vector, ray: Vector) -> bool:
-    """Whether something between `start` and the light (along `ray`) casts a shadow there; a room's walls do not."""
+def _blocked(scene, depsgraph, start: Vector, ray: Vector) -> bool | None:
+    """Whether something between `start` and the light (along `ray`) casts a shadow there; a room's walls do not.
+    None where only leaves stand between: the sun falls through a crown in flecks, here or not."""
+    leaves = False
     for _ in range(8):
         hit, location, _, _, obj, _ = scene.ray_cast(depsgraph, start, ray, distance=1e5)
         if not hit:
-            return False
-        if not obj.get("nb_noshadow"):
+            return None if leaves else False
+        if obj.get("nb_leaves"):
+            leaves = True
+        elif not obj.get("nb_noshadow"):
             return True
         start = location + ray * 1e-3
     return True
@@ -982,8 +1119,8 @@ def shadow_check(plan: dict, built: dict, shadow: np.ndarray, lit: np.ndarray, s
                     continue
                 start = location + Vector((0, 0, 1e-3 + 1e-4 * direction.length))
                 hidden = [_blocked(scene, depsgraph, start, ray) for ray in rays]
-                if (kind == "shadow" and not all(hidden)) or (kind == "sunny" and any(hidden)):
-                    continue  # in a soft shadow's half-light, or lit or shaded by something else
+                if None in hidden or (kind == "shadow" and not all(hidden)) or (kind == "sunny" and any(hidden)):
+                    continue  # in a soft shadow's half-light, under leaves, or lit or shaded by something else
                 x, y = int(v.x * (w - 1)), int((1 - v.y) * (h - 1))
                 results[kind][1] += 1
                 if bool(shadow[y, x]) == (kind == "shadow"):
@@ -1005,17 +1142,17 @@ def shadow_check(plan: dict, built: dict, shadow: np.ndarray, lit: np.ndarray, s
                 normal = -normal
             v = world_to_camera_view(scene, cam, location)
             x, y = int(v.x * (w - 1)), int((1 - v.y) * (h - 1))
-            if not (0 <= x < w and 0 <= y < h) or _edge(shadow, x, y, edge):
-                continue
+            if not (0 <= x < w and 0 <= y < h) or _edge(shadow, x, y, edge) or hit_obj.get("nb_leaves"):
+                continue  # (leaves: lit and shaded clump by clump)
             facing = normal.dot(toward)
             start = location + normal * (1e-3 + 1e-4 * (location - origin).length)
             hidden = [_blocked(scene, depsgraph, start, ray) for ray in rays]
-            if facing < FACE_AWAY or all(hidden):
+            if facing < FACE_AWAY or all(v is True for v in hidden):
                 kind = "shadow"
-            elif facing > FACE_LIT and not any(hidden):
+            elif facing > FACE_LIT and all(v is False for v in hidden):
                 kind = "sunny"
             else:
-                continue  # grazing, or in a soft shadow's half-light
+                continue  # grazing, in a soft shadow's half-light, or under leaves
             faces[kind][1] += 1
             if bool(shadow[y, x]) == (kind == "shadow"):
                 faces[kind][0] += 1

@@ -121,6 +121,41 @@ def spots(
     return out
 
 
+def laid_streets(kind: np.ndarray, x: np.ndarray, y: np.ndarray, streets: list[dict], lines: list[dict]) -> tuple[np.ndarray, np.ndarray]:
+    """Where a street is laid over a lawn or bare soil (a town's street carried on over a place's land: the place
+    has no road there): the pixels that show it, and how much of each a white line covers (0–1).
+
+    `kind`, `x`, `y` as for `spots`; `streets` and `lines`: strips along the place's axes (axis "X" or "Y", atM:
+    the strip's middle across, fromM and toM along, widthM)."""
+    marked = np.zeros(kind.shape, dtype=bool)
+    for code in KIND_CODES.values():
+        marked |= np.abs(kind - code) < 0.05
+
+    def inside(strip: dict):
+        along, across = (x, y) if strip["axis"] == "X" else (y, x)
+        a0, a1 = sorted((strip["fromM"], strip["toM"]))
+        return across - strip["atM"], (along >= a0) & (along <= a1)
+
+    on = np.zeros(kind.shape, dtype=bool)
+    for street in streets:
+        off, within = inside(street)
+        on |= within & (np.abs(off) <= street["widthM"] / 2.0)
+    on &= marked
+    cover = np.zeros(kind.shape, dtype=np.float32)
+    if not on.any():
+        return on, cover
+    # Metres a pixel shows across each strip (along x for a strip along Y, along y for one along X): a line
+    # narrower than a pixel covers its share of it.
+    per = {"X": np.hypot(np.gradient(y, axis=0), np.gradient(y, axis=1)), "Y": np.hypot(np.gradient(x, axis=0), np.gradient(x, axis=1))}
+    for line in lines:
+        off, within = inside(line)
+        g = np.maximum(per[line["axis"]], 1e-6)
+        half = line["widthM"] / 2.0
+        share = (np.minimum(off + g / 2.0, half) - np.maximum(off - g / 2.0, -half)) / g
+        cover = np.maximum(cover, np.where(within & on, np.clip(share, 0.0, 1.0), 0.0).astype(np.float32))
+    return on, cover
+
+
 def _stamp(ink: np.ndarray, cx: float, cy: float, radius: float) -> None:
     h, w = ink.shape
     x0, x1 = max(0, int(cx - radius - 1)), min(w, int(cx + radius + 2))

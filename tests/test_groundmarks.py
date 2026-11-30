@@ -6,7 +6,7 @@ import math
 
 import numpy as np
 
-from name_blockout.groundmarks import BLADE_MM, CELL_M, GAP_MM, KIND_CODES, NEAR_SPOT, draw, spots
+from name_blockout.groundmarks import BLADE_MM, CELL_M, GAP_MM, KIND_CODES, NEAR_SPOT, draw, laid_streets, spots
 
 PX_PER_MM = 300 / 25.4
 
@@ -109,3 +109,40 @@ def test_a_mark_is_a_few_strokes_of_the_finest_pen_and_none_runs_over_a_thing():
     one = draw([dict(marks[0])], np.ones_like(on), PX_PER_MM, 0.15)
     rows = np.nonzero((one > 0.5).any(axis=1))[0]
     assert 0 < len(rows) < 1.2 * BLADE_MM[1] * PX_PER_MM + 2
+
+
+def test_a_street_laid_over_a_lawn_takes_its_pixels_and_its_white_lines_are_as_wide_as_they_show():
+    from name_blockout.town import STREET_LINE_IN_M, STREET_LINE_M, street_lines
+
+    x, y, distance, seen = passes()
+    kind = lawn_soil_paving(x, y, seen)
+    # A street along Y through the lawn (x −14 to −6), another along X running into its left edge at y 20 to 25.
+    streets = [
+        {"axis": "Y", "atM": -10.0, "fromM": -40.0, "toM": 200.0, "widthM": 8.0},
+        {"axis": "X", "atM": 22.5, "fromM": -80.0, "toM": -10.0, "widthM": 5.0},
+    ]
+    lines = street_lines(streets)
+    # Two lines along the first street, 0.6 m in from its edges; the left one stops for the street that runs in.
+    left = sorted((line["fromM"], line["toM"]) for line in lines if line["axis"] == "Y" and line["atM"] < -10.0)
+    right = [(line["fromM"], line["toM"]) for line in lines if line["axis"] == "Y" and line["atM"] > -10.0]
+    assert left == [(-40.0, 20.0), (25.0, 200.0)] and right == [(-40.0, 200.0)]
+    assert {round(abs(line["atM"] + 10.0), 3) for line in lines if line["axis"] == "Y"} == {4.0 - STREET_LINE_IN_M}
+    assert all(line["widthM"] == STREET_LINE_M for line in lines)
+    # The second street's own lines stop where it runs into the first.
+    assert all(line["toM"] <= -14.0 for line in lines if line["axis"] == "X")
+
+    on, cover = laid_streets(kind, x, y, streets, lines)
+    lawn = np.abs(kind - KIND_CODES["草"]) < 0.05
+    assert on.any() and not (on & ~lawn).any()  # only where the land under it is a lawn (or soil), not on paving
+    assert not on[lawn & (x > -5.9)].any() and on[lawn & (np.abs(x + 10.0) < 3.9) & (y < 190.0)].all()
+    # A line shows as wide as it is: near the camera fully white a few pixels across, far off a share of a pixel.
+    near = (y < -5.0) & on
+    assert cover[near].max() > 0.99 and cover[on & (np.abs(x + 10.0) < 3.0)].max() == 0.0
+    # (Looking along the ground: its far rows show metres to a pixel.)
+    x, y, distance, seen = passes(cam=(0.0, -30.0, 1.6), pitch=3.0, w=400, h=300, f=300.0)
+    on, cover = laid_streets(lawn_soil_paving(x, y, seen), x, y, streets, lines)
+    row = next(r for r in np.nonzero(on.any(axis=1))[0] if 100.0 < y[r, 200] < 190.0)  # far off
+    m_per_px = abs(x[row, 201] - x[row, 200])
+    assert m_per_px > 2 * STREET_LINE_M and 0.0 < cover[row].max() <= STREET_LINE_M / m_per_px + 0.05, (m_per_px, cover[row].max())
+    # No street: nothing laid.
+    assert not laid_streets(kind, x, y, [], [])[0].any()
