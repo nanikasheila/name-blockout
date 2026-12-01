@@ -85,6 +85,10 @@ INDOOR_WORDS = (
 )  # fmt: skip
 
 
+#: The time of a sunny day when none is said.
+DEFAULT_TIME = "afternoon"
+
+
 def day_of_year(date: str | None) -> int:
     """The day of the year of "YYYY-MM-DD" or "MM-DD" (an ordinary year)."""
     text = (date or DEFAULT_DATE).strip()
@@ -237,6 +241,13 @@ def lighting(look: dict | None, camera_heading: float, setting: str = "outdoor")
     north = look.get("north") or DEFAULT_NORTH
     word = look.get("timeOfDay")
     key = (look.get("light") or {}).get("key")
+    if setting != "indoor" and not word and key not in KEY_DIRECTIONS and w["direct"]:
+        # A sunny day with no time said: the sun of an afternoon (without it a sunny picture has no shadow at all,
+        # and reads as overcast).
+        word = DEFAULT_TIME
+        assumed.append(
+            {"path": "look.timeOfDay", "value": word, "by": "tool", "note": "時間帯が決まっていないので午後（晴れの日差しと影）"}
+        )
     out = {
         "setting": setting,
         "weather": weather,

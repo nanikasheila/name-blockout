@@ -1,0 +1,279 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Cast the rays for locate.py (runs inside Blender): where in a place a panel's camera stands."""
+
+from __future__ import annotations
+
+import heapq
+import math
+
+import bpy
+import numpy as np
+from mathutils import Vector
+from mathutils.bvhtree import BVHTree
+
+from .. import locate as L
+from ..camera import CameraError, fit_camera
+
+UP = Vector((0.0, 0.0, 1.0))
+DOWN = Vector((0.0, 0.0, -1.0))
+#: How many floors one spot may stand on (a house over a garden over a drive).
+MOST_FLOORS = 5
+
+
+class Place:
+    """A place's meshes as one tree of triangles, each triangle knowing its object."""
+
+    def __init__(self, meshes):
+        verts, polys, owner = [], [], []
+        depsgraph = bpy.context.evaluated_depsgraph_get()
+        for k, o in enumerate(meshes):
+            if o.type != "MESH" or o.hide_render:
+                continue
+            ev = o.evaluated_get(depsgraph)
+            mesh = ev.to_mesh()
+            m = o.matrix_world
+            base = len(verts)
+            verts.extend((m @ v.co)[:] for v in mesh.vertices)
+            for p in mesh.polygons:
+                polys.append([base + i for i in p.vertices])
+                owner.append(k)
+            ev.to_mesh_clear()
+        self.owner = owner
+        self.tree = BVHTree.FromPolygons(verts, polys, all_triangles=False) if polys else None
+        xyz = np.array(verts, dtype=float) if verts else np.zeros((1, 3))
+        self.low = xyz.min(axis=0)
+        self.high = xyz.max(axis=0)
+        # The extent to search: where the place's things stand (its grounds can reach far beyond them).
+        things = [o for o in meshes if o.type == "MESH" and not o.get("nb_ground")]
+        pts = []
+        for o in things:
+            pts += [(o.matrix_world @ Vector(c))[:2] for c in o.bound_box]
+        p = np.array(pts) if pts else xyz[:, :2]
+        self.bounds = (float(p[:, 0].min()) - 1.0, float(p[:, 1].min()) - 1.0, float(p[:, 0].max()) + 1.0, float(p[:, 1].max()) + 1.0)
+
+    def cast(self, origin, direction, far=L.NOTHING_M):
+        loc, normal, index, dist = self.tree.ray_cast(origin, direction, far)
+        if loc is None:
+            return math.inf, -1, 0.0
+        n = normal if normal.dot(direction) < 0 else -normal
+        return dist, self.owner[index] if index is not None and index < len(self.owner) else -1, n.z
+
+    def floors(self, x: float, y: float, height: float, most: int = MOST_FLOORS) -> list[tuple[float, bool]]:
+        """The surfaces to stand on at (x, y), from the top: facing up, with room for the eye over them; each with
+        whether something covers it (a ceiling: indoors)."""
+        out = []
+        top = self.high[2] + 1.0
+        origin = Vector((x, y, top))
+        above = math.inf
+        for _ in range(12):
+            loc, normal, _index, dist = self.tree.ray_cast(origin, DOWN, top - self.low[2] + 2.0)
+            if loc is None:
+                break
+            z = loc.z
+            n = normal if normal.dot(DOWN) < 0 else -normal
+            if n.z >= L.STAND_NZ and above - z >= height + L.HEAD_M:
+                out.append((z, math.isfinite(above)))
+                if len(out) >= most:
+                    break
+            above = z
+            origin = Vector((x, y, z - 1e-3))
+        return out
+
+    def clear(self, at: Vector) -> bool:
+        """Nothing within reach of the eye round it."""
+        for k in range(8):
+            a = k * math.pi / 4
+            d = Vector((math.cos(a), math.sin(a), 0.0))
+            if self.tree.ray_cast(at, d, L.CLEAR_M)[0] is not None:
+                return False
+        return True
+
+
+def _cameras(shot: dict):
+    """The camera for each way the first vanishing point's axis may run (only the author's, when given)."""
+    given = (shot.get("place") or {}).get("axes")
+    ways = [given] if given else [[a] for a in L.FIRST_AXES]
+    out = []
+    for axes in ways:
+        try:
+            cam = fit_camera({**shot, "place": {**(shot.get("place") or {}), "axes": axes}})
+        except CameraError:
+            continue
+        if cam is not None:
+            out.append((list(axes), cam))
+    return out
+
+
+def _score(place: Place, at: Vector, rays) -> tuple[float, dict]:
+    dirs, rows, below = rays
+    dist = np.empty(len(dirs))
+    things = np.empty(len(dirs), dtype=int)
+    nz = np.empty(len(dirs))
+    for i, d in enumerate(dirs):
+        dist[i], things[i], nz[i] = place.cast(at, Vector(d))
+    return L.score_view(dist, things, nz, rows, below)
+
+
+def locate(shot: dict, meshes, areas: list[dict] | None = None) -> tuple[L.Spot, float, float, bool] | None:
+    """The best spot for a shot's camera in a place: (spot, the floor's z, the eye's height, height assumed); within
+    the named area the shot gives (camera.spot), when it gives one the place has."""
+    place = Place(meshes)
+    if place.tree is None:
+        return None
+    height, assumed = L.eye_height(shot)
+    cams = _cameras(shot)
+    if not cams:
+        return None
+    coarse = [(axes, L.picture_rays(cam, *L.COARSE_RAYS)) for axes, cam in cams]
+    fine = {tuple(axes): L.picture_rays(cam, *L.FINE_RAYS) for axes, cam in cams}
+    allowed = L.area_filter((shot.get("camera") or {}).get("spot"), areas or [])
+    bounds = place.bounds
+    area = next((a for a in areas or [] if a["name"] == (shot.get("camera") or {}).get("spot")), None)
+    if area:
+        bounds = tuple(area["boxM"])
+    spots = [xy for xy in L.grid(bounds, L.REFINE_STEP_M * 2 if area else L.STEP_M) if allowed is None or allowed(xy)]
+    floors_at = {xy: place.floors(xy[0], xy[1], height) for xy in spots}
+    # The ground from every surface facing up (with no room asked over it): a high eye must not lift it to the roofs.
+    ground = L.ground_level([min(z for z, _ in fl) for xy in spots if (fl := place.floors(xy[0], xy[1], 0.0, 12))])
+
+    def standing(floors):
+        # Near the place's ground only: a flat roof, or a roof's slab under an overhang, is no place to stand.
+        return [z for z, _covered in floors if z <= ground + L.ROOF_ABOVE_M]
+
+    best: list = []
+    for xy in spots:
+        for fz in standing(floors_at[xy]):
+            at = Vector((xy[0], xy[1], fz + height))
+            if not place.clear(at):
+                continue
+            for axes, rays in coarse:
+                s, _ = _score(place, at, rays)
+                item = (s, xy, fz, tuple(axes))
+                if len(best) < L.REFINE:
+                    heapq.heappush(best, item)
+                elif s > best[0][0]:
+                    heapq.heapreplace(best, item)
+    if not best:
+        return None
+    winner = None
+    for _, xy, _fz, axes in sorted(best, reverse=True):
+        for q in L.around(xy):
+            if allowed is not None and not allowed(q):
+                continue
+            for fz in standing(place.floors(q[0], q[1], height)):
+                at = Vector((q[0], q[1], fz + height))
+                if not place.clear(at):
+                    continue
+                s, parts = _score(place, at, fine[axes])
+                if winner is None or s > winner[0].score:
+                    winner = (L.Spot((q[0], q[1], fz + height), list(axes), s, parts), fz)
+    if winner is None:
+        return None
+    return winner[0], winner[1], height, assumed
+
+
+#: The second vanishing point's axis for the first's (90° left of it, as camera.py turns the world).
+SECOND = {"+X": "+Y", "+Y": "-X", "-X": "-Y", "-Y": "+X"}
+
+
+def fill_spot(data: dict, shot: dict, instruction_path) -> tuple[dict, dict | None]:
+    """A shot in a place whose camera has no position: the place loaded, a spot found (locate), and the shot with
+    camera.positionM (and place.axes, the eye's height when not given) as the tool's assumptions. Others as they are."""
+    import copy
+    from pathlib import Path
+
+    from ..assets import read_assets
+    from ..plan import _place_entry, folder_of, instruction_dir
+    from . import scene as bscene
+
+    place = shot.get("place") or {}
+    cam_cfg = shot.get("camera") or {}
+    look = shot.get("look") or {}
+    if not place.get("asset") or (cam_cfg.get("positionM") and look.get("setting")):
+        return shot, None
+    try:
+        if fit_camera(shot) is None:
+            return shot, None
+    except CameraError:
+        return shot, None
+    path = Path(instruction_path).resolve()
+    assets_dir = folder_of(data, "assets", instruction_dir(path))
+    assets = read_assets(assets_dir)[0] if assets_dir else []
+    asset = next((a for a in assets if a.kind == "place" and a.name == place["asset"]), None)
+    if asset is None:
+        return shot, None
+    bscene.reset()
+    coll = bscene.add_place(_place_entry(asset, assets_dir, place))
+    meshes = [o for o in coll.all_objects if o.type == "MESH"]
+    if cam_cfg.get("positionM"):
+        # The author's spot: only whether it is under a roof (indoors) is told by the place.
+        out = copy.deepcopy(shot)
+        _settle_setting(out, Place(meshes), Vector(cam_cfg["positionM"]))
+        bscene.reset()
+        return out, None
+    found = locate(shot, meshes, L.areas_of(asset))
+    if found is None:
+        bscene.reset()
+        return shot, None
+    spot, floor_z, height, height_assumed = found
+    out = copy.deepcopy(shot)
+    _settle_setting(out, Place(meshes), Vector(spot.position))
+    bscene.reset()
+    out.setdefault("camera", {})["positionM"] = [round(v, 3) for v in spot.position]
+    assumptions = out.setdefault("requirement", {}).setdefault("assumptions", [])
+    assumptions.append(
+        {"path": "camera.positionM", "value": out["camera"]["positionM"], "by": "tool", "note": L.spot_words(spot, floor_z, height)}
+    )
+    if not place.get("axes"):
+        axes = [spot.axes[0], SECOND[spot.axes[0]]]
+        out.setdefault("place", {})["axes"] = axes
+        assumptions.append(
+            {"path": "place.axes", "value": axes, "by": "tool", "note": "消失点 1 の向きの軸（場所の中のカメラの位置と一緒に選んだ）"}
+        )
+    if height_assumed:
+        assumptions.append(
+            {
+                "path": "camera.heightM",
+                "value": height,
+                "by": "tool",
+                "note": "カメラの高さが決まっていないので、立った人の目の高さ（床から）",
+            }
+        )
+    return out, {"spot": spot.as_dict(), "floorM": round(floor_z, 3), "heightM": height, "words": L.spot_words(spot, floor_z, height)}
+
+
+#: Indoors: something over the eye within this (m), and walls round it in this many of 8 ways within INDOOR_WALLS_M.
+INDOOR_ROOF_M = 12.0
+INDOOR_WALLS = 5
+INDOOR_WALLS_M = 25.0
+
+
+def indoors(place: Place, at: Vector) -> bool:
+    """Whether a spot of a place is indoors: a roof over it and walls round it."""
+    if place.tree is None or place.tree.ray_cast(at, UP, INDOOR_ROOF_M)[0] is None:
+        return False
+    walls = 0
+    for k in range(8):
+        a = k * math.pi / 4
+        if place.tree.ray_cast(at, Vector((math.cos(a), math.sin(a), 0.0)), INDOOR_WALLS_M)[0] is not None:
+            walls += 1
+    return walls >= INDOOR_WALLS
+
+
+def _settle_setting(shot: dict, place: Place, at: Vector) -> None:
+    """Indoors or out from the place itself, when the author has not said (look.setting, as the tool's assumption)."""
+    look = shot.setdefault("look", {})
+    if look.get("setting"):
+        return
+    value = "indoor" if indoors(place, at) else "outdoor"
+    look["setting"] = value
+    shot.setdefault("requirement", {}).setdefault("assumptions", []).append(
+        {
+            "path": "look.setting",
+            "value": value,
+            "by": "tool",
+            "note": "屋内か屋外か決まっていないので、場所の中のカメラの上に屋根と壁があるから屋内"
+            if value == "indoor"
+            else "屋内か屋外か決まっていないので、場所の中のカメラの上に屋根がないから屋外",
+        }
+    )

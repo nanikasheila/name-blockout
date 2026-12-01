@@ -57,6 +57,8 @@ class Asset:
     source: str | None = None
     author: str | None = None
     attribution: str | None = None
+    #: A place's named areas from above ({name, boxM: [x0, y0, x1, y1]}): where a panel's camera may stand (camera.spot).
+    areas: tuple = ()
 
     @property
     def needs_credit(self) -> bool:
@@ -145,6 +147,11 @@ def read_assets(folder: str | Path, usable_only: bool = True) -> tuple[list[Asse
             source=item.get("source") or None,
             author=item.get("author") or None,
             attribution=item.get("attribution") or None,
+            areas=tuple(
+                {"name": str(a["name"]), "boxM": [float(v) for v in a["boxM"]]}
+                for a in item.get("areas") or []
+                if isinstance(a, dict) and a.get("name") and isinstance(a.get("boxM"), list) and len(a["boxM"]) == 4
+            ),
         )
     out = list(named.values())
     if usable_only:

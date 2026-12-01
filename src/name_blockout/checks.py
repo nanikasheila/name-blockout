@@ -19,6 +19,7 @@ from .camera import DEFAULT_HEIGHT_M, CameraError, fit_camera, hint_differences
 from .far import panorama_width_needed
 from .imagesize import image_size
 from .instruction import frame_of, pixels
+from .locate import OUTSIDE, areas_of
 from .look import KEY_LABELS, PLACES, indoor_words, lighting, norths_for_key, setting_of
 from .materials import DEFAULT, LIBRARY, guess
 from .plan import folder_of, instruction_dir, targets, vanishing_axes
@@ -55,6 +56,44 @@ def question(text: str, options: list[tuple[str, dict | None]], recommended: int
         "recommended": recommended,
         **({"why": why} if why else {}),
     }
+
+
+def _bigrams(text: str) -> set[str]:
+    t = "".join(ch for ch in text if not ch.isspace())
+    return {t[i : i + 2] for i in range(len(t) - 1)}
+
+
+def _shot_words(shot: dict) -> str:
+    intent = shot.get("intent") or {}
+    return " ".join([str(intent.get(k) or "") for k in ("brief", "scene", "pageMemo")] + [str(v) for v in intent.get("dialogue") or []])
+
+
+def guess_places(data: dict, shot: dict, places: list) -> list[str]:
+    """The place 素材 a shot most likely is in, best first: the one its words name (the page's memo, the scene, the
+    lines: 「局長」 for NEKTAR局長室), and the one the shot before it on the same page is in."""
+    words = _bigrams(_shot_words(shot))
+    before = None
+    for other in data.get("shots") or []:
+        if other is shot or other.get("id") == shot.get("id"):
+            break
+        if other.get("page") == shot.get("page") and (other.get("place") or {}).get("asset"):
+            before = other["place"]["asset"]
+
+    def score(a) -> float:
+        name = _bigrams(a.name)
+        return 3.0 * len(name & words) / max(1, len(name)) + (2.0 if a.name == before else 0.0)
+
+    ranked = sorted(places, key=lambda a: -score(a))
+    return [a.name for a in ranked]
+
+
+def guess_area(shot: dict, areas: list[dict]) -> int:
+    """The option to recommend for where a shot's camera stands: the area its words name, else おまかせ (the last)."""
+    words = _shot_words(shot)
+    for i, a in enumerate(areas):
+        if a["name"] and a["name"] in words:
+            return i
+    return len(areas) + 1
 
 
 def check_shot(data: dict, shot: dict, base: Path | None = None) -> list[dict]:
@@ -338,17 +377,30 @@ def check_shot(data: dict, shot: dict, base: Path | None = None) -> list[dict]:
         if assets_dir and not found:
             out.append(finding("place.asset", "error", shot, "place.asset", f"場所「{place['asset']}」が素材.json にありません"))
         elif not cam_cfg.get("positionM"):
+            areas = areas_of(found) if found else []
+            spot = cam_cfg.get("spot")
+            where = f"「{spot}」の中で" if spot else "場所の中から"
             out.append(
                 finding(
                     "place.position",
                     "info",
                     shot,
-                    "camera.positionM",
-                    f"場所「{place['asset']}」の中のカメラの位置が決まっていません。Blockout は箱だけで組みます（開発では AI が場所の中に置きます）",
+                    "camera.spot",
+                    f"場所「{place['asset']}」の中のカメラの位置は、道具が{where}選びます（床・壁・見える物から。俯瞰図で確かめて、違えば直す）",
+                    question(
+                        "このコマはどこから見る？",
+                        [(a["name"], {"camera.spot": a["name"]}) for a in areas]
+                        + [(f"{OUTSIDE}（{'・'.join(a['name'] for a in areas)}の外）", {"camera.spot": OUTSIDE})]
+                        + [("おまかせ（道具が選ぶ）", None)],
+                        guess_area(shot, areas),
+                        "道具は場所の中を床・壁・見える物から探します。どの部屋か（中か外か）だけ決めると、ネームに近くなります",
+                    )
+                    if areas and not spot
+                    else None,
                 )
             )
     elif not (intent.get("brief") or "").strip():
-        places = [a.name for a in assets if a.kind == "place"]
+        ranked = guess_places(data, shot, [a for a in assets if a.kind == "place"])
         out.append(
             finding(
                 "place.none",
@@ -356,10 +408,8 @@ def check_shot(data: dict, shot: dict, base: Path | None = None) -> list[dict]:
                 shot,
                 "place",
                 "場所が決まっていません（素材も言葉もない）",
-                question(
-                    "このコマの場所は？", [(name, {"place.asset": name}) for name in places[:3]] + [("新しい場所（言葉で書く）", None)], 0
-                )
-                if places
+                question("このコマの場所は？", [(name, {"place.asset": name}) for name in ranked] + [("新しい場所（言葉で書く）", None)], 0)
+                if ranked
                 else None,
             )
         )

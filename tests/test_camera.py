@@ -141,3 +141,22 @@ def test_hint_differences():
     assert hint_differences(cam, good) == []
     bad = {**good, "shiftY": sy + 0.05}
     assert [d["field"] for d in hint_differences(cam, bad)] == ["shiftY"]
+
+
+def test_third_point_too_near_is_moved_out():
+    # The third point between the first two but too near the eye level (an obtuse triangle): it is moved out
+    # along its vertical, the eye level and points 1-2 kept, and the camera says so.
+    shot = {
+        "id": "s",
+        "frame": {"boxMm": list(BOX), "dpi": DPI},
+        "ruler": {"points": 3, "horizonMm": [[10, 60], [210, 60]], "vanishingMm": [[-150, 60], [350, 60], [100, -20]]},
+    }
+    cam = fit_camera(shot)
+    assert cam.lens_mm == pytest.approx(20.0, abs=0.01)
+    assert any("消失点 3" in n for n in cam.notes)
+    frame = frame_of(shot["frame"])
+    for i, axis in enumerate(((1, 0, 0), (0, -1, 0))):
+        assert cam.project(axis, direction=True) == pytest.approx(frame.px(shot["ruler"]["vanishingMm"][i]), abs=1e-6)
+    third = cam.project((0, 0, 1), direction=True)
+    assert third[0] == pytest.approx(frame.px([100, -20])[0], abs=1e-6)
+    assert third[1] < frame.px([100, -20])[1]

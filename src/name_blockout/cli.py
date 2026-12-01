@@ -219,6 +219,7 @@ def cmd_top(a) -> int:
     folder = _folder(a, data)
     base = instruction_dir(Path(a.instruction).resolve())
     jobs = []
+    failed: list[str] = []
     for raw in data["shots"]:
         if a.shot and raw["id"] not in a.shot:
             continue
@@ -230,7 +231,23 @@ def cmd_top(a) -> int:
             print(f"{shot.get('label', shot['id'])}: 点検でエラーがあるので描きません（--force で描く）", file=sys.stderr)
             continue
         develop = shot.get("stage") == "develop"
-        jobs.append((build_develop_plan if develop else build_plan)(data, shot, Path(a.instruction).resolve(), None))
+        if (shot.get("place") or {}).get("asset") and not (shot.get("camera") or {}).get("positionM") and not a.no_place:
+            if not _has_bpy():
+                # The camera's spot in the place is found among the place's things: inside Blender.
+                if a.blender or find_blender():
+                    return _in_blender(a) or 0
+            else:
+                from .blender import locate as blocate
+
+                shot, located = blocate.fill_spot(data, shot, Path(a.instruction).resolve())
+                if located and not a.json:
+                    print(f"{shot.get('label', shot['id'])}: {located['words']}")
+        try:
+            jobs.append((build_develop_plan if develop else build_plan)(data, shot, Path(a.instruction).resolve(), None))
+        except CameraError as e:
+            # One panel's ruler does not stop the others.
+            failed.append(shot["id"])
+            print(f"{shot.get('label', shot['id'])}: {e}", file=sys.stderr)
     if any(plan.get("place") for plan in jobs) and not _has_bpy() and not a.no_place:
         # A place's contents are in its .blend: read them inside Blender when there is one.
         if a.blender or find_blender():
@@ -262,7 +279,7 @@ def cmd_top(a) -> int:
                 print(f"  {line}")
     if a.json:
         _print(out, True)
-    return 0 if out else 1
+    return 0 if out and not failed else 1
 
 
 def _folder(a, data) -> Path:

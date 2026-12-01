@@ -179,7 +179,53 @@ def ruler_px(shot: dict, frame: Frame | None = None):
     a, b = (frame.px(p) for p in ruler["horizonMm"])
     vanishing = [frame.px(p) for p in ruler.get("vanishingMm") or []]
     points = int(ruler.get("points", len(vanishing)))
+    if points >= 3 and len(vanishing) >= 3:
+        settled = settle_third_point((a, b), vanishing, frame.longer)
+        if settled is not None:
+            vanishing = [vanishing[0], vanishing[1], settled[0], *vanishing[3:]]
     return points, (a, b), vanishing
+
+
+#: A hand-drawn third point too near the eye level is moved out to give at least this lens (35mm-equivalent mm).
+WIDEST_SETTLED_LENS_MM = 20.0
+
+
+def settle_third_point(horizon, vanishing, longer: float):
+    """A third vanishing point drawn too near the eye level, moved out along its own vertical until the three
+    points make an acute triangle (the only kind a camera can give), for at least WIDEST_SETTLED_LENS_MM.
+
+    By hand the third point is easily put a little too near: then where the heights of the triangle meet (where
+    the camera looks) falls beyond it and no camera gives the three at once. The eye level and the first two
+    points (the ground the people stand on) are kept as drawn; only the third (how fast the verticals close)
+    moves. Returns (the new point, how far it moved in px), or None when it needs no move — or when no move
+    helps (the third point not between the first two along the eye level: that ruler is refused as before)."""
+    (a, b) = horizon
+    roll = math.atan2(b[1] - a[1], b[0] - a[0])
+    cos, sin = math.cos(roll), math.sin(roll)
+    s = lambda p: p[0] * cos + p[1] * sin  # noqa: E731
+    t = lambda p: -p[0] * sin + p[1] * cos  # noqa: E731
+    th = t(a)
+    s1, s2, s3, t3 = s(vanishing[0]), s(vanishing[1]), s(vanishing[2]), t(vanishing[2])
+    if abs(t3 - th) < 1e-6:
+        return None
+    product = -(s3 - s1) * (s3 - s2)  # > 0 when the third point lies between the first two
+    if product <= 0:
+        return None
+    reach = abs(t3 - th)
+    if reach * reach > product * (1 + 1e-6):
+        # Acute already (the heights meet between the eye level and the third point).
+        pt_off = product / reach
+        if pt_off * (reach - pt_off) > 1:
+            return None
+    focal_min = WIDEST_SETTLED_LENS_MM * longer / SENSOR_MM
+    if focal_min * focal_min >= product:
+        return None
+    new_reach = product / math.sqrt(product - focal_min * focal_min)
+    if new_reach <= reach:
+        return None
+    side = 1.0 if t3 > th else -1.0
+    nt = th + side * new_reach
+    return (s3 * cos - nt * sin, s3 * sin + nt * cos), new_reach - reach
 
 
 def fit_camera(shot: dict, frame: Frame | None = None) -> Camera | None:
@@ -192,6 +238,16 @@ def fit_camera(shot: dict, frame: Frame | None = None) -> Camera | None:
     vanishing = vanishing[: max(0, min(3, points))] if points else []
     width, height, longer = frame.width, frame.height, frame.longer
     notes: list[str] = []
+    raw = (shot.get("ruler") or {}).get("vanishingMm") or []
+    if len(vanishing) >= 3 and len(raw) >= 3:
+        drawn = frame.px(raw[2])
+        moved = math.hypot(vanishing[2][0] - drawn[0], vanishing[2][1] - drawn[1])
+        if moved > 0.5:
+            mm = moved * 25.4 / frame.dpi
+            notes.append(
+                f"消失点 3 がアイレベルに近すぎて 3 点が鋭角の三角形にならないので、消失点 3 を縦に {mm:.0f}mm 離して描く"
+                f"（アイレベルと消失点 1・2 はネームのまま。縦の線の集まり方が少しゆるくなる）"
+            )
 
     if math.hypot(b[0] - a[0], b[1] - a[1]) < 1e-6:
         raise CameraError("アイレベルの 2 点が同じ場所にあります")

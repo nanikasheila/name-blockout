@@ -10,6 +10,7 @@ import shutil
 import time
 from pathlib import Path
 
+from .camera import CameraError
 from .checks import check_shot, is_buildable
 from .instruction import read_instruction
 from .look import KEY_LABELS
@@ -101,6 +102,7 @@ def run_blockout(
     the light and materials (by default only the shots whose stage is develop)."""
     import bpy
 
+    from .blender import locate as blocate
     from .blender import measure as bmeasure
     from .blender import render as brender
     from .blender import scene as bscene
@@ -138,7 +140,18 @@ def run_blockout(
             log(f"{label}: {'変更' if develop else '設計に関わる変更'}がないので組み直しません（{scope['redo']}）")
             continue
         started = time.time()
-        plan = (build_develop_plan if develop else build_plan)(data, shot, instruction_path, preview_dpi)
+        # A place without the camera's spot in it: the tool finds one (a guess the author can move on the top view);
+        # indoors or out from the place where nobody said.
+        shot, located = blocate.fill_spot(data, shot, instruction_path)
+        if located:
+            log(f"{label}: {located['words']}")
+        try:
+            plan = (build_develop_plan if develop else build_plan)(data, shot, instruction_path, preview_dpi)
+        except CameraError as e:
+            # One panel's ruler does not stop the others.
+            reports.append({"shot": shot["id"], "label": label, "status": "blocked", "why": str(e)})
+            log(f"{label}: {e}")
+            continue
         number = take or (shot.get("output") or {}).get("take") or next_take(folder, shot["id"])
         if not take and _made_by_other(folder / WORK_DIR / shot["id"] / number, mode):
             # The instruction's take holds the other phase's pictures: keep them, and draw this one as a new take.

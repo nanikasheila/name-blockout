@@ -1,0 +1,195 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""場所の中のカメラの位置: where in a place a panel's camera stands when nobody has said (camera.positionM).
+
+The ruler gives the camera's turn (which way it looks, how far up or down, the lens) but not where it stands. A
+place (a .blend) has room for it in many spots, most of them poor: in a wall, behind a sofa with its back a step
+in front of the lens, on the far side of a fence looking at nothing. Without a spot the tool used to leave the
+place out and draw bare boxes, and the author had no way to give one but metres typed by hand.
+
+So the tool looks for a spot itself and says it is a guess (an assumption, by the tool; the author moves it on
+the top view, `answer --set camera.positionM=…`). Over a grid of the place (coarse, then finer round the best):
+
+  - the floor under the spot (the first surface facing up, from above, with headroom), the eye at the asked
+    height above it (camera.heightM, else the usual height of a standing person's eye);
+  - nothing within reach of the eye (no wall, no thing: the camera is somewhere a person could stand);
+  - the panel's picture, ray by ray through a grid of it (the camera's own turn and lens), scored:
+      the ground below the eye level filled with the place (people stand on it), not left to nothing;
+      no wall or thing a step in front of the lens (a picture of one blank surface);
+      the lower part of the picture on something one can stand on (the floor, the ground);
+      depth: things at a few metres and some farther, not all at one distance;
+      many of the place's things in view (a picture that says where it is).
+
+Which world axis the first vanishing point runs along (place.axes) is chosen with it, the four ways, unless the
+author gave one. The search is in numbers only; Blender casts the rays (blender/locate.py).
+"""
+
+from __future__ import annotations
+
+import math
+import re
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from .camera import DEFAULT_HEIGHT_M, Camera
+
+#: The four ways the first vanishing point's axis can run (place.axes[0]); the second axis follows (90° left).
+FIRST_AXES = ("+X", "+Y", "-X", "-Y")
+#: Rays through the picture: across × down (coarse search, then the finer check of the best spots).
+COARSE_RAYS = (12, 8)
+FINE_RAYS = (28, 20)
+#: Grid of spots over the place, metres (at least; a large place gets a coarser one so the search stays bounded).
+STEP_M = 0.75
+MAX_SPOTS = 6000
+#: The best spots of the coarse search looked at again, finer, and how far round each.
+REFINE = 12
+REFINE_STEP_M = 0.25
+#: A spot must have this much room round the eye (m) and over the eye (m) to stand in.
+CLEAR_M = 0.35
+HEAD_M = 0.15
+#: Within this the lens is "against" a surface (m); a little farther still blocks the picture.
+BLOCK_M = 0.8
+CLOSE_M = 1.6
+#: Rays that run farther than this (m) without meeting anything see nothing (beyond the place).
+NOTHING_M = 400.0
+#: Depth that reads well in a panel: things from here to here (m).
+GOOD_NEAR_M, GOOD_FAR_M = 1.8, 25.0
+#: A surface this far over the place's ground is a roof (or a roof's slab under an overhang), not a place to stand
+#: (m). One storey: a place with rooms upstairs says where to stand (camera.positionM).
+ROOF_ABOVE_M = 2.0
+#: A surface facing up at least this much (its normal's z) is one to stand on.
+STAND_NZ = 0.7
+
+
+@dataclass
+class Spot:
+    position: tuple[float, float, float]
+    axes: list[str]
+    score: float
+    parts: dict = field(default_factory=dict)
+
+    def as_dict(self) -> dict:
+        return {
+            "positionM": [round(v, 3) for v in self.position],
+            "axes": self.axes,
+            "score": round(self.score, 4),
+            "parts": {k: round(v, 4) for k, v in self.parts.items()},
+        }
+
+
+def picture_rays(camera: Camera, across: int, down: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """World directions through a grid of the picture (cell centres), with each ray's row (0 top … 1 bottom) and
+    whether it runs below the eye level (to the ground)."""
+    dirs, rows, below = [], [], []
+    for j in range(down):
+        for i in range(across):
+            q = ((i + 0.5) / across * camera.width, (j + 0.5) / down * camera.height)
+            r = camera.ray(q)
+            dirs.append(r)
+            rows.append((j + 0.5) / down)
+            below.append(r[2] < -1e-6)
+    return np.array(dirs, dtype=float), np.array(rows, dtype=float), np.array(below, dtype=bool)
+
+
+def score_view(dist: np.ndarray, things: np.ndarray, normal_z: np.ndarray, rows: np.ndarray, below: np.ndarray) -> tuple[float, dict]:
+    """How well a spot fills the panel: `dist` each ray's distance to what it meets (inf for nothing), `things` the
+    index of the thing met (-1 for nothing), `normal_z` the surface's facing (its normal's z, 0 for nothing).
+    Higher is better; the parts are returned with it (for the record and the tests)."""
+    hit = np.isfinite(dist) & (dist < NOTHING_M)
+    n = max(1, dist.size)
+    fill_ground = float(hit[below].mean()) if below.any() else 1.0
+    blocked = float((hit & (dist < BLOCK_M)).sum()) / n
+    close = float((hit & (dist < CLOSE_M)).sum()) / n
+    lower = rows >= 0.6
+    footing_rays = lower & below
+    footing = float((hit[footing_rays] & (normal_z[footing_rays] >= STAND_NZ)).mean()) if footing_rays.any() else 0.5
+    good = float((hit & (dist >= GOOD_NEAR_M) & (dist <= GOOD_FAR_M)).sum()) / max(1, int(hit.sum()))
+    spread = float(np.std(np.log(dist[hit]))) if hit.sum() >= 3 else 0.0
+    variety = len(set(int(t) for t in things[hit] if t >= 0))
+    parts = {
+        "fillGround": fill_ground,
+        "blocked": blocked,
+        "close": close,
+        "footing": footing,
+        "goodDepth": good,
+        "spread": min(spread, 1.0),
+        "variety": min(variety, 12) / 12,
+    }
+    score = 2.0 * fill_ground - 6.0 * blocked - 2.0 * close + 1.2 * footing + 1.0 * good + 0.8 * parts["spread"] + 0.8 * parts["variety"]
+    return score, parts
+
+
+def grid(bounds: tuple[float, float, float, float], step: float = STEP_M, most: int = MAX_SPOTS) -> list[tuple[float, float]]:
+    """Spots over a place's extent from above (x0, y0, x1, y1), `step` apart at least, `most` at most."""
+    x0, y0, x1, y1 = bounds
+    w, h = max(x1 - x0, 1e-6), max(y1 - y0, 1e-6)
+    step = max(step, math.sqrt(w * h / most))
+    xs = np.arange(x0 + step / 2, x1, step)
+    ys = np.arange(y0 + step / 2, y1, step)
+    return [(float(x), float(y)) for x in xs for y in ys]
+
+
+def around(xy: tuple[float, float], step: float = REFINE_STEP_M, reach: float = STEP_M) -> list[tuple[float, float]]:
+    """Spots round a spot, `step` apart, `reach` each way."""
+    k = int(round(reach / step))
+    return [(xy[0] + i * step, xy[1] + j * step) for i in range(-k, k + 1) for j in range(-k, k + 1)]
+
+
+#: Outside every named area of the place (camera.spot).
+OUTSIDE = "外"
+_AREA = re.compile(
+    r"([^\s、。（）()「」・/]+?)\s*x\s*(-?\d+(?:\.\d+)?)\s*\.\.\s*(-?\d+(?:\.\d+)?)\s*/\s*y\s*(-?\d+(?:\.\d+)?)\s*\.\.\s*(-?\d+(?:\.\d+)?)"
+)
+
+
+def areas_of(asset) -> list[dict]:
+    """The named areas of a place, from above: its 素材.json `areas` ({name, boxM: [x0, y0, x1, y1]}), else
+    those its note gives as「居間 x -7..5 / y -4.5..4.5」(the way the notes are written)."""
+    given = getattr(asset, "areas", None)
+    if given:
+        return [{"name": a["name"], "boxM": [float(v) for v in a["boxM"]]} for a in given if a.get("name") and a.get("boxM")]
+    out = []
+    for m in _AREA.finditer(getattr(asset, "note", None) or ""):
+        name = m.group(1)
+        x0, x1, y0, y1 = (float(m.group(i)) for i in (2, 3, 4, 5))
+        if name and not any(a["name"] == name for a in out):
+            out.append({"name": name, "boxM": [min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1)]})
+    return out
+
+
+def inside(box: list[float], xy, margin: float = 0.0) -> bool:
+    return box[0] + margin <= xy[0] <= box[2] - margin and box[1] + margin <= xy[1] <= box[3] - margin
+
+
+def area_filter(spot: str | None, areas: list[dict]):
+    """Which spots of the grid a named spot (camera.spot) allows: in that area, outside them all (OUTSIDE), or
+    anywhere (None or a name the place does not have)."""
+    if not spot:
+        return None
+    if spot == OUTSIDE and areas:
+        return lambda xy: not any(inside(a["boxM"], xy) for a in areas)
+    area = next((a for a in areas if a["name"] == spot), None)
+    if area is None:
+        return None
+    return lambda xy: inside(area["boxM"], xy, CLEAR_M)
+
+
+def ground_level(lowest: list[float]) -> float:
+    """The place's ground: the middle of the lowest surfaces over its spots (most spots are on the ground)."""
+    return float(np.median(lowest)) if lowest else 0.0
+
+
+def eye_height(shot: dict) -> tuple[float, bool]:
+    """The eye's height above the floor under it: the author's (camera.heightM), else a standing person's (assumed)."""
+    cam = shot.get("camera") or {}
+    if cam.get("heightM") is not None:
+        return float(cam["heightM"]), False
+    return DEFAULT_HEIGHT_M, True
+
+
+def spot_words(spot: Spot, floor_z: float, height: float) -> str:
+    x, y, z = spot.position
+    return (
+        f"場所の中のカメラの位置を道具が選んだ（仮）: ({x:.1f}, {y:.1f}) m、床 {floor_z:.2f} m から目の高さ {height:.2f} m、"
+        f"1 つめの消失点の向き {spot.axes[0]}。俯瞰図で確かめ、違えば camera.positionM で直す"
+    )

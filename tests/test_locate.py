@@ -1,0 +1,154 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+import json
+from types import SimpleNamespace
+
+import numpy as np
+from conftest import needs_blender, shot_from_camera, true_camera
+
+from name_blockout import locate as L
+from name_blockout.checks import check_shot, guess_places
+
+
+def test_areas_from_the_note_or_the_list():
+    note = "ライト風の家。居間 x -7..5 / y -4.5..4.5（西壁に画面）、玄関ドアは (7.3, -4.6)。書斎 x 6..9 / y 0..3"
+    areas = L.areas_of(SimpleNamespace(note=note, areas=()))
+    assert areas == [{"name": "居間", "boxM": [-7.0, -4.5, 5.0, 4.5]}, {"name": "書斎", "boxM": [6.0, 0.0, 9.0, 3.0]}]
+    given = SimpleNamespace(note=note, areas=({"name": "台所", "boxM": [0, 0, 2, 3]},))
+    assert L.areas_of(given) == [{"name": "台所", "boxM": [0.0, 0.0, 2.0, 3.0]}]
+    inside = L.area_filter("居間", areas)
+    assert inside((0, 0)) and not inside((-6.9, 0)) and not inside((7, 1))
+    outside = L.area_filter(L.OUTSIDE, areas)
+    assert outside((20, 20)) and not outside((0, 0))
+    assert L.area_filter("台所", areas) is None and L.area_filter(None, areas) is None
+
+
+def test_a_wall_in_front_of_the_lens_scores_below_a_room_in_view():
+    n = 40
+    rows = np.repeat(np.linspace(0.05, 0.95, 5), 8)
+    below = rows > 0.45
+    room = (np.linspace(2.5, 9.0, n), np.arange(n) % 7, np.where(below, 1.0, 0.0))
+    wall = (np.full(n, 0.5), np.zeros(n, dtype=int), np.zeros(n))
+    void = (np.full(n, np.inf), np.full(n, -1), np.zeros(n))
+    s_room, parts = L.score_view(*room, rows, below)
+    s_wall, _ = L.score_view(*wall, rows, below)
+    s_void, _ = L.score_view(*void, rows, below)
+    assert s_room > s_void > s_wall
+    assert parts["blocked"] == 0 and parts["fillGround"] == 1.0
+
+
+def test_grid_stays_bounded_on_a_large_place():
+    assert len(L.grid((-2000, -2000, 2000, 2000))) <= L.MAX_SPOTS * 1.05
+    assert len(L.grid((0, 0, 3, 3), 1.0)) == 9
+
+
+def test_places_ranked_by_the_shots_words():
+    places = [SimpleNamespace(name=n) for n in ("叔母の家", "NEKTAR局長室", "教室")]
+    shot = {"id": "a", "page": 2, "intent": {"pageMemo": "過去。情報局長がニイに話す"}}
+    assert guess_places({"shots": [shot]}, shot, places)[0] == "NEKTAR局長室"
+    shot = {"id": "b", "page": 6, "intent": {"pageMemo": "叔母がエイコに結果を告げる"}}
+    assert guess_places({"shots": [shot]}, shot, places)[0] == "叔母の家"
+    # The scene's words count too, and the shot before it on the same page.
+    before = {"id": "c", "page": 4, "place": {"asset": "教室"}}
+    shot = {"id": "d", "page": 4, "intent": {"dialogue": ["おはようございます"]}}
+    assert guess_places({"shots": [before, shot]}, shot, places)[0] == "教室"
+
+
+def _room_blend(folder):
+    """A room (6 × 6 m, walls 2.6 m, a ceiling, a flat roof over it at 3 m) on a lawn, its note naming the room."""
+    import bpy
+
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    coll = bpy.data.collections.new("離れ")
+    bpy.context.scene.collection.children.link(coll)
+    boxes = {
+        "lawn": ((0, 0, -0.05), (40, 40, 0.1)),
+        "floor": ((3, 3, 0.05), (6, 6, 0.1)),
+        "wall_s": ((3, 0, 1.3), (6, 0.2, 2.6)),
+        "wall_n": ((3, 6, 1.3), (6, 0.2, 2.6)),
+        "wall_w": ((0, 3, 1.3), (0.2, 6, 2.6)),
+        "wall_e": ((6, 3, 1.3), (0.2, 6, 2.6)),
+        "ceiling": ((3, 3, 2.65), (6, 6, 0.1)),
+        "roof": ((3, 3, 3.0), (7, 7, 0.2)),
+        "sofa": ((1.5, 4.5, 0.4), (2.0, 0.9, 0.8)),
+        "table": ((3.5, 3.0, 0.35), (1.2, 0.8, 0.7)),
+        "shed": ((-8, -6, 1.0), (3, 2, 2.0)),
+    }
+    for name, (c, size) in boxes.items():
+        mesh = bpy.data.meshes.new(name)
+        hx, hy, hz = (v / 2 for v in size)
+        verts = [(c[0] + sx * hx, c[1] + sy * hy, c[2] + sz * hz) for sx in (-1, 1) for sy in (-1, 1) for sz in (-1, 1)]
+        mesh.from_pydata(verts, [], [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)])
+        coll.objects.link(bpy.data.objects.new(name, mesh))
+    bpy.data.objects["lawn"]["nb_ground"] = True
+    folder.mkdir(parents=True, exist_ok=True)
+    bpy.ops.wm.save_as_mainfile(filepath=str(folder / "room.blend"))
+    (folder / "素材.json").write_text(
+        json.dumps(
+            {
+                "assets": [
+                    {
+                        "name": "離れ",
+                        "kind": "place",
+                        "file": "room.blend",
+                        "license": "own",
+                        "note": "離れ。居間 x 0..6 / y 0..6・天井 2.6m",
+                    }
+                ]
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+
+def _shot(tmp_path):
+    from name_blockout.instruction import frame_of
+
+    f = frame_of({"boxMm": [10.0, 20.0, 210.0, 120.0], "dpi": 100.0})
+    w, h = f.width, f.height
+    truth = true_camera(w, h, 520.0, 35.0, 0.0, 0.0, (w / 2, h / 2))
+    shot = shot_from_camera(truth, 2)
+    shot.update({"id": "p1", "label": "p1 コマ1", "place": {"asset": "離れ"}})
+    data = {
+        "format": "name-blockout/instruction",
+        "formatVersion": 1,
+        "work": {"title": "t", "paperMm": [257, 364]},
+        "folders": {"assets": "素材"},
+        "shots": [shot],
+    }
+    (tmp_path / "指示.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    return data, shot
+
+
+@needs_blender
+def test_the_camera_finds_its_spot_in_the_place(tmp_path):
+    """No position given: the tool finds one (inside the room when asked, never on the roof or in a wall), the axis
+    with it, and says they are its guesses; the check asks which room."""
+    from name_blockout.blender.locate import fill_spot
+
+    _room_blend(tmp_path / "素材")
+    data, shot = _shot(tmp_path)
+    questions = [f.get("question") for f in check_shot(data, shot, tmp_path) if f["code"] == "place.position"]
+    assert questions and [o["label"] for o in questions[0]["options"]][:2] == ["居間", "外（居間の外）"]
+
+    inside = {**shot, "camera": {"spot": "居間"}}
+    out, found = fill_spot(data, inside, tmp_path / "指示.json")
+    x, y, z = out["camera"]["positionM"]
+    assert 0.35 <= x <= 5.65 and 0.35 <= y <= 5.65, out["camera"]
+    assert abs(z - (0.1 + 1.5)) < 0.02 and found["floorM"] == 0.1
+    assert len(out["place"]["axes"]) == 2
+    paths = [a["path"] for a in out["requirement"]["assumptions"]]
+    assert paths == ["look.setting", "camera.positionM", "place.axes", "camera.heightM"]
+    assert out["look"]["setting"] == "indoor"
+
+    anywhere, _ = fill_spot(data, shot, tmp_path / "指示.json")
+    assert anywhere["camera"]["positionM"][2] < 2.0  # never up on the roof (3.1 m)
+    outside, _ = fill_spot(data, {**shot, "camera": {"spot": "外", "heightM": 1.2}}, tmp_path / "指示.json")
+    ox, oy, oz = outside["camera"]["positionM"]
+    assert not (0 <= ox <= 6 and 0 <= oy <= 6) and abs(oz - 1.2) < 0.02
+    assert outside["look"]["setting"] == "outdoor"
+    # The author's own answers stand: a position given is not searched for.
+    given, none = fill_spot(data, {**shot, "camera": {"positionM": [3, 3, 1.5]}}, tmp_path / "指示.json")
+    assert none is None and given["camera"]["positionM"] == [3, 3, 1.5] and given["look"]["setting"] == "indoor"
+    said = {**shot, "camera": {"positionM": [3, 3, 1.5]}, "look": {"setting": "outdoor"}}
+    assert fill_spot(data, said, tmp_path / "指示.json") == (said, None)

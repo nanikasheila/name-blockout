@@ -11,7 +11,7 @@ import math
 from pathlib import Path
 
 from .assets import Asset, object_asset, read_assets
-from .camera import AXES, DEFAULT_HEIGHT_M, Camera, CameraError, fit_camera
+from .camera import AXES, DEFAULT_HEIGHT_M, Camera, CameraError, fit_camera, ruler_px
 from .far import BAND_LABELS, FAR_M, NEAR_M, band_of, far_layers, level_distance, panorama_width_needed, parallax_free_m
 from .far import KIND_LABELS as FAR_LABELS
 from .imagesize import image_size
@@ -74,7 +74,9 @@ def targets(shot: dict, frame: Frame) -> dict:
         slope = (b[1] - a[1]) / dx if abs(dx) > 1e-9 else 0.0
         out["horizonPx"] = [a[1] + (0 - a[0]) * slope, a[1] + (frame.width - a[0]) * slope]
         points = int(ruler.get("points", 0))
-        out["vanishingPx"] = [list(frame.px(p)) for p in (ruler.get("vanishingMm") or [])[: points or 0]]
+        # As the camera takes them (a third point drawn too near the eye level moved out: camera.ruler_px).
+        vanishing = ruler_px(shot, frame)[2]
+        out["vanishingPx"] = [list(p) for p in vanishing[: points or 0]]
     out["objectsPx"] = {o["id"]: list(frame.px_box(o["shapeMm"])) for o in shot.get("objects") or []}
     out["figuresPx"] = {f["id"]: list(frame.px_box(f["shapeMm"])) for f in shot.get("figures") or []}
     return out
