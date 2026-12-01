@@ -1271,13 +1271,18 @@ def ceiling_cut(scene, camera_at) -> float:
     # the loft's floor; under a place with no floor of its own, the light's ground).
     depsgraph = bpy.context.evaluated_depsgraph_get()
     start, down = Vector(camera_at), Vector((0, 0, -1))
-    floor = None
+    place_floor = any_floor = None
     for _ in range(32):
-        hit, location, *_ = scene.ray_cast(depsgraph, start, down, distance=50.0)
+        hit, location, _n, _i, obj, _m = scene.ray_cast(depsgraph, start, down, distance=50.0)
         if not hit:
             break
-        floor = location.z
+        any_floor = location.z
+        # (A surface facing up, of the place: the tool's own ground for the light lies below the place's lowest
+        # surface, and a cut over that would take the room's floor for its ceiling; an underside is no floor.)
+        if not obj.name.startswith(PREFIX) and _n.z > 0.7:
+            place_floor = location.z
         start = location + down * 1e-3
+    floor = place_floor if place_floor is not None else any_floor
     return (floor if floor is not None else 0.0) + CEILING_OVER_FLOOR
 
 
@@ -1692,7 +1697,8 @@ def _blocked(scene, depsgraph, start: Vector, ray: Vector) -> bool | None:
     """Whether something between `start` and the light (along `ray`) casts a shadow there; a room's walls do not.
     None where only leaves stand between: the sun falls through a crown in flecks, here or not."""
     leaves = False
-    for _ in range(8):
+    # (A house's storeys over a room are many faces that let the room's light through: go on past all of them.)
+    for _ in range(64):
         hit, location, _, _, obj, _ = scene.ray_cast(depsgraph, start, ray, distance=1e5)
         if not hit:
             return None if leaves else False
@@ -1789,7 +1795,10 @@ def shadow_check(plan: dict, built: dict, shadow: np.ndarray, lit: np.ndarray, s
                 if bool(shadow[y, x]) == (kind == "shadow"):
                     results[kind][0] += 1
 
-    # 2. A grid over the picture: what the camera sees there, turned to the light or not, hidden from it or not.
+    # 2. A grid over the picture: what the camera sees there, turned to the light or not, hidden from it or not. (A
+    # wide light's disc still reaches a face turned from its middle by less than half its width: a wall under the
+    # room's ceiling light, 80° up and 30° wide, turned 10° from it, is in its half-light, not its shadow.)
+    away = FACE_AWAY - math.sin(math.radians(max(light.get("angleDeg", 0.0), 0.0)) / 2)
     faces = {"shadow": [0, 0], "sunny": [0, 0]}
     tr, br, bl, tl = (cam.matrix_world @ v for v in cam.data.view_frame(scene=scene))
     nx, ny = GRID
@@ -1810,7 +1819,7 @@ def shadow_check(plan: dict, built: dict, shadow: np.ndarray, lit: np.ndarray, s
             facing = normal.dot(toward)
             start = location + normal * (1e-3 + 1e-4 * (location - origin).length)
             hidden = [_blocked(scene, depsgraph, start, ray) for ray in rays]
-            if facing < FACE_AWAY or all(v is True for v in hidden):
+            if facing < away or all(v is True for v in hidden):
                 kind = "shadow"
             elif facing > FACE_LIT and all(v is False for v in hidden):
                 kind = "sunny"

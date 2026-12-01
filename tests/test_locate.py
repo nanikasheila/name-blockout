@@ -146,6 +146,18 @@ def test_the_camera_finds_its_spot_in_the_place(tmp_path):
     assert paths == ["look.setting", "camera.positionM", "place.axes", "camera.heightM"]
     assert out["look"]["setting"] == "indoor"
 
+    # Never standing on a thing's top: not on the table (its top at 0.7 m) nor on the sofa's seat, a room's floor
+    # runs on round the spot.
+    import bpy
+
+    from name_blockout.blender.locate import Place
+
+    bpy.ops.wm.open_mainfile(filepath=str(tmp_path / "素材" / "room.blend"))
+    place = Place([o for o in bpy.data.objects if o.type == "MESH"])
+    on_table, on_sofa = ({round(z, 2) for z, _ in place.floors(x, y, 1.5)} for x, y in ((3.5, 3.0), (1.5, 4.5)))
+    assert 0.7 not in on_table and 0.8 not in on_sofa, (on_table, on_sofa)
+    assert 0.1 in {round(z, 2) for z, _ in place.floors(4.5, 1.5, 1.5)}
+
     anywhere, _ = fill_spot(data, shot, tmp_path / "指示.json")
     assert anywhere["camera"]["positionM"][2] < 2.0  # never up on the roof (3.1 m)
     outside, _ = fill_spot(data, {**shot, "camera": {"spot": "外", "heightM": 1.2}}, tmp_path / "指示.json")

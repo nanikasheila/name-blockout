@@ -22,6 +22,10 @@ DOWN = Vector((0.0, 0.0, -1.0))
 MOST_FLOORS = 5
 #: A mesh this large across (m²) is a floor people stand on (or one marked as the ground).
 FLOOR_AREA_M2 = 6.0
+#: A surface to stand on runs on at the same height this far (m) each way round the spot: a table's or a desk's
+#: top does not (nor a sofa's seat), a room's floor does.
+STAND_WIDE_M = 0.6
+STAND_LEVEL_M = 0.05
 
 
 class Place:
@@ -84,13 +88,22 @@ class Place:
                 break
             z = loc.z
             n = normal if normal.dot(DOWN) < 0 else -normal
-            if n.z >= L.STAND_NZ and above - z >= height + L.HEAD_M:
+            if n.z >= L.STAND_NZ and above - z >= height + L.HEAD_M and self.wide(x, y, z):
                 out.append((z, math.isfinite(above)))
                 if len(out) >= most:
                     break
             above = z
             origin = Vector((x, y, z - 1e-3))
         return out
+
+    def wide(self, x: float, y: float, z: float) -> bool:
+        """Whether the surface at height z under (x, y) runs on STAND_WIDE_M each way (a floor, not a thing's top)."""
+        for dx, dy in ((STAND_WIDE_M, 0.0), (-STAND_WIDE_M, 0.0), (0.0, STAND_WIDE_M), (0.0, -STAND_WIDE_M)):
+            origin = Vector((x + dx, y + dy, z + STAND_LEVEL_M))
+            loc, normal, _index, _dist = self.tree.ray_cast(origin, DOWN, 2 * STAND_LEVEL_M)
+            if loc is None or abs(normal.z) < L.STAND_NZ:
+                return False
+        return True
 
     def clear(self, at: Vector) -> bool:
         """Nothing within reach of the eye round it."""
