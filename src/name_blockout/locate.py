@@ -14,7 +14,8 @@ the top view, `answer --set camera.positionM=…`). Over a grid of the place (co
   - nothing within reach of the eye (no wall, no thing: the camera is somewhere a person could stand);
   - the panel's picture, ray by ray through a grid of it (the camera's own turn and lens), scored:
       the ground below the eye level filled with the place (people stand on it), not left to nothing;
-      no wall or thing a step in front of the lens (a picture of one blank surface);
+      no wall or thing a step in front of the lens (a picture of one blank surface), nor one thing filling the
+      picture a few metres off (a crown, a hedge: SCREEN_M, SCREEN_SHARE);
       the lower part of the picture on something one can stand on (the floor, the ground);
       depth: things at a few metres and some farther, not all at one distance;
       many of the place's things in view (a picture that says where it is).
@@ -50,6 +51,10 @@ HEAD_M = 0.15
 #: Within this the lens is "against" a surface (m); a little farther still blocks the picture.
 BLOCK_M = 0.8
 CLOSE_M = 1.6
+#: One thing (not a floor) filling more than this share of the picture within SCREEN_M (m) is a screen in front of
+#: the lens (a crown, a hedge, a cupboard's side), not a picture of the place.
+SCREEN_M = 6.0
+SCREEN_SHARE = 0.35
 #: Rays that run farther than this (m) without meeting anything see nothing (beyond the place).
 NOTHING_M = 400.0
 #: Depth that reads well in a panel: things from here to here (m).
@@ -122,6 +127,8 @@ def score_view(dist: np.ndarray, things: np.ndarray, normal_z: np.ndarray, rows:
     good = float((hit & (dist >= GOOD_NEAR_M) & (dist <= GOOD_FAR_M)).sum()) / max(1, int(hit.sum()))
     spread = float(np.std(np.log(dist[hit]))) if hit.sum() >= 3 else 0.0
     variety = len(set(int(t) for t in things[hit] if t >= 0))
+    upright = hit & (dist < SCREEN_M) & (normal_z < STAND_NZ) & (things >= 0)
+    screen = max((float((upright & (things == t)).sum()) / n for t in set(things[upright].tolist())), default=0.0)
     parts = {
         "fillGround": fill_ground,
         "blocked": blocked,
@@ -130,8 +137,10 @@ def score_view(dist: np.ndarray, things: np.ndarray, normal_z: np.ndarray, rows:
         "goodDepth": good,
         "spread": min(spread, 1.0),
         "variety": min(variety, 12) / 12,
+        "screen": screen,
     }
     score = 2.0 * fill_ground - 6.0 * blocked - 2.0 * close + 1.2 * footing + 1.0 * good + 0.8 * parts["spread"] + 0.8 * parts["variety"]
+    score -= 6.0 * max(0.0, screen - SCREEN_SHARE)
     return score, parts
 
 

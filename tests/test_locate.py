@@ -39,6 +39,10 @@ def test_a_wall_in_front_of_the_lens_scores_below_a_room_in_view():
     s_void, _ = L.score_view(*void, rows, below)
     assert s_room > s_void > s_wall
     assert parts["blocked"] == 0 and parts["fillGround"] == 1.0
+    # A crown 3 m off filling most of the picture (not a step in front of the lens: still a screen, not a place).
+    crown = (np.where(rows < 0.9, 3.0, 8.0), np.where(rows < 0.9, 3, np.arange(n) % 7), np.where(rows < 0.9, 0.0, 1.0))
+    s_crown, cparts = L.score_view(*crown, rows, below)
+    assert cparts["screen"] >= 0.75 and parts["screen"] < L.SCREEN_SHARE and s_crown < s_room - 2.0, (s_crown, s_room)
 
 
 def test_grid_stays_bounded_on_a_large_place():
