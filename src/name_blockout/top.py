@@ -207,6 +207,16 @@ def build_top(plan: dict, outlines: list[dict] | None = None, cut: dict | None =
         # As the scene shows it (blender/measure.py): ended by the walls and what stands in the way.
         seen_ground = plan["seenFloorM"]
 
+    # Up and down: the picture's top and bottom edges (their middles) above or below the level, and how far off the
+    # ground they meet it (the top's None when it is over the horizon): what of the place can show at all.
+    elevations, meets = [], []
+    for v in (0.0, float(h)):
+        r = c["ray"](w / 2.0, v)
+        across = math.hypot(r[0], r[1])
+        elevations.append(round(math.degrees(math.atan2(r[2], across)), 1))
+        t = (ground_z - pos[2]) / r[2] if r[2] < -1e-9 else None
+        meets.append(round(across * t, 1) if t is not None and t > 0 else None)
+
     def bearing(d):
         return round(math.degrees(math.atan2(d[1], d[0])) % 360, 2) if d else None
 
@@ -231,6 +241,9 @@ def build_top(plan: dict, outlines: list[dict] | None = None, cut: dict | None =
             "lensMm": round(cam["lensMm"], 1),
             "viewDeg": view,
             "edgesDeg": [bearing(left), bearing(right)],
+            "upDownDeg": elevations,
+            "groundFromM": meets[1],
+            "groundToM": meets[0],
             "levelDir": [round(level[0], 5), round(level[1], 5)],
         },
         "reachM": round(reach, 2),
@@ -288,7 +301,16 @@ def camera_words(top: dict) -> str:
     look = "水平" if abs(tilt) < 0.5 else (f"見下ろし {tilt:.0f}°" if tilt > 0 else f"見上げ {-tilt:.0f}°")
     view = f"・横の画角 {cam['viewDeg']:.0f}°" if cam.get("viewDeg") else ""
     x, y = cam["positionM"]
-    return f"カメラ: 位置 ({x:.1f}, {y:.1f})・向き {round(cam['headingDeg']) % 360}°・高さ {cam['heightM']:.2f} m・{cam['lensMm']:.0f} mm・{look}{view}"
+    words = f"カメラ: 位置 ({x:.1f}, {y:.1f})・向き {round(cam['headingDeg']) % 360}°・高さ {cam['heightM']:.2f} m・{cam['lensMm']:.0f} mm・{look}{view}"
+    if cam.get("upDownDeg"):
+        up, down = cam["upDownDeg"]
+        words += f"・縦は上端 {up:+.0f}°〜下端 {down:+.0f}°"
+        start, end = cam.get("groundFromM"), cam.get("groundToM")
+        if start is None:
+            words += "（地面は写らない）"
+        else:
+            words += f"（地面は {start:.1f} m 先から" + (f" {end:.1f} m 先まで）" if end is not None else "地平線まで）")
+    return words
 
 
 def thing_words(t: dict) -> str:

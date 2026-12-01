@@ -36,14 +36,14 @@ import bpy
 import numpy as np
 from mathutils import Vector
 
-from ..finish import blur, finish_tones
+from ..finish import blur, by_surface, deepest_shade, finish_tones, near_lines, shade_masses, surface_keys
 from ..groundmarks import KIND_CODES, laid_streets
 from ..groundmarks import counts as mark_counts
 from ..groundmarks import draw as draw_marks
 from ..groundmarks import spots as mark_spots
 from ..leafmarks import draw as draw_tufts
 from ..leafmarks import tufts as leaf_tufts
-from ..lines import W_MIN_MM, boundary_lines, tone_floor
+from ..lines import FOREGROUND_MIN_INDOOR_M, FOREGROUND_MIN_M, W_MIN_MM, boundary_lines, tone_floor
 from ..materials import CAST_MOST, DEFAULT, GLASS_MIRROR, GLASS_MIRROR_BASE, LIBRARY, cast_deeper, mirrors, seen
 from ..touch import hatching, tone_steps, touch_of
 from ..town import street_lines
@@ -135,7 +135,12 @@ WOOD = "木"
 WOOD_LINE_M = 0.012
 WOOD_PENS = 6.0
 WOOD_DEEPER = 0.3
-WOOD_KEPT = 0.45
+WOOD_KEPT = 0.35
+#: Wood's grain lines run this many line-steps long between their breaks, and reach this many foregrounds off (the
+#: near things alone): r1 of the production check found them "short dotted lines scattered at the same density on a
+#: chair 1 m off and a shelf 7 m off: noise, not a material" (173–861 of them a panel, 1.0–1.35 mm long).
+WOOD_RUN = 100.0
+WOOD_REACH = 1.0
 #: Bark (a tree's trunk and boughs): cracks running up it, BARK_M wide in the scene and BARK_PENS pens on the paper
 #: at the least, BARK_LONG times as long as wide, where a noise is over BARK_OVER (about a sixth of the bark),
 #: BARK_DEEPER denser. (Two evaluators who knew nothing of the picture, r24: "the trunks are plain posts, no bark".
@@ -204,7 +209,7 @@ def _worn(name: str, density: float, mirrored: float, pen_per_m: float, grain: f
         breaks.inputs["Scale"].default_value = 1.0
         breaks.inputs["Detail"].default_value = 0.0
         where = nodes.new("ShaderNodeCombineXYZ")
-        links.new(m("DIVIDE", along, m("MULTIPLY", step, 25.0)), where.inputs[0])
+        links.new(m("DIVIDE", along, m("MULTIPLY", step, WOOD_RUN)), where.inputs[0])
         links.new(m("MULTIPLY", m("FLOOR", row), 7.31), where.inputs[1])
         links.new(where.outputs[0], breaks.inputs["Vector"])
         kept = m("GREATER_THAN", breaks.outputs["Fac"], WOOD_KEPT)
@@ -620,10 +625,16 @@ CONTACT_SAMPLES = 24
 DRAWN_UNDER = 0.96
 #: The contact pass blurred by this (px) before it is cut into a step (its sampling noise would rag the edge).
 CONTACT_BLUR_PX = 2
+#: …as a band this wide (mm) along the line where the two things meet.
+CONTACT_BAND_MM = 1.5
+#: A room's ceiling in the lamps' shade: this much denser than its lit tone.
+CEILING_STEP = 0.1
 #: A crown this far off (m a pixel covers) has its leaves told by their masses alone: a leaf there is a speck.
 LEAF_MARK_M_PER_PX = 0.04
 #: How wide (px) a far crown's masses are taken, and how much lighter they are than its leaves were.
 LEAF_MASS_PX = 4
+#: A plant indoors told by masses: its shade's tone at least this dense.
+LEAF_MASS_TONE = 0.3
 LEAF_FAR_LIGHTER = 0.7
 #: The clumps' cells are pushed about by a noise this many clumps wide, by up to this share of a clump.
 LEAF_PUSH_WIDE = 1.5
@@ -856,7 +867,7 @@ def _set_materials(built: dict, plan: dict, which: str, ground, foreground: floa
                 pen_per_m,
                 GRAIN.get(kind, 0.0),
                 kind == WOOD,
-                GRAIN_REACH * foreground,
+                (WOOD_REACH if kind == WOOD else GRAIN_REACH) * foreground,
                 kind == BARK,
             )
         # (A mirror shows the lit world: a pane in the shade is not a mirror of shadows.)
@@ -973,7 +984,16 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
     depths = _render(out_dir / "_depth.exr", 1, exact=True)
     layer.material_override = _normals()
     normals = _render(out_dir / "_normal.exr", 1, exact=True)[..., :3] * 2.0 - 1.0
+    # Which thing each pixel shows: with the normals, each surface (one thing's faces turned one way) gets one tone.
+    for obj in place:
+        obj["nb_in_place"] = 1.0
+    layer.material_override = _thing_ids()
+    things = _render(out_dir / "_things.exr", 1, exact=True)
     layer.material_override = None
+    # How much of the picture shows the place (its ground and things): a picture that misses it says nothing of where
+    # it is, however right its perspective (r1: a tower's panel showed the horizon alone, and passed).
+    place_share = float((things[::by, ::by, 1][:h, :w] > 0.5).mean()) if place else None
+    things = things[..., 0]
     scene.render.resolution_percentage = 100
     if grid is not None:
         grid.hide_render = False
@@ -993,14 +1013,21 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
         ground=lot,
         natural=natural,
         weight=touch["lineWeight"],
+        least=FOREGROUND_MIN_INDOOR_M if light.get("setting") == "indoor" else FOREGROUND_MIN_M,
     )
     del natural
     # Where the lines thin out with distance the tones take over: a standing thing there (not the ground or a
     # roof's top, not the backdrop) is given at least a light tone, so its shape reads without a line round it.
     standing = seen & ~backdrop & (normals[..., 2] < UP_NORMAL)
     distance = depths[::by, ::by, 0][:h, :w].copy()
-    least_tone = tone_floor(distance, standing[::by, ::by][:h, :w], line_info["foregroundM"])
-    least_tone = np.maximum(least_tone, air_veil(distance, standing[::by, ::by][:h, :w], line_info["foregroundM"]))
+    # A standing surface's tones from the distance (the floor where lines thin out, the air's veil) are its mean
+    # distance's: one tone to a wall, not a grading cut into curved bands by the steps.
+    upright = standing[::by, ::by][:h, :w].copy()
+    surfaces = surface_keys(things[::by, ::by][:h, :w], normals[::by, ::by][:h, :w])
+    del things
+    standing_at = np.where(upright, by_surface(distance, surfaces, upright), distance)
+    least_tone = tone_floor(standing_at, upright, line_info["foregroundM"])
+    least_tone = np.maximum(least_tone, air_veil(standing_at, upright, line_info["foregroundM"]))
     # The tops in the light (not a crown's lumps, nor the ground: a lawn and a road keep their tones), for the
     # tones below.
     tops = (seen & ~backdrop & ~standing & ~lot & (depths[..., 1] < 0.5))[::by, ::by][:h, :w].copy()
@@ -1010,7 +1037,9 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
     far_band = backdrop[::by, ::by][:h, :w].copy()
     # The faces turned down (a leaf cluster's underside).
     faces_down = (normals[..., 2] < LEAF_UNDER)[::by, ::by][:h, :w].copy()
-    del depths, normals, seen, backdrop, lot, standing
+    # A room's ceiling (faces turned down, over the eye).
+    ceiling = (normals[..., 2] < -UP_NORMAL)[::by, ::by][:h, :w].copy()
+    del depths, normals, seen, backdrop, lot, standing, surfaces
     # The marks that say what a white ground is made of (a lawn's blades, soil's dots), as far as texture goes.
     marks, mark_info, laid = ground_marks(plan, built, out_dir, distance, line_info["foregroundM"])
 
@@ -1096,11 +1125,11 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
         layer.material_override = _places(eye)
         places = (_render(out_dir / "_places.exr", 1, exact=True)[..., :3].astype(np.float64) - 0.5) * 2.0 * PLACE_RANGE_M
         places += np.array(eye, dtype=np.float64)
-    # Where a thing meets another (outdoors: a room's corners are all within reach of one another).
-    contact = None
-    if light.get("setting", "outdoor") == "outdoor":
-        layer.material_override = _occlusion()
-        contact = _render(out_dir / "_contact.exr", CONTACT_SAMPLES, exact=True)[..., 0]
+    # Where a thing meets another (for its contact's shade outdoors, and for the ベタ where a thing all but closes over
+    # a surface, indoors too).
+    layer.material_override = _occlusion()
+    contact = _render(out_dir / "_contact.exr", CONTACT_SAMPLES, exact=True)[..., 0]
+    open_sky = blur(contact, CONTACT_BLUR_PX)
     # Which solar cell (a face of the model) each pixel shows: light joints between them.
     cell_ids = None
     if any(o.get("nb_cell_faces") for o in built.get("place", [])):
@@ -1127,15 +1156,19 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
         density = 1.0 - tone[cast, :3]
         tone[cast, :3] = 1.0 - np.where(density >= CAST_MOST, density, np.minimum(density + deeper, CAST_MOST))
     leaves = np.zeros(tone.shape[:2], dtype=bool)
+    massed = np.zeros(tone.shape[:2], dtype=bool)
     tufted, leaf_info = np.zeros(tone.shape[:2], dtype=bool), None
     if clumps is not None:
         leaves = (clumps[..., 3] > 0.5) & (clumps[..., 2] > 0.5) & (tone[..., 3] > 0.5)
-    if contact is not None:
+    if light.get("setting", "outdoor") == "outdoor":
         # A thing's foot, the wall under the eaves, an inner corner: a step denser (not leaves: they have their
-        # own gaps; not the far band).
+        # own gaps; not the far band), as a band along the line where the two meet (CONTACT_BAND_MM: a soft blot
+        # spread over a wall is a render's shading, not a manga's). (A room's corners are all within reach of one
+        # another: not indoors.)
+        band = near_lines(ink[:h, :w], max(1, round(CONTACT_BAND_MM * plan["render"]["dpi"] / 25.4)))
         for under in CONTACT_UNDER:
             # (Blurred first: the contact pass is sampled, and its edge would come out ragged.)
-            close = majority(blur(contact, CONTACT_BLUR_PX) < under, 2) & (tone[..., 3] > 0.5) & ~far_band & ~leaves
+            close = majority(open_sky < under, 2) & band & (tone[..., 3] > 0.5) & ~far_band & ~leaves
             density = 1.0 - tone[close, :3]
             tone[close, :3] = 1.0 - np.where(density >= CAST_MOST, density, np.minimum(density + CONTACT_DEEPER, CAST_MOST))
     if clumps is not None:
@@ -1149,8 +1182,7 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
         # black and white.
         softer = leaf_softer(distance, line_info["foregroundM"])[..., None]
         black = leaf_black(leaves, in_light, clumps[..., 0], faces_down)
-        if contact is not None:
-            black |= leaves & (contact < LEAF_CREVICE)
+        black |= leaves & (contact < LEAF_CREVICE)
         # One step more: a leaf deep in the shade side's clumps is denser than the shade's tone.
         white = in_light & ~black & (lit[..., 0] > _srgb(LEAF_HIGH))
         deep = leaves & ~in_light & ~black & (clumps[..., 0] < LEAF_DEEP)
@@ -1162,7 +1194,9 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
         # a gap between clumps the shade's tone (one in a few LEAF_LIGHTER lighter).
         camera = plan["camera"]
         pixel = camera.get("sensorMm", 36.0) / (camera["lensMm"] * max(plan["render"]["sizePx"]))
-        found = leaf_tufts(leaves, places, distance, distance * pixel, plan["render"]["dpi"] / 25.4)
+        # Indoors a plant is a pot's (a metre or so across): its leaves are told as a few masses of shade, not tufts.
+        massed = leaves if light.get("setting") == "indoor" else np.zeros_like(leaves)
+        found = leaf_tufts(leaves & ~massed, places, distance, distance * pixel, plan["render"]["dpi"] / 25.4)
         values = []
         for tuft in found:
             c, r = tuft["px"]
@@ -1184,10 +1218,20 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
         tone[tufted, :3] = (1.0 - tuft_density[tufted])[:, None]
         tone[tufted, 3] = 1.0
         leaf_info = {"tufts": len(values), "white": sum(v["leaf"] == 0.0 for v in values)}
+        if massed.any():
+            masses = shade_masses(white, black | deep, massed)
+            shade_tone = np.maximum(1.0 - shadow_tones[..., 0], LEAF_MASS_TONE)
+            tone[massed, :3] = np.where(masses[massed] == 0, 1.0, np.where(masses[massed] == 2, 0.0, 1.0 - shade_tone[massed]))[:, None]
+            leaf_info["massed"] = round(float(massed.mean()), 4)
     if sun is not None:
         tone[..., :3] = top_lighter(tone[..., :3], tops & ~shadow & (tone[..., 3] > 0.5))
+    if light.get("key") == "interior":
+        # A room's ceiling out of the lamps' light is a step over its lit tone (CEILING_STEP), not the walls' shade:
+        # the biggest face of a room is no grey lid over it.
+        over = ceiling & toned_shadow & (tone[..., 3] > 0.5)
+        tone[over, :3] = np.minimum(tone[over, :3], np.maximum(lit_tones[over, :3] - CEILING_STEP, 0.0))
     # The air between the eye and a far thing.
-    thin = np.where(far_band, 0.0, air(distance, line_info["foregroundM"]))
+    thin = np.where(far_band, 0.0, air(standing_at, line_info["foregroundM"]))
     tone[..., :3] = 1.0 - (1.0 - tone[..., :3]) * (1.0 - thin[..., None])
     tone[..., :3] = np.minimum(tone[..., :3], (1.0 - least_tone)[..., None])
     if cell_ids is not None:
@@ -1209,7 +1253,7 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
     camera = plan["camera"]
     metres_per_px = distance * camera.get("sensorMm", 36.0) / (camera["lensMm"] * max(plan["render"]["sizePx"]))
     far_leaves = leaves & (metres_per_px > LEAF_MARK_M_PER_PX)
-    keep_marks = ~far_leaves
+    keep_marks = ~far_leaves & ~massed
     if far_leaves.any():
         # A far crown: its clumps as soft masses of light and shade (not a mosaic of leaves), and lighter than the
         # near things (the air between).
@@ -1219,6 +1263,10 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
         tone[far_leaves, :3] = (1.0 - masses[far_leaves] * LEAF_FAR_LIGHTER)[:, None]
     finished, finish_info = finish_tones(1.0 - tone[..., 0], tone[..., 3] > 0.5, keep_marks, tone_steps(touch["toneStep"]))
     tone[..., :3] = (1.0 - finished)[..., None]
+    # ベタ where a thing all but closes over a surface in its shade (under a sofa, inside a shelf): the picture's black.
+    beta = deepest_shade(open_sky, toned_shadow & ~leaves & ~tufted & ~far_band & (tone[..., 3] > 0.5))
+    tone[beta, :3] = 0.0
+    finish_info["betaShare"] = round(float(beta.mean()), 4)
     files["トーン"] = _save(out_dir / "トーン.png", tone)
     shade = np.zeros((h, w, 4), dtype=np.float32)
     shade[shadow] = SHADOW_RGBA
@@ -1253,12 +1301,24 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
     check["tones"] = finish_info
     check["touch"] = {k: touch[k] for k in ("lines", "toneStep", "shade", "hatchDeg", "hatchMm")} | {"hatchShare": round(hatch_share, 4)}
     check["drawnShare"] = round(drawn_share, 4)
+    if place_share is not None:
+        check["placeShare"] = round(place_share, 4)
     if mark_info:
         check["groundMarks"] = mark_info
     if leaf_info:
         check["leafTufts"] = leaf_info
     if not os.environ.get(KEEP_ENV):
-        for name in ("_lit.png", "_shadow.png", "_depth.exr", "_normal.exr", "_cells.exr", "_leaves.exr", "_places.exr", "_contact.exr"):
+        for name in (
+            "_lit.png",
+            "_shadow.png",
+            "_depth.exr",
+            "_normal.exr",
+            "_things.exr",
+            "_cells.exr",
+            "_leaves.exr",
+            "_places.exr",
+            "_contact.exr",
+        ):
             (out_dir / name).unlink(missing_ok=True)
     if grid is not None:
         grid.hide_render = False
@@ -1631,6 +1691,27 @@ def _places(camera_at):
     links.new(moved.outputs["Vector"], half.inputs[0])
     emit = nodes.new("ShaderNodeEmission")
     links.new(half.outputs["Vector"], emit.inputs["Color"])
+    links.new(emit.outputs[0], out.inputs[0])
+    return mat
+
+
+def _thing_ids():
+    """A material showing a number for each thing (Object Info's random, 0–1), and whether it is the place's (1:
+    nb_in_place set); to be read back exactly."""
+    mat = bpy.data.materials.get(PREFIX + "things") or bpy.data.materials.new(PREFIX + "things")
+    mat.use_nodes = True
+    nodes, links = mat.node_tree.nodes, mat.node_tree.links
+    nodes.clear()
+    out = nodes.new("ShaderNodeOutputMaterial")
+    info = nodes.new("ShaderNodeObjectInfo")
+    place = nodes.new("ShaderNodeAttribute")
+    place.attribute_type = "OBJECT"
+    place.attribute_name = "nb_in_place"
+    both = nodes.new("ShaderNodeCombineXYZ")
+    links.new(info.outputs["Random"], both.inputs[0])
+    links.new(place.outputs["Fac"], both.inputs[1])
+    emit = nodes.new("ShaderNodeEmission")
+    links.new(both.outputs[0], emit.inputs["Color"])
     links.new(emit.outputs[0], out.inputs[0])
     return mat
 

@@ -69,6 +69,8 @@ WEATHER_WORDS = {"clear": "晴れ", "cloudy": "くもり", "overcast": "どん�
 #: The plan notes the take's one-line note carries: the room, the window the light comes from, the 素材 swapped in.
 #: At least this share of a developed picture is drawn (lines or tones), or the check fails.
 DRAWN_LEAST = 0.04
+#: With a place (素材) given, at least this share of the picture shows it, or the check fails: the place is missed.
+PLACE_LEAST = 0.1
 TAKE_NOTES = ("部屋 ", "窓の光は", "素材に差し替え", "ラフの人物")
 
 
@@ -192,6 +194,7 @@ def run_blockout(
 
             rendered, light_check = bdevelop.develop_passes(plan, built, work / "render")
             drawn = light_check.pop("drawnShare", None)
+            place_share = light_check.pop("placeShare", None)
             result["checks"].append({"name": "影の向き", "value": None, "unit": "words", **light_check})
             result["pass"] = result["pass"] and light_check["pass"]
             if drawn is not None:
@@ -207,6 +210,23 @@ def run_blockout(
                     }
                 )
                 result["pass"] = result["pass"] and enough
+            if place_share is not None:
+                # A picture of the place that does not show it (a camera turned off a tower, aimed above a room).
+                seen = place_share >= PLACE_LEAST
+                result["checks"].append(
+                    {
+                        "name": "場所の写り",
+                        "value": place_share,
+                        "unit": "share",
+                        "pass": seen,
+                        **(
+                            {}
+                            if seen
+                            else {"note": f"場所の素材が絵の {place_share * 100:.0f}% にしか写っていない（カメラの向きか位置を確かめる）"}
+                        ),
+                    }
+                )
+                result["pass"] = result["pass"] and seen
             write_json(work / "check.json", result)
             takes_dir.mkdir(parents=True, exist_ok=True)
             for name, path in rendered.items():

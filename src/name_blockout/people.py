@@ -9,7 +9,12 @@ through a standing girl is not a place people can be in, however right its persp
 So, from the rough's groups (in numbers only; Blender casts the rays, blender/people.py):
 
   - a group whose bottom is inside the panel (not cut by its lower edge) stands there: its feet are the middle of
-    its bottom, on the floor the ray through them meets;
+    its bottom, on the floor the ray through them meets where the group is a person's size (PERSON_M: the ray
+    through its top, over the feet, is that high; a figure drawn 2.9 m off is not standing on a floor 6.5 m off, nor
+    on the lawn outside the window 87 m off), and when no floor along the ray gives a person's size, that is said
+    (the camera or the rough does not fit the place);
+  - a group much wider than tall (ASPECT_MOST: a line of words written by hand), or a stroke's thin box (a
+    line), is no person;
   - round those feet, a person's room (ROOM_M): the place's movable things in it (a chair, a desk, a sofa: small
     enough to be moved, the author's own things kept) are taken out of the picture, and said so;
   - a person's head (the top HEAD_SHARE of the group): what stands between the eye and the person over it (nearer
@@ -34,6 +39,12 @@ LEAST_SHARE = 0.18
 #: A group wider than this (share of the panel's width) is the rough's whole picture (people and the background
 #: sketched together), not one person: it is left out.
 WIDE_SHARE = 0.5
+#: A person (standing or sitting, a child or a grown-up) is this tall (m), from the floor to the top of the head.
+PERSON_M = (0.9, 2.1)
+#: A group this many times as wide as it is tall is a line of words, not a person; one under THIN_MOST as wide as
+#: it is tall is a line.
+ASPECT_MOST = 1.6
+THIN_MOST = 0.12
 #: The head: the top of a group, as a share of its height (at most HEAD_MOST of the panel's height).
 HEAD_SHARE = 0.3
 HEAD_MOST = 0.35
@@ -41,8 +52,11 @@ HEAD_MOST = 0.35
 IN_FRONT_M = 0.6
 #: A head covered this much (share of its rays) by things in front is reported.
 COVERED_SHARE = 0.25
-#: Rays through a head, across × down.
+#: Rays through a head, across × down; through a body.
 HEAD_RAYS = (8, 6)
+BODY_RAYS = (4, 12)
+#: A body hidden this much (share of its rays) by things in front that the rough does not show is reported.
+HIDDEN_SHARE = 0.4
 
 
 @dataclass
@@ -54,6 +68,12 @@ class Person:
 
     def head_points(self, across: int = HEAD_RAYS[0], down: int = HEAD_RAYS[1]) -> list[tuple[float, float]]:
         x0, y0, x1, y1 = self.head
+        return [(x0 + (i + 0.5) / across * (x1 - x0), y0 + (j + 0.5) / down * (y1 - y0)) for j in range(down) for i in range(across)]
+
+    def body_points(self, across: int = BODY_RAYS[0], down: int = BODY_RAYS[1]) -> list[tuple[float, float]]:
+        """Points over the middle half of the group's width, top to bottom (a figure's body, not the air by it)."""
+        x0, y0, x1, y1 = self.box
+        x0, x1 = x0 + (x1 - x0) / 4, x1 - (x1 - x0) / 4
         return [(x0 + (i + 0.5) / across * (x1 - x0), y0 + (j + 0.5) / down * (y1 - y0)) for j in range(down) for i in range(across)]
 
 
@@ -76,12 +96,29 @@ def people_of(shot: dict, frame) -> list[Person]:
         x1, y1 = min(float(frame.width), b[0]), min(float(frame.height), b[1])
         if x1 - x0 < 1 or y1 - y0 < LEAST_SHARE * frame.height or x1 - x0 > WIDE_SHARE * frame.width:
             continue
+        if x1 - x0 > ASPECT_MOST * (y1 - y0) or x1 - x0 < THIN_MOST * (y1 - y0):
+            continue
         if any(_inside_share((x0, y0, x1, y1), q) > 0.6 for q in balloons):
             continue  # the words of a balloon written by hand
         cut = y1 >= frame.height * (1.0 - CUT_SHARE)
         head = (x0, y0, x1, y0 + min((y1 - y0) * HEAD_SHARE, frame.height * HEAD_MOST))
         out.append(Person(id=f"r{len(out) + 1}", box=(x0, y0, x1, y1), feet=None if cut else ((x0 + x1) / 2, y1), head=head))
     return out
+
+
+def height_over(eye, feet, top_ray) -> float:
+    """How tall (m) a figure whose feet are at `feet` (world, on a floor) is, by the ray from `eye` through its top
+    (`top_ray`): the height of that ray right over the feet."""
+    dx, dy = feet[0] - eye[0], feet[1] - eye[1]
+    across = top_ray[0] * top_ray[0] + top_ray[1] * top_ray[1]
+    if across < 1e-9:
+        return float("inf")
+    t = (dx * top_ray[0] + dy * top_ray[1]) / across
+    return eye[2] + t * top_ray[2] - feet[2]
+
+
+def a_person(height: float) -> bool:
+    return PERSON_M[0] <= height <= PERSON_M[1]
 
 
 def in_room(feet_xy, box_min, box_max, floor_z: float, room: float = ROOM_M, body: float = BODY_M) -> bool:
@@ -106,8 +143,14 @@ def people_words(found: list[dict]) -> str:
             words.append(
                 f"ラフの人物 {p['id']} の立つ所（{p['feetM'][0]:.1f}, {p['feetM'][1]:.1f}）m から {'・'.join(p['moved'])} を外した"
             )
+        if p.get("heightM") is not None and not p.get("feetM"):
+            words.append(
+                f"ラフの人物 {p['id']} の大きさが場所と合わない（足元に見える床に立つと身長 {p['heightM']:.1f} m。カメラの高さか向き、またはラフの大きさを確かめる）"
+            )
         if p.get("onThing"):
             words.append(f"ラフの人物 {p['id']} の足が {p['onThing']} の上にある")
         if p.get("headCovered", 0) >= COVERED_SHARE:
             words.append(f"ラフの人物 {p['id']} の顔の前に {'・'.join(p['inFront'])}（顔の {p['headCovered'] * 100:.0f}%）")
+        elif p.get("bodyCovered", 0) >= HIDDEN_SHARE:
+            words.append(f"ラフの人物 {p['id']} の体の {p['bodyCovered'] * 100:.0f}% が手前の {'・'.join(p['bodyInFront'])} に隠れる")
     return "。".join(words)

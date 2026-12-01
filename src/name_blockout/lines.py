@@ -67,6 +67,10 @@ D_REF_MAX = FAR_M
 #: houses 25–50 m down the street, 5–10 foregrounds, were pale shapes with no line and no window; in a target they
 #: are drawn in fine lines, windows and all, and only from 80 m or so does the air take them.)
 FOREGROUND_MIN_M = 20.0
+#: Indoors the same, a room's size: a room's far wall 6–8 m off is its middle distance, not its foreground (r1 of the
+#: production check: with the street's 20 m every boundary in a living room counted as near, and the bookshelf on the
+#: far wall got lines as thick as the chair before it).
+FOREGROUND_MIN_INDOOR_M = 2.0
 #: Boundaries deeper than this share of their distance are clear ones: the nearest of them tell where the
 #: picture's foreground is, the deepest how deep its boundaries get.
 D_REF_GAP = 0.05
@@ -110,17 +114,18 @@ def _shift(a: np.ndarray, dy: int, dx: int) -> np.ndarray:
     return p[y0 : y0 + h, x0 : x0 + w]
 
 
-def scales(z: np.ndarray, thing: np.ndarray, gap: np.ndarray) -> tuple[float, float]:
+def scales(z: np.ndarray, thing: np.ndarray, gap: np.ndarray, least: float = FOREGROUND_MIN_M) -> tuple[float, float]:
     """The picture's foreground distance (m: where its nearest clear boundaries are) and the distance a thing
     against the sky would be at to make the picture's deepest boundaries (1 / their jump of 1/z): the first kept
-    within FOREGROUND_MIN_M–D_REF_MAX, the second within D_REF_MIN–D_REF_MAX. `gap`: each pixel's jump of 1/z."""
+    within `least` (FOREGROUND_MIN_M; indoors FOREGROUND_MIN_INDOOR_M)–D_REF_MAX, the second within
+    D_REF_MIN–D_REF_MAX. `gap`: each pixel's jump of 1/z."""
     clear = thing & (gap * z > D_REF_GAP)
     if clear.any():
         near = float(np.percentile(z[clear], D_REF_PERCENTILE))
         deepest = 1.0 / max(float(np.percentile(gap[clear], DEEPEST_PERCENTILE)), 1e-6)
     else:
         near = deepest = float(np.percentile(z[thing], D_REF_PERCENTILE)) if thing.any() else D_REF_MAX
-    return (float(min(D_REF_MAX, max(FOREGROUND_MIN_M, near))), float(min(D_REF_MAX, max(D_REF_MIN, deepest))))
+    return (float(min(D_REF_MAX, max(least, near))), float(min(D_REF_MAX, max(D_REF_MIN, deepest))))
 
 
 def line_fade(z: np.ndarray, thing: np.ndarray, d_ref: float) -> np.ndarray:
@@ -157,6 +162,7 @@ def boundary_depths(
     deepest: float | None = None,
     ground: np.ndarray | None = None,
     natural: np.ndarray | None = None,
+    least: float = FOREGROUND_MIN_M,
 ) -> tuple[np.ndarray, float, float]:
     """How deep the boundary at each pixel is (0: none … 1: the deepest), marked on the boundary's near side; the
     foreground distance (`d_ref`) and the deepest boundaries' distance (`deepest`) used.
@@ -180,7 +186,7 @@ def boundary_depths(
     gap[0, :] = gap[-1, :] = 0.0
     gap[:, 0] = gap[:, -1] = 0.0
     if d_ref is None or deepest is None:
-        found = scales(z, thing, gap)
+        found = scales(z, thing, gap, least)
         d_ref = found[0] if d_ref is None else d_ref
         deepest = found[1] if deepest is None else deepest
     if ground is not None:
@@ -336,19 +342,21 @@ def boundary_lines(
     ground: np.ndarray | None = None,
     natural: np.ndarray | None = None,
     weight: float = 1.0,
+    least: float = FOREGROUND_MIN_M,
 ) -> tuple[np.ndarray, dict]:
     """The lines' ink (0–1) at the picture's size, from passes drawn `by` times as large; and what was measured
     (the foreground distance, the deepest boundaries' distance, the share of the picture inked and the lines'
     widths, by band). `flat`: surfaces that get no lines of their own (the far band's layers: flat tones);
     `ground`: the ground's surfaces (no line where they end against the sky far off); `natural`: natural things
-    (trees, bushes: no outline of their own beyond the near band)."""
+    (trees, bushes: no outline of their own beyond the near band); `least`: the nearest the foreground is counted
+    (FOREGROUND_MIN_M outdoors, FOREGROUND_MIN_INDOOR_M in a room)."""
     lined = thing if flat is None else thing & ~flat
     if d_ref is None or deepest is None:
         # The picture's scales from the things that are lined (a backdrop's skyline is not its foreground).
-        found = boundary_depths(z, lined, ground=ground)[1:]
+        found = boundary_depths(z, lined, ground=ground, least=least)[1:]
         d_ref = found[0] if d_ref is None else d_ref
         deepest = found[1] if deepest is None else deepest
-    depth, d_ref, deepest = boundary_depths(z, thing, normal, soft, d_ref, deepest, ground, natural)
+    depth, d_ref, deepest = boundary_depths(z, thing, normal, soft, d_ref, deepest, ground, natural, least)
     if flat is not None:
         depth[flat] = 0.0
     depth[z > NO_LINE_M] = 0.0

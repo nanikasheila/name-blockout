@@ -227,3 +227,14 @@ def test_the_drawing_reaches_as_far_as_the_view_does():
     height = float(svg.split('<clipPath id="map"><rect width="')[1].split('height="')[1].split('"')[0])
     # The page is tall enough for the reach at its scale.
     assert height >= top["reachM"] * bar / step
+
+
+def test_the_top_view_says_what_the_picture_reaches_up_and_down():
+    """A camera 229 m up looking level sees the ground only from 2.5 km off: the top view says so in numbers, so a
+    tower 400 m off below the picture's lower edge is found before drawing (r1 of the production check)."""
+    from name_blockout.top import camera_words
+
+    cam = {"positionM": [0, 0], "headingDeg": 0, "heightM": 229, "lensMm": 35, "tiltDeg": 0, "viewDeg": 54}
+    words = camera_words({"camera": {**cam, "upDownDeg": [11.8, -5.1], "groundFromM": 2566.0, "groundToM": None}})
+    assert "上端 +12°〜下端 -5°" in words and "2566.0 m 先から地平線まで" in words
+    assert "地面は写らない" in camera_words({"camera": {**cam, "upDownDeg": [30.0, 5.0], "groundFromM": None, "groundToM": None}})

@@ -21,6 +21,8 @@ def test_people_from_the_rough():
                 [100, 50, 103, 53],  # a mark
                 [181, 26, 189, 54],  # words in the balloon
                 [15, 25, 200, 115],  # the whole rough, people and background together
+                [110, 30, 145, 50],  # a line of words written by hand (wider than tall)
+                [120, 30, 121, 90],  # a line
             ]
         },
         "balloons": [{"boxMm": [180, 25, 190, 55]}],
@@ -35,6 +37,21 @@ def test_people_from_the_rough():
     x0, y0, x1, y1 = people[0].head
     assert abs((y1 - y0) - 0.3 * (people[0].box[3] - people[0].box[1])) < 1e-6
     assert len(people[0].head_points()) == P.HEAD_RAYS[0] * P.HEAD_RAYS[1]
+
+
+def test_a_figure_is_a_person_size():
+    """The ray through a figure's top, over its feet, tells how tall it is: a figure drawn 3 m off stood on a floor 6
+    m off is a giant; on the lawn outside the window, a tower."""
+    eye = (0.0, 0.0, 1.5)
+    # Feet 3 m ahead, the top ray rising to 1.65 m there.
+    top = (1.0, 0.0, 0.05)
+    assert abs(P.height_over(eye, (3.0, 0.0, 0.0), top) - 1.65) < 1e-6 and P.a_person(1.65)
+    assert P.height_over(eye, (6.0, 0.0, 0.0), top) > 1.75
+    assert not P.a_person(P.height_over(eye, (86.0, 0.0, 0.0), top))
+    words = P.people_words([{"id": "r1", "heightM": 5.8}])
+    assert "大きさが場所と合わない" in words and "5.8" in words
+    hidden = P.people_words([{"id": "r2", "feetM": [1, 1, 0], "headCovered": 0.0, "bodyCovered": 0.7, "bodyInFront": ["wall"]}])
+    assert "体の 70%" in hidden and "wall" in hidden
 
 
 def test_room_for_a_person():

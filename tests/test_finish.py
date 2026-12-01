@@ -48,3 +48,54 @@ def test_blur_and_counts():
     b = F.blur(a, 1, passes=1)
     assert abs(b.sum() - 1.0) < 1e-5 and abs(b[3, 3] - 1 / 9) < 1e-6
     assert F.box_count(a > 0, 1)[4, 4] == 1 and F.box_count(np.ones((5, 5), bool), 1)[2, 2] == 9
+
+
+def test_one_tone_to_a_surface():
+    """A wall's tone from its distance is the wall's mean: no grading across it to be cut into curved bands."""
+    from name_blockout.finish import by_surface, surface_keys
+
+    ids = np.zeros((10, 20), dtype=np.float32)
+    ids[:, 10:] = 0.37
+    normals = np.zeros((10, 20, 3), dtype=np.float32)
+    normals[..., 0] = 1.0
+    normals[:, 15:] = (0.0, 0.0, 1.0)  # the second thing's top
+    distance = np.tile(np.linspace(2.0, 8.0, 20, dtype=np.float32), (10, 1))
+    keys = surface_keys(ids, normals)
+    out = by_surface(distance, keys, np.ones_like(ids, dtype=bool))
+    assert len(np.unique(out)) == 3
+    assert abs(out[0, 0] - distance[0, :10].mean()) < 1e-5 and abs(out[5, 12] - distance[0, 10:15].mean()) < 1e-5
+
+
+def test_the_deepest_shade_is_beta_but_not_most_of_the_picture():
+    from name_blockout.finish import BETA_MOST, deepest_shade
+
+    open_sky = np.ones((100, 100), dtype=np.float32)
+    open_sky[80:, :] = 0.1  # under a sofa: a fifth of the picture
+    open_sky[:10, :10] = 0.2  # inside a shelf
+    beta = deepest_shade(open_sky, np.ones_like(open_sky, dtype=bool))
+    assert 0 < beta.mean() <= BETA_MOST + 1e-6 and not beta[:10, :10].any()
+    assert not deepest_shade(open_sky, np.zeros_like(beta)).any()
+
+
+def test_a_contact_shade_is_a_band_along_the_line():
+    from name_blockout.finish import near_lines
+
+    ink = np.zeros((20, 20), dtype=np.float32)
+    ink[10, :] = 1.0
+    band = near_lines(ink, 2)
+    assert band[8:13].all() and not band[:8].any() and not band[13:].any()
+
+
+def test_a_plant_in_three_values_as_clean_masses():
+    from name_blockout.finish import shade_masses
+
+    rng = np.random.default_rng(3)
+    region = np.zeros((40, 40), dtype=bool)
+    region[5:35, 5:35] = True
+    white = np.zeros_like(region)
+    white[5:20, 5:35] = rng.random((15, 30)) < 0.8  # the lit top, speckled
+    black = np.zeros_like(region)
+    black[25:35, 5:35] = rng.random((10, 30)) < 0.8  # the shade under it
+    masses = shade_masses(white, black, region)
+    assert set(np.unique(masses[region])) <= {0, 1, 2} and (masses[~region] == 3).all()
+    assert (masses[8:17, 8:32] == 0).all() and (masses[28:33, 8:32] == 2).all()

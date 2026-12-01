@@ -139,9 +139,15 @@ def make_room(plan: dict, built: dict, shot: dict) -> list[dict]:
         feet_d = None
         if person.feet is not None:
             direction = Vector(cam.ray(person.feet)).normalized()
-            hits = _hits(eye, direction)
-            floor = next(((d, o, n, loc) for d, o, n, loc in hits if n.z >= UP_NZ and floorlike(o)), None)
+            top = Vector(cam.ray(((person.box[0] + person.box[2]) / 2, person.box[1]))).normalized()
+            hits = _hits(eye, direction, 16)
+            floors = [(d, o, n, loc) for d, o, n, loc in hits if n.z >= UP_NZ and floorlike(o)]
+            # The floor where the figure is a person's size (the first such along the ray).
+            floor = next((f for f in floors if P.a_person(P.height_over(eye, f[3], top))), None)
+            if floors and floor is None:
+                entry["heightM"] = round(P.height_over(eye, floors[0][3], top), 2)
             if floor is not None:
+                entry["heightM"] = round(P.height_over(eye, floor[3], top), 2)
                 feet_d, _o, _n, at = floor
                 entry["feetM"] = [round(at.x, 3), round(at.y, 3), round(at.z, 3)]
                 moved = []
@@ -172,5 +178,14 @@ def make_room(plan: dict, built: dict, shot: dict) -> list[dict]:
                     names.add(_name(hits[0][1]))
             entry["headCovered"] = round(covered / len(points), 3)
             entry["inFront"] = sorted(names)
+            covered, names = 0, set()
+            points = person.body_points()
+            for q in points:
+                hits = _hits(eye, Vector(cam.ray(q)).normalized(), 1)
+                if hits and hits[0][0] < feet_d - P.IN_FRONT_M and not floorlike(hits[0][1]):
+                    covered += 1
+                    names.add(_name(hits[0][1]))
+            entry["bodyCovered"] = round(covered / len(points), 3)
+            entry["bodyInFront"] = sorted(names)
         found.append(entry)
     return found

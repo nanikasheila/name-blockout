@@ -131,3 +131,69 @@ def finish_tones(density: np.ndarray, shown: np.ndarray, marks: np.ndarray | Non
         "markShare": round(float(mark[shown].mean()) if shown.any() else 0.0, 4),
     }
     return out, report
+
+
+#: A surface's normal is told apart in this many steps per axis (a room's six walls, a roof's slopes: each its own).
+SURFACE_BINS = 8
+
+
+def surface_keys(ids: np.ndarray, normals: np.ndarray, bins: int = SURFACE_BINS) -> np.ndarray:
+    """Each pixel's surface (one thing's faces turned one way) as a number: `ids` a number per thing (0–1, as a
+    render's Object Info gives it), `normals` each pixel's unit normal (3 values)."""
+    q = np.clip(np.round((normals + 1.0) * bins / 2.0), 0, bins).astype(np.int64)
+    n = bins + 1
+    turned = (q[..., 0] * n + q[..., 1]) * n + q[..., 2]
+    return np.round(ids.astype(np.float64) * 1e6).astype(np.int64) * n**3 + turned
+
+
+def by_surface(values: np.ndarray, keys: np.ndarray, where: np.ndarray) -> np.ndarray:
+    """`values` with each surface's pixels (`keys`, where `where`) given the surface's mean: one tone to a face, as
+    a manga tones a wall (not a render's grading across it, which cut into steps comes out as curved bands)."""
+    out = values.astype(np.float32).copy()
+    if not where.any():
+        return out
+    _, inverse = np.unique(keys[where], return_inverse=True)
+    sums = np.bincount(inverse, weights=values[where].astype(np.float64))
+    counts = np.bincount(inverse)
+    out[where] = (sums / counts)[inverse].astype(np.float32)
+    return out
+
+
+#: The deepest shade (where a thing all but closes over a surface: under a sofa, inside a shelf, behind a door left
+#: ajar) is ベタ: what a surface keeps of the sky over it, within the contact pass's reach, under this.
+BETA_GAP = 0.3
+#: …but never more of the picture than this (the darkest of those, then).
+BETA_MOST = 0.12
+
+
+def deepest_shade(open_sky: np.ndarray, where: np.ndarray, under: float = BETA_GAP, most: float = BETA_MOST) -> np.ndarray:
+    """Where a picture's ベタ goes: the surfaces (in `where`: in shadow, not leaves, not the far band) that keep less
+    than `under` of the sky over them, the darkest `most` of the picture at most. (A background with no black has
+    nothing to hold the page together: the critics of r1 counted 0 % black in 20 panels of 22.)"""
+    dark = where & (open_sky < under)
+    limit = int(most * dark.size)
+    if dark.sum() > limit:
+        # The darkest `limit` of them (ties taken in the picture's order).
+        at = np.flatnonzero(dark)
+        keep = at[np.argsort(open_sky.ravel()[at], kind="stable")[:limit]]
+        dark = np.zeros_like(dark)
+        dark.ravel()[keep] = True
+    return dark
+
+
+def near_lines(ink: np.ndarray, r: int) -> np.ndarray:
+    """The pixels within r of a line (`ink` > 0): where a contact's shade is drawn, as a band along the line where
+    two things meet (not a soft blot spread over a wall)."""
+    return box_count(ink > 0.0, r) > 0
+
+
+def shade_masses(white: np.ndarray, black: np.ndarray, region: np.ndarray, rs=(3, 2)) -> np.ndarray:
+    """A plant told by its shade in three values (0 white, 1 its shade's tone, 2 black) as clean masses: each pixel
+    of `region` takes the value most of those round it have (a mosaic of leaves the size of a few pixels, which r1's
+    critics read as "a render's noise cut into steps", made into the clumps a pen would draw)."""
+    index = np.where(black, 2, np.where(white, 0, 1)).astype(np.uint8)
+    index[~region] = 3
+    for r in rs:
+        cleaned = clean_edges(index, r)
+        index = np.where(region & (cleaned < 3), cleaned, index)
+    return index
