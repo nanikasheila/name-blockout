@@ -14,6 +14,7 @@ from .camera import CameraError
 from .checks import check_shot, is_buildable
 from .instruction import read_instruction
 from .look import KEY_LABELS
+from .people import people_words
 from .plan import build_develop_plan, build_plan, folder_of, instruction_dir
 from .requirement import current, effective, read_requirement
 from .scope import redo_scope
@@ -66,7 +67,9 @@ def _made_by_other(work: Path, mode: str) -> bool:
 TIME_WORDS = {"dawn": "明け方", "morning": "朝", "noon": "昼", "afternoon": "午後", "evening": "夕方", "dusk": "日暮れ", "night": "夜"}
 WEATHER_WORDS = {"clear": "晴れ", "cloudy": "くもり", "overcast": "どんより", "rain": "雨", "snow": "雪", "fog": "霧", "haze": "かすみ"}
 #: The plan notes the take's one-line note carries: the room, the window the light comes from, the 素材 swapped in.
-TAKE_NOTES = ("部屋 ", "窓の光は", "素材に差し替え")
+#: At least this share of a developed picture is drawn (lines or tones), or the check fails.
+DRAWN_LEAST = 0.04
+TAKE_NOTES = ("部屋 ", "窓の光は", "素材に差し替え", "ラフの人物")
 
 
 def light_words(light: dict) -> str:
@@ -104,6 +107,7 @@ def run_blockout(
 
     from .blender import locate as blocate
     from .blender import measure as bmeasure
+    from .blender import people as bpeople
     from .blender import render as brender
     from .blender import scene as bscene
 
@@ -159,6 +163,14 @@ def run_blockout(
         work = folder / WORK_DIR / shot["id"] / number
         takes_dir = folder / TAKES_DIR / shot["id"] / number
         built = bscene.build(plan)
+        # Room for the rough's people: the place's movable things out of where they stand.
+        people = bpeople.make_room(plan, built, shot)
+        if people:
+            plan["people"] = people
+            said = people_words(people)
+            if said:
+                plan["notes"] += said.split("。")
+                log(f"{label}: {said}")
         if built.get("around"):
             # The town as built: what stands beyond the place's things (the plan had it clear of the author's only).
             plan["surroundings"] = built["around"]
@@ -168,6 +180,8 @@ def run_blockout(
         write_json(work / "plan.json", plan)
         # The same layout from straight above (俯瞰図/<コマ>.svg, and beside the take's files), a place's contents in it.
         cut = bmeasure.indoor_cut(plan["camera"]["positionM"]) if built.get("place") else None
+        if built.get("place"):
+            plan["seenFloorM"] = bmeasure.seen_floor(plan, cut["floorM"] if cut else None)
         outlines = bmeasure.footprints(built["place"], cut["cutM"] if cut else None) if built.get("place") else None
         write_top(folder, plan, outlines, also=work, cut=cut)
         write_json(work / "measured.json", measured)
@@ -177,8 +191,22 @@ def run_blockout(
             from .blender import develop as bdevelop
 
             rendered, light_check = bdevelop.develop_passes(plan, built, work / "render")
+            drawn = light_check.pop("drawnShare", None)
             result["checks"].append({"name": "影の向き", "value": None, "unit": "words", **light_check})
             result["pass"] = result["pass"] and light_check["pass"]
+            if drawn is not None:
+                # A picture that is almost all white paper tells nothing of where it is, however right its lines.
+                enough = drawn >= DRAWN_LEAST
+                result["checks"].append(
+                    {
+                        "name": "描き込み",
+                        "value": drawn,
+                        "unit": "share",
+                        "pass": enough,
+                        **({} if enough else {"note": f"絵の {100 - drawn * 100:.0f}% が白い紙のまま（場所か物の指示が要る）"}),
+                    }
+                )
+                result["pass"] = result["pass"] and enough
             write_json(work / "check.json", result)
             takes_dir.mkdir(parents=True, exist_ok=True)
             for name, path in rendered.items():

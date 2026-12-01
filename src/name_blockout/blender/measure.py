@@ -334,3 +334,55 @@ def measure(plan: dict, built: dict) -> dict:
         return out
     finally:
         p.close()
+
+
+#: The floor seen in the picture (the top view's blue): columns across and rows up the picture it is cast through,
+#: and how far (m) a surface may lie from the floor's height and still be the floor.
+SEEN_COLUMNS = 48
+SEEN_ROWS = 72
+SEEN_FLOOR_M = 0.3
+
+
+def seen_floor(plan: dict, floor_z: float | None) -> list[list[float]]:
+    """The floor (or the ground) the picture shows, from straight above: for each column of the picture, from its
+    nearest floor to its farthest (what stands in the way, a wall above all, ends it). The floor is at `floor_z`,
+    else what is straight under the camera. [] when none shows."""
+    scene = bpy.context.scene
+    cam = scene.camera
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    if floor_z is None:
+        ok, under, *_ = scene.ray_cast(depsgraph, cam.matrix_world.translation, Vector((0.0, 0.0, -1.0)))
+        if not ok:
+            return []
+        floor_z = under.z
+    w, h = plan["targets"]["sizePx"]
+    saved = (scene.render.resolution_x, scene.render.resolution_y)
+    scene.render.resolution_x, scene.render.resolution_y = w, h
+    try:
+        tr, br, bl, tl = cam.data.view_frame(scene=scene)
+    finally:
+        scene.render.resolution_x, scene.render.resolution_y = saved
+    turn = cam.matrix_world.to_3x3()
+    eye = cam.matrix_world.translation.copy()
+    near, far = [], []
+    for i in range(SEEN_COLUMNS + 1):
+        u = i / SEEN_COLUMNS
+        found = []
+        for j in range(SEEN_ROWS + 1):
+            v = 1.0 - j / SEEN_ROWS
+            d = (turn @ (tl + (tr - tl) * u + (bl - tl) * v)).normalized()
+            ok, at, normal, *_ = scene.ray_cast(depsgraph, eye, d, distance=MAX_SEEN_M)
+            if ok and abs(at.z - floor_z) <= SEEN_FLOOR_M and abs(normal.z) >= 0.7:
+                found.append(at)
+        if found:
+            dist = [(p - eye).xy.length for p in found]
+            near.append(found[dist.index(min(dist))])
+            far.append(found[dist.index(max(dist))])
+    if len(near) < 2:
+        return []
+    ring = near + far[::-1]
+    return [[round(p.x, 3), round(p.y, 3)] for p in ring]
+
+
+#: Rays for the floor seen go no farther than this (m).
+MAX_SEEN_M = 2000.0

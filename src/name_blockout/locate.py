@@ -61,6 +61,22 @@ ROOF_ABOVE_M = 2.0
 STAND_NZ = 0.7
 
 
+#: The rough's people (people.py): their feet on the floor, at least this far (m) and at most this far from the eye.
+FEET_NEAR_M, FEET_FAR_M = 0.8, 40.0
+#: How much the people's feet count: on the floor with nothing there (each share), on a thing (a sofa's seat).
+FEET_ON_FLOOR = 1.5
+FEET_ON_THING = 2.0
+
+
+def feet_score(on_floor: int, on_thing: int, people: int) -> tuple[float, dict]:
+    """The people's part of a spot's score: their feet on the floor, not on a thing (none when the rough shows no
+    feet)."""
+    if not people:
+        return 0.0, {}
+    a, b = on_floor / people, on_thing / people
+    return FEET_ON_FLOOR * a - FEET_ON_THING * b, {"feetOnFloor": a, "feetOnThing": b}
+
+
 @dataclass
 class Spot:
     position: tuple[float, float, float]
@@ -138,8 +154,10 @@ def around(xy: tuple[float, float], step: float = REFINE_STEP_M, reach: float = 
 #: Outside every named area of the place (camera.spot).
 OUTSIDE = "外"
 _AREA = re.compile(
-    r"([^\s、。（）()「」・/]+?)\s*x\s*(-?\d+(?:\.\d+)?)\s*\.\.\s*(-?\d+(?:\.\d+)?)\s*/\s*y\s*(-?\d+(?:\.\d+)?)\s*\.\.\s*(-?\d+(?:\.\d+)?)"
+    r"([^\s、。（）()「」・/]+?)?\s*x\s*(-?\d+(?:\.\d+)?)\s*\.\.\s*(-?\d+(?:\.\d+)?)\s*/\s*y\s*(-?\d+(?:\.\d+)?)\s*\.\.\s*(-?\d+(?:\.\d+)?)"
 )
+#: A particle after an area's name in a note (「局長室は x …」).
+_PARTICLES = ("は", "が", "を", "の", "も")
 
 
 def areas_of(asset) -> list[dict]:
@@ -150,7 +168,10 @@ def areas_of(asset) -> list[dict]:
         return [{"name": a["name"], "boxM": [float(v) for v in a["boxM"]]} for a in given if a.get("name") and a.get("boxM")]
     out = []
     for m in _AREA.finditer(getattr(asset, "note", None) or ""):
-        name = m.group(1)
+        # Unnamed (「教室。x 0..8 / y 0..9」): the place itself.
+        name = (m.group(1) or getattr(asset, "name", None) or "").strip()
+        if len(name) > 1 and name.endswith(_PARTICLES):
+            name = name[:-1]
         x0, x1, y0, y1 = (float(m.group(i)) for i in (2, 3, 4, 5))
         if name and not any(a["name"] == name for a in out):
             out.append({"name": name, "boxM": [min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1)]})

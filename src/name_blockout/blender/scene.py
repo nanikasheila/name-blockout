@@ -1450,8 +1450,51 @@ def _flat_and_large(obj, lowest: float) -> bool:
         return False
     turn = mw.to_3x3().inverted_safe().transposed()
     scale = abs(mw.to_scale().x * mw.to_scale().y)
-    up = sum(p.area * scale for p in obj.data.polygons if (turn @ p.normal).normalized().z > 0.9)
-    return up >= FLAT_AREA and up >= FLAT_SHARE * footprint
+    ups = [p for p in obj.data.polygons if (turn @ p.normal).normalized().z > 0.9]
+    up = sum(p.area * scale for p in ups)
+    if not (up >= FLAT_AREA and up >= FLAT_SHARE * footprint):
+        return False
+    # One surface, not many small tops apart (a classroom's desks are a mesh of 36 tops, not a ground).
+    boxes = []
+    for p in ups:
+        corners = [mw @ obj.data.vertices[i].co for i in p.vertices]
+        boxes.append((min(c.x for c in corners), min(c.y for c in corners), max(c.x for c in corners), max(c.y for c in corners)))
+    return largest_patch(boxes, (min(xs), min(ys), max(xs), max(ys))) >= FLAT_AREA
+
+
+#: The grid (m, at least) the faces looking up are laid on to find the largest piece of surface they make.
+PATCH_CELL_M = 0.25
+PATCH_MOST_CELLS = 40000
+
+
+def largest_patch(boxes, bounds) -> float:
+    """The area (m²) of the largest piece of surface that faces' boxes from above (x0, y0, x1, y1) make together
+    (touching cells of a grid over `bounds` joined)."""
+    x0, y0, x1, y1 = bounds
+    cell = max(PATCH_CELL_M, math.sqrt(max(x1 - x0, 1e-6) * max(y1 - y0, 1e-6) / PATCH_MOST_CELLS))
+    nx, ny = max(1, math.ceil((x1 - x0) / cell)), max(1, math.ceil((y1 - y0) / cell))
+    filled = set()
+    for a, b, c, d in boxes:
+        i0, i1 = int((a - x0) / cell + 0.25), int(math.ceil((c - x0) / cell - 0.25))
+        j0, j1 = int((b - y0) / cell + 0.25), int(math.ceil((d - y0) / cell - 0.25))
+        for i in range(max(0, i0), min(nx, max(i1, i0 + 1))):
+            for j in range(max(0, j0), min(ny, max(j1, j0 + 1))):
+                filled.add((i, j))
+    best, seen = 0, set()
+    for start in filled:
+        if start in seen:
+            continue
+        seen.add(start)
+        stack, n = [start], 0
+        while stack:
+            i, j = stack.pop()
+            n += 1
+            for q in ((i + 1, j), (i - 1, j), (i, j + 1), (i, j - 1)):
+                if q in filled and q not in seen:
+                    seen.add(q)
+                    stack.append(q)
+        best = max(best, n)
+    return best * cell * cell
 
 
 def add_place(place: dict):

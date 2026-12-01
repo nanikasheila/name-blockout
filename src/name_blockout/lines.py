@@ -52,6 +52,9 @@ THIN_SHARE = 0.5
 #: A piece of line shorter than this (mm on the page) and joined to no other is a fragment (one lump of a crown
 #: just showing before another, a boundary flickering round what is drawn): not a line.
 FRAGMENT_MM = 1.0
+#: Beyond this (m) nothing gets a line, however deep its boundary or however far the foreground: the far band is
+#: told by tones alone (a city 2 km off seen from a tower is not a grid of outlined boxes).
+NO_LINE_M = 2.0 * FAR_M
 #: Two faces fold if their normals differ by more than this.
 FOLD_MIN_DEG = 30.0
 #: The foreground's distance and the deepest boundaries' are kept within these (m): nearer, a boundary is as deep
@@ -347,6 +350,7 @@ def boundary_lines(
     depth, d_ref, deepest = boundary_depths(z, thing, normal, soft, d_ref, deepest, ground, natural)
     if flat is not None:
         depth[flat] = 0.0
+    depth[z > NO_LINE_M] = 0.0
     width = widths(depth, px_per_mm * by)
     width = no_wider_than_the_thing(width, z, thing, W_MIN_MM * px_per_mm * by)
     width[fragments(width > 0, int(round(FRAGMENT_MM * px_per_mm * by)))] = 0.0

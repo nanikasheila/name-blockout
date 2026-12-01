@@ -1,0 +1,94 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+import math
+
+from conftest import needs_blender, shot_from_camera, true_camera
+
+from name_blockout import people as P
+from name_blockout.instruction import frame_of
+
+FRAME = {"boxMm": [10.0, 20.0, 210.0, 120.0], "dpi": 100.0}
+
+
+def test_people_from_the_rough():
+    """A group standing in the panel has its feet at its bottom's middle; one cut by the panel's lower edge has none;
+    a small mark is no person; a balloon's hand-written words are not either."""
+    shot = {
+        "frame": FRAME,
+        "rough": {
+            "groupsMm": [
+                [150, 40, 170, 100],  # standing: feet at (160, 100) mm
+                [40, 60, 70, 120],  # cut by the lower edge
+                [100, 50, 103, 53],  # a mark
+                [181, 26, 189, 54],  # words in the balloon
+                [15, 25, 200, 115],  # the whole rough, people and background together
+            ]
+        },
+        "balloons": [{"boxMm": [180, 25, 190, 55]}],
+    }
+    frame = frame_of(FRAME)
+    people = P.people_of(shot, frame)
+    assert [p.id for p in people] == ["r1", "r2"]
+    feet = frame.px((160, 100))
+    assert people[0].feet == (round(feet[0], 6), round(feet[1], 6)) or math.dist(people[0].feet, feet) < 1e-6
+    assert people[1].feet is None
+    # The head: the top 30 % of the group.
+    x0, y0, x1, y1 = people[0].head
+    assert abs((y1 - y0) - 0.3 * (people[0].box[3] - people[0].box[1])) < 1e-6
+    assert len(people[0].head_points()) == P.HEAD_RAYS[0] * P.HEAD_RAYS[1]
+
+
+def test_room_for_a_person():
+    # A chair 0.2 m from the feet is in the room; one 0.5 m off is not; a shelf above the head is not.
+    assert P.in_room((0, 0), (0.2, -0.2, 0.0), (0.6, 0.2, 0.9), 0.0)
+    assert not P.in_room((0, 0), (0.5, -0.2, 0.0), (0.9, 0.2, 0.9), 0.0)
+    assert not P.in_room((0, 0), (-0.2, -0.2, 1.8), (0.2, 0.2, 2.2), 0.0)
+    assert P.movable((0, 0, 0), (2.0, 0.9, 0.8)) and not P.movable((0, 0, 0), (6.0, 0.2, 2.6))
+    words = P.people_words([{"id": "r1", "feetM": [1.5, 4.5, 0.1], "moved": ["sofa（1 個）"], "headCovered": 0.4, "inFront": ["table"]}])
+    assert "sofa" in words and "table" in words and words.startswith("ラフの人物")
+
+
+@needs_blender
+def test_the_sofa_under_a_standing_person_is_taken_out(tmp_path):
+    """The rough's person stands where the place has a sofa: the sofa goes (said so), the floor stays."""
+    import bpy
+    from test_locate import _room_blend
+
+    from name_blockout.blender.people import make_room
+    from name_blockout.camera import fit_camera
+
+    _room_blend(tmp_path / "素材")
+    frame = frame_of(FRAME)
+    w, h = frame.width, frame.height
+    truth = true_camera(w, h, 520.0, 35.0, 0.0, 0.0, (w / 2, h / 2))
+    shot = shot_from_camera(truth, 2)
+    sofa = (1.5, 4.5, 0.1)
+    for axes in (["+X", "+Y"], ["+Y", "-X"], ["-X", "-Y"], ["-Y", "+X"]):
+        shot.update({"camera": {"positionM": [5.6, 5.6, 1.2]}, "place": {"asset": "離れ", "axes": axes}})
+        cam = fit_camera(shot)
+        q = cam.project(sofa)
+        if q and 0 < q[0] < w and 0 < q[1] < h * 0.9:
+            break
+    else:
+        raise AssertionError("the sofa is not in view")
+    top = frame.mm((q[0], q[1] - 0.4 * h))
+    feet = frame.mm(q)
+    shot["rough"] = {"groupsMm": [[feet[0] - 6, top[1], feet[0] + 6, feet[1]]]}
+    place = [o for o in bpy.data.objects if o.type == "MESH"]
+    found = make_room({}, {"place": place}, shot)
+    assert len(found) == 1 and found[0]["id"] == "r1", found
+    assert found[0].get("onThing") == "sofa", found
+    assert found[0]["moved"] == ["sofa（1 個）"]
+    assert abs(found[0]["feetM"][2] - 0.1) < 1e-3
+    assert len(bpy.data.objects["sofa"].data.vertices) == 0
+    assert len(bpy.data.objects["floor"].data.vertices) == 8
+
+
+@needs_blender
+def test_many_desk_tops_are_no_ground():
+    """A classroom's desks in one mesh (36 tops 0.6 × 0.45 m, 1.1 × 0.95 m apart) are not a ground; a lot is."""
+    from name_blockout.blender.scene import largest_patch
+
+    tops = [(1.1 * i, 0.95 * j, 1.1 * i + 0.6, 0.95 * j + 0.45) for i in range(6) for j in range(6)]
+    assert largest_patch(tops, (0, 0, 6.1, 5.2)) < 1.0
+    tiles = [(x, y, x + 1, y + 1) for x in range(5) for y in range(5)]  # a terrace laid in 1 m tiles
+    assert abs(largest_patch(tiles, (0, 0, 5, 5)) - 25.0) < 1.0

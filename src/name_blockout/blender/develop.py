@@ -36,6 +36,7 @@ import bpy
 import numpy as np
 from mathutils import Vector
 
+from ..finish import blur, finish_tones
 from ..groundmarks import KIND_CODES, laid_streets
 from ..groundmarks import counts as mark_counts
 from ..groundmarks import draw as draw_marks
@@ -614,6 +615,15 @@ CONTACT_M = 0.6
 CONTACT_UNDER = (0.62,)
 CONTACT_DEEPER = 0.1
 CONTACT_SAMPLES = 24
+#: A pixel lighter than this (0–1) is white paper, for the share of the picture drawn.
+DRAWN_UNDER = 0.96
+#: The contact pass blurred by this (px) before it is cut into a step (its sampling noise would rag the edge).
+CONTACT_BLUR_PX = 2
+#: A crown this far off (m a pixel covers) has its leaves told by their masses alone: a leaf there is a speck.
+LEAF_MARK_M_PER_PX = 0.04
+#: How wide (px) a far crown's masses are taken, and how much lighter they are than its leaves were.
+LEAF_MASS_PX = 4
+LEAF_FAR_LIGHTER = 0.7
 #: The clumps' cells are pushed about by a noise this many clumps wide, by up to this share of a clump.
 LEAF_PUSH_WIDE = 1.5
 LEAF_PUSH = 0.8
@@ -1116,7 +1126,8 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
         # A thing's foot, the wall under the eaves, an inner corner: a step denser (not leaves: they have their
         # own gaps; not the far band).
         for under in CONTACT_UNDER:
-            close = majority(contact < under, 1) & (tone[..., 3] > 0.5) & ~far_band & ~leaves
+            # (Blurred first: the contact pass is sampled, and its edge would come out ragged.)
+            close = majority(blur(contact, CONTACT_BLUR_PX) < under, 2) & (tone[..., 3] > 0.5) & ~far_band & ~leaves
             density = 1.0 - tone[close, :3]
             tone[close, :3] = 1.0 - np.where(density >= CAST_MOST, density, np.minimum(density + CONTACT_DEEPER, CAST_MOST))
     if clumps is not None:
@@ -1185,6 +1196,21 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
         back = np.zeros_like(tone)
         back[...] = (g, g, g, 1.0)
         tone[empty] = _over(tone[empty][None], back[empty][None])[0]
+    # The tones in steps, as screen tones (finish.py): clean masses with clean edges, the marks drawn on purpose kept
+    # (not a far crown's leaves: specks of a pixel there; its masses alone).
+    camera = plan["camera"]
+    metres_per_px = distance * camera.get("sensorMm", 36.0) / (camera["lensMm"] * max(plan["render"]["sizePx"]))
+    far_leaves = leaves & (metres_per_px > LEAF_MARK_M_PER_PX)
+    keep_marks = ~far_leaves
+    if far_leaves.any():
+        # A far crown: its clumps as soft masses of light and shade (not a mosaic of leaves), and lighter than the
+        # near things (the air between).
+        dens = 1.0 - tone[..., 0]
+        weight = blur(far_leaves.astype(np.float32), LEAF_MASS_PX)
+        masses = blur(np.where(far_leaves, dens, 0.0), LEAF_MASS_PX) / np.maximum(weight, 1e-3)
+        tone[far_leaves, :3] = (1.0 - masses[far_leaves] * LEAF_FAR_LIGHTER)[:, None]
+    finished, finish_info = finish_tones(1.0 - tone[..., 0], tone[..., 3] > 0.5, keep_marks)
+    tone[..., :3] = (1.0 - finished)[..., None]
     files["トーン"] = _save(out_dir / "トーン.png", tone)
     shade = np.zeros((h, w, 4), dtype=np.float32)
     shade[shadow] = SHADOW_RGBA
@@ -1202,9 +1228,14 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
         black[grow(tufted, LEAF_CLEAR_PX) if tufted.any() else tufted, 3] = 0.0
         lines = _over(black, lines)
         _save(files["線画"], lines)
-    files["完成"] = _save(out_dir / "完成.png", _over(white_on_beta(lines, tone, reach), _over(tone, white)))
+    finished_picture = _over(white_on_beta(lines, tone, reach), _over(tone, white))
+    files["完成"] = _save(out_dir / "完成.png", finished_picture)
+    # How much of the picture is drawn (not white): a picture of a few lines says nothing of where it is.
+    drawn_share = float((finished_picture[..., 0] < DRAWN_UNDER).mean())
     check = shadow_check(plan, built, shadow, lit, sun)
     check["lines"] = line_info
+    check["tones"] = finish_info
+    check["drawnShare"] = round(drawn_share, 4)
     if mark_info:
         check["groundMarks"] = mark_info
     if leaf_info:

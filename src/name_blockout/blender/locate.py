@@ -13,11 +13,15 @@ from mathutils.bvhtree import BVHTree
 
 from .. import locate as L
 from ..camera import CameraError, fit_camera
+from ..instruction import frame_of
+from ..people import people_of
 
 UP = Vector((0.0, 0.0, 1.0))
 DOWN = Vector((0.0, 0.0, -1.0))
 #: How many floors one spot may stand on (a house over a garden over a drive).
 MOST_FLOORS = 5
+#: A mesh this large across (m²) is a floor people stand on (or one marked as the ground).
+FLOOR_AREA_M2 = 6.0
 
 
 class Place:
@@ -39,6 +43,15 @@ class Place:
                 owner.append(k)
             ev.to_mesh_clear()
         self.owner = owner
+        # Which meshes are floors (the ground, or as large across as a room's floor): people stand on them.
+        self.floorlike = []
+        for o in meshes:
+            if o.type != "MESH":
+                self.floorlike.append(False)
+                continue
+            box = [(o.matrix_world @ Vector(c)) for c in o.bound_box]
+            wide = (max(v.x for v in box) - min(v.x for v in box)) * (max(v.y for v in box) - min(v.y for v in box))
+            self.floorlike.append(bool(o.get("nb_ground")) or wide >= FLOOR_AREA_M2)
         self.tree = BVHTree.FromPolygons(verts, polys, all_triangles=False) if polys else None
         xyz = np.array(verts, dtype=float) if verts else np.zeros((1, 3))
         self.low = xyz.min(axis=0)
@@ -104,14 +117,26 @@ def _cameras(shot: dict):
     return out
 
 
-def _score(place: Place, at: Vector, rays) -> tuple[float, dict]:
+def _score(place: Place, at: Vector, rays, feet=()) -> tuple[float, dict]:
     dirs, rows, below = rays
     dist = np.empty(len(dirs))
     things = np.empty(len(dirs), dtype=int)
     nz = np.empty(len(dirs))
     for i, d in enumerate(dirs):
         dist[i], things[i], nz[i] = place.cast(at, Vector(d))
-    return L.score_view(dist, things, nz, rows, below)
+    score, parts = L.score_view(dist, things, nz, rows, below)
+    # The rough's people: their feet on a floor, not on a thing.
+    on_floor = on_thing = 0
+    for d in feet:
+        far, owner, up = place.cast(at, Vector(d))
+        if owner < 0 or up < L.STAND_NZ:
+            continue
+        if place.floorlike[owner]:
+            on_floor += L.FEET_NEAR_M <= far <= L.FEET_FAR_M
+        else:
+            on_thing += 1
+    extra, feet_parts = L.feet_score(on_floor, on_thing, len(feet))
+    return score + extra, {**parts, **feet_parts}
 
 
 def locate(shot: dict, meshes, areas: list[dict] | None = None) -> tuple[L.Spot, float, float, bool] | None:
@@ -126,6 +151,9 @@ def locate(shot: dict, meshes, areas: list[dict] | None = None) -> tuple[L.Spot,
         return None
     coarse = [(axes, L.picture_rays(cam, *L.COARSE_RAYS)) for axes, cam in cams]
     fine = {tuple(axes): L.picture_rays(cam, *L.FINE_RAYS) for axes, cam in cams}
+    # The rough's people's feet, as rays of each camera.
+    walkers = [p.feet for p in people_of(shot, frame_of(shot["frame"])) if p.feet is not None] if shot.get("frame") else []
+    feet = {tuple(axes): [cam.ray(q) for q in walkers] for axes, cam in cams}
     allowed = L.area_filter((shot.get("camera") or {}).get("spot"), areas or [])
     bounds = place.bounds
     area = next((a for a in areas or [] if a["name"] == (shot.get("camera") or {}).get("spot")), None)
@@ -147,7 +175,7 @@ def locate(shot: dict, meshes, areas: list[dict] | None = None) -> tuple[L.Spot,
             if not place.clear(at):
                 continue
             for axes, rays in coarse:
-                s, _ = _score(place, at, rays)
+                s, _ = _score(place, at, rays, feet[tuple(axes)])
                 item = (s, xy, fz, tuple(axes))
                 if len(best) < L.REFINE:
                     heapq.heappush(best, item)
@@ -164,7 +192,7 @@ def locate(shot: dict, meshes, areas: list[dict] | None = None) -> tuple[L.Spot,
                 at = Vector((q[0], q[1], fz + height))
                 if not place.clear(at):
                     continue
-                s, parts = _score(place, at, fine[axes])
+                s, parts = _score(place, at, fine[axes], feet[axes])
                 if winner is None or s > winner[0].score:
                     winner = (L.Spot((q[0], q[1], fz + height), list(axes), s, parts), fz)
     if winner is None:

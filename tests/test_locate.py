@@ -15,6 +15,11 @@ def test_areas_from_the_note_or_the_list():
     assert areas == [{"name": "居間", "boxM": [-7.0, -4.5, 5.0, 4.5]}, {"name": "書斎", "boxM": [6.0, 0.0, 9.0, 3.0]}]
     given = SimpleNamespace(note=note, areas=({"name": "台所", "boxM": [0, 0, 2, 3]},))
     assert L.areas_of(given) == [{"name": "台所", "boxM": [0.0, 0.0, 2.0, 3.0]}]
+    # A particle after the name is not part of it; a box without a name is the place's own.
+    assert L.areas_of(SimpleNamespace(name="局長室", note="局長室は x -6..14 / y 0..10・天井 4.2m", areas=()))[0]["name"] == "局長室"
+    assert L.areas_of(SimpleNamespace(name="教室", note="教室。x 0..8 / y 0..9・天井 3.0m", areas=())) == [
+        {"name": "教室", "boxM": [0.0, 0.0, 8.0, 9.0]}
+    ]
     inside = L.area_filter("居間", areas)
     assert inside((0, 0)) and not inside((-6.9, 0)) and not inside((7, 1))
     outside = L.area_filter(L.OUTSIDE, areas)

@@ -1,0 +1,176 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Room for the rough's people in the built scene (runs inside Blender; the rules are in people.py)."""
+
+from __future__ import annotations
+
+import bmesh
+import bpy
+from mathutils import Vector
+
+from .. import people as P
+from ..camera import CameraError, fit_camera
+from ..instruction import frame_of
+
+#: A surface facing up this much is one to stand on; a floor is one this large across (m²), or the ground.
+UP_NZ = 0.7
+FLOOR_AREA_M2 = 6.0
+#: Pieces of one mesh whose boxes come this close (m) are one thing (a desk's top and its legs).
+TOUCH_M = 0.02
+
+
+def _box(points) -> tuple[Vector, Vector]:
+    xs, ys, zs = zip(*points)
+    return Vector((min(xs), min(ys), min(zs))), Vector((max(xs), max(ys), max(zs)))
+
+
+def _world_box(obj) -> tuple[Vector, Vector]:
+    return _box([(obj.matrix_world @ Vector(c))[:] for c in obj.bound_box])
+
+
+def floorlike(obj) -> bool:
+    lo, hi = _world_box(obj)
+    return bool(obj.get("nb_ground")) or (hi.x - lo.x) * (hi.y - lo.y) >= FLOOR_AREA_M2
+
+
+def _find(parent, i):
+    while parent[i] != i:
+        parent[i] = parent[parent[i]]
+        i = parent[i]
+    return i
+
+
+def pieces(obj) -> list[dict]:
+    """A mesh's things: its loose parts, those whose boxes touch taken together (a desk with its legs), each with its
+    vertices and its box in the world."""
+    mesh = obj.data
+    n = len(mesh.vertices)
+    if n == 0:
+        return []
+    parent = list(range(n))
+    for e in mesh.edges:
+        a, b = _find(parent, e.vertices[0]), _find(parent, e.vertices[1])
+        if a != b:
+            parent[a] = b
+    islands: dict[int, list[int]] = {}
+    for i in range(n):
+        islands.setdefault(_find(parent, i), []).append(i)
+    m = obj.matrix_world
+    parts = []
+    for verts in islands.values():
+        lo, hi = _box([(m @ mesh.vertices[i].co)[:] for i in verts])
+        parts.append({"verts": verts, "min": lo, "max": hi})
+    # Parts whose boxes touch are one thing.
+    k = len(parts)
+    group = list(range(k))
+    order = sorted(range(k), key=lambda i: parts[i]["min"].x)
+    for ai, a in enumerate(order):
+        pa = parts[a]
+        for b in order[ai + 1 :]:
+            pb = parts[b]
+            if pb["min"].x > pa["max"].x + TOUCH_M:
+                break
+            if all(pb["min"][j] <= pa["max"][j] + TOUCH_M and pa["min"][j] <= pb["max"][j] + TOUCH_M for j in (1, 2)):
+                ra, rb = _find(group, a), _find(group, b)
+                if ra != rb:
+                    group[ra] = rb
+    merged: dict[int, dict] = {}
+    for i, p in enumerate(parts):
+        g = merged.setdefault(_find(group, i), {"verts": [], "min": p["min"].copy(), "max": p["max"].copy()})
+        g["verts"] += p["verts"]
+        for j in range(3):
+            g["min"][j] = min(g["min"][j], p["min"][j])
+            g["max"][j] = max(g["max"][j], p["max"][j])
+    return list(merged.values())
+
+
+def _hits(origin: Vector, direction: Vector, most: int = 8):
+    """What a ray meets, nearest first: (distance, object, the surface's normal facing the ray, location)."""
+    scene = bpy.context.scene
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    out, travelled, start = [], 0.0, origin.copy()
+    for _ in range(most):
+        ok, loc, normal, _i, obj, _m = scene.ray_cast(depsgraph, start, direction)
+        if not ok:
+            break
+        travelled += (loc - start).length
+        n = normal if normal.dot(direction) < 0 else -normal
+        out.append((travelled, obj, n, loc))
+        start = loc + direction * 1e-3
+        travelled += 1e-3
+    return out
+
+
+def _name(obj) -> str:
+    head, dot, tail = obj.name.rpartition(".")
+    return head if dot and tail.isdigit() else obj.name
+
+
+def _delete(obj, verts: list[int]) -> None:
+    if obj.data.users > 1:
+        obj.data = obj.data.copy()
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    bm.verts.ensure_lookup_table()
+    bmesh.ops.delete(bm, geom=[bm.verts[i] for i in verts], context="VERTS")
+    bm.to_mesh(obj.data)
+    bm.free()
+    obj.data.update()
+
+
+def make_room(plan: dict, built: dict, shot: dict) -> list[dict]:
+    """Take the place's movable things out of the rough's people's room; what was moved, what a head is behind, and
+    where the feet are (the top view shows them). The author's own things stay."""
+    frame = frame_of(shot["frame"])
+    persons = P.people_of(shot, frame)
+    place = [o for o in built.get("place") or [] if o.type == "MESH" and not o.hide_render]
+    if not persons or not place:
+        return []
+    try:
+        cam = fit_camera(shot)
+    except CameraError:
+        return []
+    if cam is None:
+        return []
+    eye = Vector(cam.position)
+    cache: dict[str, list[dict]] = {}
+    found = []
+    for person in persons:
+        entry: dict = {"id": person.id, "boxPx": [round(v, 1) for v in person.box]}
+        feet_d = None
+        if person.feet is not None:
+            direction = Vector(cam.ray(person.feet)).normalized()
+            hits = _hits(eye, direction)
+            floor = next(((d, o, n, loc) for d, o, n, loc in hits if n.z >= UP_NZ and floorlike(o)), None)
+            if floor is not None:
+                feet_d, _o, _n, at = floor
+                entry["feetM"] = [round(at.x, 3), round(at.y, 3), round(at.z, 3)]
+                moved = []
+                for obj in place:
+                    if obj.name not in cache:
+                        cache[obj.name] = pieces(obj)
+                    gone = [
+                        p for p in cache[obj.name] if P.movable(p["min"], p["max"]) and P.in_room((at.x, at.y), p["min"], p["max"], at.z)
+                    ]
+                    under = [p for p in gone if P.in_room((at.x, at.y), p["min"], p["max"], at.z, room=0.0)]
+                    if under and "onThing" not in entry:
+                        entry["onThing"] = _name(obj)
+                    if gone:
+                        _delete(obj, [i for p in gone for i in p["verts"]])
+                        cache.pop(obj.name)
+                        bpy.context.view_layer.update()
+                        moved.append(f"{_name(obj)}（{len(gone)} 個）")
+                if moved:
+                    entry["moved"] = moved
+        # A head behind things nearer than the feet.
+        if feet_d is not None:
+            covered, names = 0, set()
+            points = person.head_points()
+            for q in points:
+                hits = _hits(eye, Vector(cam.ray(q)).normalized(), 1)
+                if hits and hits[0][0] < feet_d - P.IN_FRONT_M and not floorlike(hits[0][1]):
+                    covered += 1
+                    names.add(_name(hits[0][1]))
+            entry["headCovered"] = round(covered / len(points), 3)
+            entry["inFront"] = sorted(names)
+        found.append(entry)
+    return found

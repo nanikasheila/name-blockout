@@ -65,7 +65,11 @@ def _bigrams(text: str) -> set[str]:
 
 def _shot_words(shot: dict) -> str:
     intent = shot.get("intent") or {}
-    return " ".join([str(intent.get(k) or "") for k in ("brief", "scene", "pageMemo")] + [str(v) for v in intent.get("dialogue") or []])
+    scene = intent.get("scene") or {}
+    scene_words = " ".join(str(v) for v in scene.values()) if isinstance(scene, dict) else str(scene)
+    return " ".join(
+        [str(intent.get(k) or "") for k in ("brief", "pageMemo")] + [scene_words] + [str(v) for v in intent.get("dialogue") or []]
+    )
 
 
 def guess_places(data: dict, shot: dict, places: list) -> list[str]:

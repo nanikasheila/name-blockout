@@ -147,6 +147,11 @@ def build_top(plan: dict, outlines: list[dict] | None = None, cut: dict | None =
     pos = c["position"]
     w, h = c["size"]
     things = [_thing(o, "object", pos) for o in plan.get("objects", [])] + [_thing(f, "figure", pos) for f in plan.get("figures", [])]
+    # The rough's people where their feet are (blender/people.py), as figures.
+    for p in plan.get("people") or []:
+        if p.get("feetM"):
+            placed = {"centreM": [p["feetM"][0], p["feetM"][1], 0.0], "sizeM": [0.5, 0.5, 1.6]}
+            things.append(_thing({"id": p["id"], "label": f"ラフの人物 {p['id']}", "placed": placed}, "figure", pos))
     room = plan.get("room")
     outlines = outlines or []
 
@@ -197,6 +202,10 @@ def build_top(plan: dict, outlines: list[dict] | None = None, cut: dict | None =
         d = math.hypot(r[0], r[1]) * t if t is not None and t > 0 else reach
         d = min(d, reach)
         seen_ground.append([round(pos[0] + along[0] * d, 3), round(pos[1] + along[1] * d, 3)])
+
+    if plan.get("seenFloorM"):
+        # As the scene shows it (blender/measure.py): ended by the walls and what stands in the way.
+        seen_ground = plan["seenFloorM"]
 
     def bearing(d):
         return round(math.degrees(math.atan2(d[1], d[0])) % 360, 2) if d else None

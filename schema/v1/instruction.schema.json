@@ -164,7 +164,17 @@
             "camera": { "description": "カメラの言葉（定規がないとき）。eye＝目の高さ、low＝あおり、high＝俯瞰。", "enum": ["eye", "low", "high"] },
             "memo": { "description": "演出メモ。", "type": "string" },
             "dialogue": { "type": "array", "items": { "type": "string" } },
-            "pageMemo": { "type": "string" }
+            "pageMemo": { "type": "string" },
+            "scene": {
+              "description": "そのページのシーン（ネームの物語の帯）。",
+              "type": "object",
+              "properties": {
+                "title": { "type": "string" },
+                "storyTime": { "description": "物語の中のいつ（例: 1日目 朝）。", "type": "string" },
+                "summary": { "type": "string" }
+              },
+              "additionalProperties": false
+            }
           },
           "additionalProperties": false
         },
@@ -305,6 +315,22 @@
             },
             "additionalProperties": false
           }
+        },
+        "balloons": {
+          "description": "コマのセリフのフキダシ（紙面 mm の範囲）。人物とセリフの邪魔をしないかの点検に使う。",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["boxMm"],
+            "properties": { "boxMm": { "$ref": "#/$defs/box" } },
+            "additionalProperties": false
+          }
+        },
+        "rough": {
+          "description": "ネームのラフの線のまとまり（触れ合う線をまとめた範囲、紙面 mm）。多くは人物。人の立つ所・顔の後ろの点検に使う。",
+          "type": "object",
+          "properties": { "groupsMm": { "type": "array", "items": { "$ref": "#/$defs/box" } } },
+          "additionalProperties": false
         },
         "figures": {
           "description": "人物（あたりの人形）。頭から足までの範囲で、カメラの高さの点検にも使う。",
