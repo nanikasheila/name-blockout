@@ -629,12 +629,18 @@ CONTACT_BLUR_PX = 2
 CONTACT_BAND_MM = 1.5
 #: A room's ceiling in the lamps' shade: this much denser than its lit tone.
 CEILING_STEP = 0.1
+#: A room's walls in the lamps' shade: this share of their shade (from their lit tone), square on to the eye (the
+#: wall's normal within about 30° of the eye's: WALL_SQUARE), turned right, turned left.
+WALL_SQUARE = 0.85
+WALL_SHADE = (1.0 / 3.0, 2.0 / 3.0, 1.0)
 #: A crown this far off (m a pixel covers) has its leaves told by their masses alone: a leaf there is a speck.
 LEAF_MARK_M_PER_PX = 0.04
 #: How wide (px) a far crown's masses are taken, and how much lighter they are than its leaves were.
 LEAF_MASS_PX = 4
-#: A plant indoors told by masses: its shade's tone at least this dense.
-LEAF_MASS_TONE = 0.3
+#: A plant indoors told by masses: white where the lamps' light on it is over LEAF_MASS_LIT, this tone elsewhere
+#: (r1's critic: "the shade side black or 40–50 % in one step, the light side white", not a dark lump).
+LEAF_MASS_LIT = 0.3
+LEAF_MASS_TONE = 0.45
 LEAF_FAR_LIGHTER = 0.7
 #: The clumps' cells are pushed about by a noise this many clumps wide, by up to this share of a clump.
 LEAF_PUSH_WIDE = 1.5
@@ -986,11 +992,12 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
     normals = _render(out_dir / "_normal.exr", 1, exact=True)[..., :3] * 2.0 - 1.0
     # Which thing each pixel shows: with the normals, each surface (one thing's faces turned one way) gets one tone.
     for obj in place:
-        obj["nb_in_place"] = 1.0
+        # (Its things, not its ground: a tower's lot seen without the tower does not show the place.)
+        obj["nb_in_place"] = 0.0 if obj.get("nb_ground") else 1.0
     layer.material_override = _thing_ids()
     things = _render(out_dir / "_things.exr", 1, exact=True)
     layer.material_override = None
-    # How much of the picture shows the place (its ground and things): a picture that misses it says nothing of where
+    # How much of the picture shows the place's things (not its ground): a picture that misses it says nothing of where
     # it is, however right its perspective (r1: a tower's panel showed the horizon alone, and passed).
     place_share = float((things[::by, ::by, 1][:h, :w] > 0.5).mean()) if place else None
     things = things[..., 0]
@@ -1037,8 +1044,15 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
     far_band = backdrop[::by, ::by][:h, :w].copy()
     # The faces turned down (a leaf cluster's underside).
     faces_down = (normals[..., 2] < LEAF_UNDER)[::by, ::by][:h, :w].copy()
-    # A room's ceiling (faces turned down, over the eye).
+    # A room's ceiling (faces turned down, over the eye), and how the walls turn to the eye (for their shade's steps).
     ceiling = (normals[..., 2] < -UP_NORMAL)[::by, ::by][:h, :w].copy()
+    turn = scene.camera.matrix_world.to_3x3()
+    forward = np.array(turn @ Vector((0.0, 0.0, -1.0)), dtype=np.float32)
+    rightward = np.array(turn @ Vector((1.0, 0.0, 0.0)), dtype=np.float32)
+    small_normals = normals[::by, ::by][:h, :w]
+    square_on = (small_normals @ -forward) > WALL_SQUARE
+    turned_right = (small_normals @ rightward) > 0.0
+    del small_normals
     del depths, normals, seen, backdrop, lot, standing, surfaces
     # The marks that say what a white ground is made of (a lawn's blades, soil's dots), as far as texture goes.
     marks, mark_info, laid = ground_marks(plan, built, out_dir, distance, line_info["foregroundM"])
@@ -1219,17 +1233,27 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
         tone[tufted, 3] = 1.0
         leaf_info = {"tufts": len(values), "white": sum(v["leaf"] == 0.0 for v in values)}
         if massed.any():
-            masses = shade_masses(white, black | deep, massed)
-            shade_tone = np.maximum(1.0 - shadow_tones[..., 0], LEAF_MASS_TONE)
-            tone[massed, :3] = np.where(masses[massed] == 0, 1.0, np.where(masses[massed] == 2, 0.0, 1.0 - shade_tone[massed]))[:, None]
+            # Black only under the clumps (their faces turned down, out of the light): a pot plant indoors is mostly
+            # in the lamps' shade, and the gaps' black of a tree outdoors would make it one black lump.
+            # The side turned to the lamps white, the rest one tone (LEAF_MASS_TONE), black under the clumps.
+            facing = lit[..., 0] > _srgb(LEAF_MASS_LIT)
+            masses = shade_masses(massed & facing, massed & faces_down & ~facing, massed)
+            tone[massed, :3] = np.where(masses[massed] == 0, 1.0, np.where(masses[massed] == 2, 0.0, 1.0 - LEAF_MASS_TONE))[:, None]
             leaf_info["massed"] = round(float(massed.mean()), 4)
     if sun is not None:
         tone[..., :3] = top_lighter(tone[..., :3], tops & ~shadow & (tone[..., 3] > 0.5))
     if light.get("key") == "interior":
         # A room's ceiling out of the lamps' light is a step over its lit tone (CEILING_STEP), not the walls' shade:
         # the biggest face of a room is no grey lid over it.
-        over = ceiling & toned_shadow & (tone[..., 3] > 0.5)
-        tone[over, :3] = np.minimum(tone[over, :3], np.maximum(lit_tones[over, :3] - CEILING_STEP, 0.0))
+        shown = tone[..., 3] > 0.5
+        over = ceiling & toned_shadow & shown
+        tone[over, :3] = np.maximum(tone[over, :3], np.maximum(lit_tones[over, :3] - CEILING_STEP, 0.0))
+        # Its walls in the lamps' shade, by how they turn to the eye (WALL_SHADE): the wall square on is a third of
+        # its shade, one turned to the right two thirds, one turned to the left all of it. A room whose walls are one
+        # grey reads as no room (r1: "the ceiling and the two walls the same grey: no telling which way they face").
+        walls = upright & toned_shadow & ~ceiling & ~leaves & shown
+        share = np.where(square_on, WALL_SHADE[0], np.where(turned_right, WALL_SHADE[1], WALL_SHADE[2]))[..., None]
+        tone[walls, :3] = (lit_tones[..., :3] + (tone[..., :3] - lit_tones[..., :3]) * share)[walls]
     # The air between the eye and a far thing.
     thin = np.where(far_band, 0.0, air(standing_at, line_info["foregroundM"]))
     tone[..., :3] = 1.0 - (1.0 - tone[..., :3]) * (1.0 - thin[..., None])

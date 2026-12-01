@@ -225,6 +225,35 @@ def test_develop_a_room_with_a_window(tmp_path):
     assert (lines[: h * 3 // 10, :, 3] > 0.1).sum() > w // 2
 
 
+@needs_blender
+def test_a_room_under_its_lamps_is_toned_by_how_its_faces_turn(tmp_path):
+    """Under the room's lamps (r1 of the production check: ceiling and walls one grey, "no telling which way they
+    face"): the ceiling is a step over white, and the walls in the lamps' shade take different steps as they turn to
+    the eye; the lines' foreground is the room's (not a street's 20 m)."""
+    import bpy
+    import numpy as np
+
+    from name_blockout.pipeline import run_blockout
+
+    data = json.loads((ROOT / "examples" / "indoor" / "指示.json").read_text(encoding="utf-8"))
+    data["shots"][0]["look"] = {"setting": "indoor", "timeOfDay": "evening", "light": {"key": "interior"}}
+    (tmp_path / "指示.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    r = run_blockout(tmp_path / "指示.json", preview_dpi=60, log=lambda *_: None, develop=True)[0]
+    check = json.loads(Path(r["check"]).read_text(encoding="utf-8"))
+    light = next(c for c in check["checks"] if c["name"] == "影の向き")
+    assert light["lines"]["foregroundM"] < 10, light["lines"]
+    assert "betaShare" in light["tones"], light["tones"]
+    image = bpy.data.images.load(str(tmp_path / "案" / "panel1" / "1" / "トーン.png"))
+    w, h = image.size
+    tone = np.array(image.pixels[:], dtype=np.float32).reshape(h, w, 4)[::-1]
+    density = np.round(1.0 - tone[..., 0], 2)
+    # The ceiling (the picture's top rows): at most a step over its lit tone.
+    assert np.median(density[: h // 10]) <= 0.15, np.unique(density[: h // 10], return_counts=True)
+    # The walls in shade: more than one step among them.
+    walls = density[h // 4 : h // 2]
+    assert len({v for v in np.unique(walls) if 0.05 <= v <= 0.5 and (walls == v).mean() > 0.03}) >= 2, np.unique(walls, return_counts=True)
+
+
 def _chair_blend(folder: Path) -> None:
     """A 素材 made here: a chair (seat, back, four legs) in a collection 椅子, its front toward −Y."""
     import bpy
