@@ -34,7 +34,8 @@
         "title": { "type": "string" },
         "paperMm": { "$ref": "#/$defs/size" },
         "binding": { "enum": ["right", "left", "scroll"] },
-        "worldBrief": { "description": "世界の設定（場所・建物・物）。", "type": "string" }
+        "worldBrief": { "description": "世界の設定（場所・建物・物）。", "type": "string" },
+        "touch": { "description": "作品全体の漫画のタッチ（どのコマも同じ手で）。", "$ref": "#/$defs/touch" }
       },
       "additionalProperties": false
     },
@@ -55,6 +56,18 @@
   },
   "additionalProperties": false,
   "$defs": {
+    "touch": {
+      "description": "漫画のタッチ。線の太さ（いちばん深い境界の線。いちばん細いペン 0.15 mm は変わらない）、トーンの段階（%）、影をトーンで・ハッチングで・両方で、ハッチングの傾き（度、紙面で右上がりが正）と間隔（mm）。なければ normal・5・tone・45・0.6。",
+      "type": "object",
+      "properties": {
+        "lines": { "enum": ["fine", "normal", "bold"] },
+        "toneStep": { "enum": [5, 10] },
+        "shade": { "enum": ["tone", "hatch", "both"] },
+        "hatchDeg": { "type": "number" },
+        "hatchMm": { "type": "number", "minimum": 0.3, "maximum": 2.0 }
+      },
+      "additionalProperties": false
+    },
     "point": {
       "type": "array",
       "items": { "type": "number" },
@@ -454,6 +467,7 @@
               },
               "additionalProperties": false
             },
+            "touch": { "description": "このコマだけのタッチ（作品全体の touch より優先。項目ごとに）。", "$ref": "#/$defs/touch" },
             "materials": {
               "description": "材質の割り当て（材質のライブラリの名前）。3D の材質と漫画での描き方（線の描き込み・トーン・ベタ）を組で持つ。",
               "type": "array",

@@ -25,6 +25,7 @@ from .shapes import KIND_LABELS as SHAPE_LABELS
 from .shapes import kind_of, shape_of
 from .sizes import usual_size
 from .solve import DEFAULT_FIGURE_M, fit_box, fit_figure, place_box
+from .touch import touch_of
 from .town import beyond, town
 
 PREVIEW_DPI = 150
@@ -458,7 +459,8 @@ def build_develop_plan(data: dict, shot: dict, instruction_path: str | Path | No
     if toward and light.get("sun"):
         light["sun"] = aimed(light["sun"], toward[0], (shot.get("look") or {}).get("north") or DEFAULT_NORTH)
         plan["notes"].append(f"窓の光は{WALL_LABELS[toward[1]]}の壁の窓から")
-    plan["develop"] = {"lighting": light, "materials": materials}
+    touch, touch_assumed = touch_of(shot.get("look"), data.get("work"))
+    plan["develop"] = {"lighting": light, "materials": materials, "touch": touch}
     # The development draws each thing as its 素材 where it has one (the Blockout keeps the boxes).
     plan["detail"] = True
     swapped = [f"{o['label']}（{o['asset']['name']}）" for o in plan["objects"] if o.get("asset")]
@@ -491,7 +493,7 @@ def build_develop_plan(data: dict, shot: dict, instruction_path: str | Path | No
         kinds = "・".join(dict.fromkeys(FAR_LABELS[layer["kind"]] for layer in far_assumed))
         plan["notes"].append(f"遠景が決まっていないので {kinds} を置いた")
         plan["assumptions"].append({"path": "far", "value": far_assumed, "by": "tool", "note": f"遠景が決まっていないので{kinds}"})
-    plan["assumptions"] += ([setting_assumed] if setting_assumed else []) + light_assumed + material_assumed
+    plan["assumptions"] += ([setting_assumed] if setting_assumed else []) + light_assumed + material_assumed + touch_assumed
     passes = ["完成", "線画", "トーン", "影"] + (["遠景"] if "遠景" in plan["render"]["passes"] else [])
     plan["render"]["passes"] = passes
     return plan

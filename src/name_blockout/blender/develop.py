@@ -45,6 +45,7 @@ from ..leafmarks import draw as draw_tufts
 from ..leafmarks import tufts as leaf_tufts
 from ..lines import W_MIN_MM, boundary_lines, tone_floor
 from ..materials import CAST_MOST, DEFAULT, GLASS_MIRROR, GLASS_MIRROR_BASE, LIBRARY, cast_deeper, mirrors, seen
+from ..touch import hatching, tone_steps, touch_of
 from ..town import street_lines
 from .picture import load as _load
 from .picture import save as _save
@@ -917,6 +918,8 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
     layer = bpy.context.view_layer
     out_dir.mkdir(parents=True, exist_ok=True)
     light = plan["develop"]["lighting"]
+    touch = plan["develop"].get("touch") or touch_of(None)[0]
+    hatch_share = 0.0
     w, h = plan["render"]["sizePx"]
     scene.render.resolution_x, scene.render.resolution_y = w, h
     # Under a place, below its lowest surface: on the same plane as a floor of the place the two would shade each
@@ -989,6 +992,7 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
         flat=backdrop,
         ground=lot,
         natural=natural,
+        weight=touch["lineWeight"],
     )
     del natural
     # Where the lines thin out with distance the tones take over: a standing thing there (not the ground or a
@@ -1111,11 +1115,15 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
             road, white_line = (1.0 - getattr(LIBRARY[name], which) for name in ("アスファルト", "白線"))
             tones[street, :3] = (road + (white_line - road) * line[street])[:, None]
 
-    # 3. Put together; at dawn, dusk and night the sky is toned too.
-    tone = np.where(shadow[..., None], shadow_tones, lit_tones)
+    # 3. Put together; at dawn, dusk and night the sky is toned too. (A shadow hatched, look.touch: its tone is
+    # the lit one, the hatching over it; leaves keep their shade's tone.)
+    toned_shadow = shadow
+    if touch["shade"] == "hatch":
+        toned_shadow = shadow & ((clumps[..., 3] > 0.5) & (clumps[..., 2] > 0.5) if clumps is not None else False)
+    tone = np.where(toned_shadow[..., None], shadow_tones, lit_tones)
     deeper = cast_deeper(light) if sun is not None else 0.0
     if deeper:
-        cast = shadow & faces_sun & (tone[..., 3] > 0.5)
+        cast = toned_shadow & faces_sun & (tone[..., 3] > 0.5)
         density = 1.0 - tone[cast, :3]
         tone[cast, :3] = 1.0 - np.where(density >= CAST_MOST, density, np.minimum(density + deeper, CAST_MOST))
     leaves = np.zeros(tone.shape[:2], dtype=bool)
@@ -1209,7 +1217,7 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
         weight = blur(far_leaves.astype(np.float32), LEAF_MASS_PX)
         masses = blur(np.where(far_leaves, dens, 0.0), LEAF_MASS_PX) / np.maximum(weight, 1e-3)
         tone[far_leaves, :3] = (1.0 - masses[far_leaves] * LEAF_FAR_LIGHTER)[:, None]
-    finished, finish_info = finish_tones(1.0 - tone[..., 0], tone[..., 3] > 0.5, keep_marks)
+    finished, finish_info = finish_tones(1.0 - tone[..., 0], tone[..., 3] > 0.5, keep_marks, tone_steps(touch["toneStep"]))
     tone[..., :3] = (1.0 - finished)[..., None]
     files["トーン"] = _save(out_dir / "トーン.png", tone)
     shade = np.zeros((h, w, 4), dtype=np.float32)
@@ -1226,6 +1234,14 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
         # No line through a tuft of leaves (where it reaches over what stands behind its crown).
         lines[tufted, 3] = 0.0
         black[grow(tufted, LEAF_CLEAR_PX) if tufted.any() else tufted, 3] = 0.0
+        if touch["shade"] in ("hatch", "both"):
+            # The shadows hatched in the finest pen (not leaves: told by their shade's tone; not the far band; not a
+            # ベタ, where a stroke would come out white), ending where the texture lines end.
+            where = shadow & ~leaves & ~far_band & (tone[..., 3] > 0.5) & (tone[..., 0] >= BETA_SHOWN * 2)
+            hatch = hatching((h, w), dpi / 25.4, touch["hatchDeg"], touch["hatchMm"])
+            hatch *= where * texture_reach(distance, line_info["foregroundM"])
+            black[..., 3] = np.maximum(black[..., 3], hatch)
+            hatch_share = float((hatch > 0.5).mean())
         lines = _over(black, lines)
         _save(files["線画"], lines)
     finished_picture = _over(white_on_beta(lines, tone, reach), _over(tone, white))
@@ -1235,6 +1251,7 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
     check = shadow_check(plan, built, shadow, lit, sun)
     check["lines"] = line_info
     check["tones"] = finish_info
+    check["touch"] = {k: touch[k] for k in ("lines", "toneStep", "shade", "hatchDeg", "hatchMm")} | {"hatchShare": round(hatch_share, 4)}
     check["drawnShare"] = round(drawn_share, 4)
     if mark_info:
         check["groundMarks"] = mark_info

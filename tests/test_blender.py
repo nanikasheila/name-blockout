@@ -812,6 +812,54 @@ def test_develop_from_above_roof_white_windows_dark_lines_black(tmp_path):
 
 
 @needs_blender
+def test_develop_with_the_shadows_hatched(tmp_path):
+    """look.touch: the shadows hatched in the finest pen at 45° (their own tone kept under the strokes, not a deeper
+    one), tones in 10 % steps, bold lines; the check says the touch it was drawn in."""
+    import numpy as np
+
+    from name_blockout.blender.picture import load
+    from name_blockout.camera import fit_camera
+    from name_blockout.pipeline import run_blockout
+
+    _lot_from_above(tmp_path / "素材")
+    data = json.loads((ROOT / "examples" / "develop" / "指示.json").read_text(encoding="utf-8"))
+    data["folders"] = {"assets": "素材"}
+    shot = data["shots"][0]
+    shot["objects"], shot["figures"] = [], []
+    shot["frame"] = {"boxMm": [17, 17, 110, 77], "dpi": 150, "shapeMm": [[20, 20], [107, 20], [107, 74], [20, 74]]}
+    shot["ruler"] = {"points": 2, "horizonMm": [[20, -23], [107, -23]], "vanishingMm": [[150, -23], [-40, -23]]}
+    shot["camera"] = {"heightM": 15.0, "positionM": [-20, -22, 15.0], "lensMm": 37}
+    shot["place"] = {"asset": "家"}
+    shot["look"]["materials"] = []
+    shot["look"]["touch"] = {"shade": "hatch", "toneStep": 10, "lines": "bold"}
+    shot["look"]["timeOfDay"] = "morning"  # the house's shadow falls to the west, on the lawn the camera sees
+    (tmp_path / "指示.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    r = run_blockout(tmp_path / "指示.json", log=lambda *_: None, develop=True)[0]
+    check = json.loads((tmp_path / "blockout" / "panel1" / r["take"] / "check.json").read_text(encoding="utf-8"))
+    said = next(c["touch"] for c in check["checks"] if "touch" in c)
+    assert (said["shade"], said["toneStep"], said["lines"], said["hatchDeg"]) == ("hatch", 10, "bold", 45.0)
+    assert said["hatchShare"] > 0.005, said
+    takes = tmp_path / "案" / "panel1" / r["take"]
+    tone, lines, shade = (load(takes / f"{n}.png") for n in ("トーン", "線画", "影"))
+    # Tones in 10 % steps.
+    assert {round(float(v), 2) for v in 1.0 - tone[tone[..., 3] > 0.5][:, 0]} <= {round(i / 10, 2) for i in range(11)}
+    # The lawn in the house's shadow: its lit tone (芝 0.25), hatched over (a quarter of it inked or so, with the
+    # lawn's blades).
+    camera = fit_camera(shot)
+
+    def at(point):
+        x, y = camera.project(point)
+        return round(y * 2), round(x * 2)
+
+    shaded = [at((float(x), float(y), 0.0)) for x in range(-14, -4) for y in range(-2, 12)]
+    shaded = [(y, x) for y, x in shaded if 0 <= y < tone.shape[0] and 0 <= x < tone.shape[1] and shade[y, x, 3] > 0.1]
+    assert len(shaded) > 5, len(shaded)
+    assert np.median([tone[y, x, 0] for y, x in shaded]) > 0.7, [tone[p][0] for p in shaded]
+    inked = np.mean([lines[max(0, y - 8) : y + 9, max(0, x - 8) : x + 9, 3].mean() for y, x in shaded])
+    assert 0.12 < inked < 0.6, inked
+
+
+@needs_blender
 def test_develop_a_town_round_the_place_and_a_tree_by_its_shade(tmp_path):
     """Looking down on a house whose lot ends inside the picture, with `surroundings: town`: houses stand beyond the
     lot (none on it, none before the house), toned and lined as built things; the place's tree (on the lawn before the house) has no outline of

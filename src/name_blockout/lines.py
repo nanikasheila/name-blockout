@@ -225,10 +225,10 @@ def fold_mm() -> float:
     return W_MAX_MM * FOLD_DEPTH**GAMMA
 
 
-def widths(depth: np.ndarray, px_per_mm: float) -> np.ndarray:
+def widths(depth: np.ndarray, px_per_mm: float, weight: float = 1.0) -> np.ndarray:
     """Each boundary pixel's line width in pixels (0: no line): as its depth asks, no thinner than the finest, and
-    none where the depth asks for under W_DROP_MM."""
-    mm = W_MAX_MM * np.power(depth, GAMMA, dtype=np.float32)
+    none where the depth asks for under W_DROP_MM; `weight`: the touch's (touch.py), on the deepest line."""
+    mm = W_MAX_MM * weight * np.power(depth, GAMMA, dtype=np.float32)
     return np.where(mm >= W_DROP_MM, np.maximum(mm, W_MIN_MM) * px_per_mm, 0.0).astype(np.float32)
 
 
@@ -335,6 +335,7 @@ def boundary_lines(
     flat: np.ndarray | None = None,
     ground: np.ndarray | None = None,
     natural: np.ndarray | None = None,
+    weight: float = 1.0,
 ) -> tuple[np.ndarray, dict]:
     """The lines' ink (0–1) at the picture's size, from passes drawn `by` times as large; and what was measured
     (the foreground distance, the deepest boundaries' distance, the share of the picture inked and the lines'
@@ -351,7 +352,7 @@ def boundary_lines(
     if flat is not None:
         depth[flat] = 0.0
     depth[z > NO_LINE_M] = 0.0
-    width = widths(depth, px_per_mm * by)
+    width = widths(depth, px_per_mm * by, weight)
     width = no_wider_than_the_thing(width, z, thing, W_MIN_MM * px_per_mm * by)
     width[fragments(width > 0, int(round(FRAGMENT_MM * px_per_mm * by)))] = 0.0
     drawn = stroke(width)
