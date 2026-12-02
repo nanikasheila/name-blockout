@@ -12,7 +12,7 @@ from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
 from .. import locate as L
-from ..camera import CameraError, aim_ruler, fit_camera
+from ..camera import CameraError, aim_down, aim_ruler, fit_camera
 from ..instruction import frame_of
 from ..people import people_of
 
@@ -138,6 +138,20 @@ def things_middle(meshes) -> tuple[float, float, float]:
         pts = [(o.matrix_world @ Vector(c))[:] for o in meshes for c in o.bound_box]
     p = np.array(pts, dtype=float)
     return tuple(float(v) for v in (p.min(axis=0) + p.max(axis=0)) / 2)
+
+
+def things_extent(meshes) -> tuple[tuple[float, float, float], float, float]:
+    """A place's things (its grounds left out): their middle, how far they reach from it across, and their top (m)."""
+    pts = []
+    for o in meshes:
+        if o.type == "MESH" and not o.hide_render and not o.get("nb_ground"):
+            pts += [(o.matrix_world @ Vector(c))[:] for c in o.bound_box]
+    if not pts:
+        pts = [(o.matrix_world @ Vector(c))[:] for o in meshes for c in o.bound_box]
+    p = np.array(pts, dtype=float)
+    middle = (p.min(axis=0) + p.max(axis=0)) / 2
+    reach = float(np.hypot(*(p.max(axis=0) - p.min(axis=0))[:2]) / 2)
+    return tuple(float(v) for v in middle), reach, float(p[:, 2].max())
 
 
 def _cameras(shot: dict):
@@ -346,7 +360,7 @@ def fill_spot(data: dict, shot: dict, instruction_path) -> tuple[dict, dict | No
     no_ruler = not (shot.get("ruler") or {}).get("horizonMm")
     if not place.get("asset") or (cam_cfg.get("positionM") and look.get("setting") and cam_cfg.get("keep")):
         return shot, None
-    if no_ruler and not cam_cfg.get("positionM"):
+    if no_ruler and not cam_cfg.get("positionM") and not cam_cfg.get("heightM"):
         return shot, None
     if not no_ruler:
         try:
@@ -363,6 +377,23 @@ def fill_spot(data: dict, shot: dict, instruction_path) -> tuple[dict, dict | No
     bscene.reset()
     coll = bscene.add_place(_place_entry(asset, assets_dir, place))
     meshes = [o for o in coll.all_objects if o.type == "MESH"]
+    if no_ruler and not cam_cfg.get("positionM"):
+        # No ruler, no spot, only a height: above the place's things, it looks down on the place; else as it was.
+        middle, reach, top = things_extent(meshes)
+        if float(cam_cfg["heightM"]) <= top:
+            bscene.reset()
+            return shot, None
+        eye, aimed, words = aim_down(frame_of(shot["frame"]), middle, reach, float(cam_cfg["heightM"]), cam_cfg.get("lensMm"))
+        out = copy.deepcopy(shot)
+        out["ruler"] = aimed["ruler"]
+        out["camera"]["positionM"] = eye
+        out.setdefault("place", {})["axes"] = aimed["axes"]
+        assumptions = out.setdefault("requirement", {}).setdefault("assumptions", [])
+        assumptions.append({"path": "ruler", "value": aimed["ruler"], "by": "tool", "note": words[0]})
+        assumptions.append({"path": "camera.positionM", "value": eye, "by": "tool", "note": words[0]})
+        _settle_setting(out, Place(meshes), Vector(eye))
+        bscene.reset()
+        return out, {"words": words[0]}
     if no_ruler:
         # No ruler, a spot given: the camera looks at the place (its things' middle), as the tool's assumption.
         out = copy.deepcopy(shot)

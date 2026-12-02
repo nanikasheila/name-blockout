@@ -174,6 +174,23 @@ def test_the_camera_finds_its_spot_in_the_place(tmp_path):
     said = {**shot, "camera": {"positionM": [3, 3, 1.5]}, "look": {"setting": "outdoor"}}
     assert fill_spot(data, said, tmp_path / "指示.json") == (said, None)
 
+    # No ruler, no spot, only a height over the roof (r6: 「上から見ると…」 at 229 m looked level at the sky): it
+    # looks down on the place, the place in the picture's middle, a three-point ruler as the tool's guess.
+    from name_blockout.camera import fit_camera
+
+    high = {k: v for k, v in shot.items() if k != "ruler"}
+    high["camera"] = {"heightM": 40.0}
+    out, found = fill_spot(data, high, tmp_path / "指示.json")
+    assert out["ruler"]["points"] == 3 and out["camera"]["positionM"][2] == 40.0 and out["place"]["axes"] == ["+X", "+Y"]
+    cam = fit_camera(out)
+    assert cam.mode == "tilt" and 20.0 < cam.tilt_deg <= 65.0
+    ex, ey, ez = out["camera"]["positionM"]
+    assert ex < 0 and ey < 0  # from the side the things face (−Y), turned between the axes
+    assert "見下ろす" in found["words"] and "ruler" in [a["path"] for a in out["requirement"]["assumptions"]]
+    # …but a height under the roof (3.1 m) is not one to look down from: as it was.
+    low = {**high, "camera": {"heightM": 1.5}}
+    assert fill_spot(data, low, tmp_path / "指示.json") == (low, None)
+
 
 def test_a_shot_without_a_place_takes_its_scenes():
     scene = {"scene": {"title": "叔母の家から出発"}}

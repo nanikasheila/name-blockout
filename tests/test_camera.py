@@ -7,7 +7,7 @@ import random
 import pytest
 from conftest import shot_from_camera, true_camera
 
-from name_blockout.camera import CameraError, aim_ruler, fit_camera, hint_differences
+from name_blockout.camera import CameraError, aim_down, aim_ruler, fit_camera, hint_differences
 from name_blockout.instruction import frame_of
 
 BOX = (10.0, 20.0, 210.0, 120.0)
@@ -175,3 +175,22 @@ def test_a_camera_without_a_ruler_is_aimed_at_the_place():
         assert abs(cam.tilt_deg) < 1e-6 and words
     with pytest.raises(CameraError):
         aim_ruler(f, (0, 0, 50), (0, 0, 0))
+
+
+def test_a_camera_above_a_place_looks_down_on_it():
+    f = frame_of({"boxMm": [0, 0, 297, 86.8], "dpi": 100})
+    target = (10.0, 20.0, 30.0)
+    eye, aimed, words = aim_down(f, target, 200.0, 229.0)
+    cam = fit_camera({"frame": {"boxMm": [0, 0, 297, 86.8], "dpi": 100}, "ruler": aimed["ruler"]})
+    assert cam.mode == "tilt" and abs(cam.heading_deg - 45.0) < 1e-6
+    pitch = math.degrees(math.atan2(eye[2] - target[2], math.hypot(target[0] - eye[0], target[1] - eye[1])))
+    assert abs(cam.tilt_deg - pitch) < 0.01
+    # The place's middle in the picture's middle (the camera stands at its own origin, its height up).
+    rel = (target[0] - eye[0], target[1] - eye[1], target[2] - eye[2] + cam.position[2])
+    x, y = cam.project(rel)
+    assert abs(x - f.width / 2) < 0.5 and abs(y - f.height / 2) < 0.5
+    # Never steeper than AIM_DOWN_MOST_DEG, and never from under the place.
+    eye, _, _ = aim_down(f, target, 5.0, 2000.0)
+    assert math.degrees(math.atan2(eye[2] - target[2], math.hypot(target[0] - eye[0], target[1] - eye[1]))) <= 65.0 + 1e-6
+    with pytest.raises(CameraError):
+        aim_down(f, target, 50.0, 10.0)
