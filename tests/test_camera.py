@@ -194,3 +194,15 @@ def test_a_camera_above_a_place_looks_down_on_it():
     assert math.degrees(math.atan2(eye[2] - target[2], math.hypot(target[0] - eye[0], target[1] - eye[1]))) <= 65.0 + 1e-6
     with pytest.raises(CameraError):
         aim_down(f, target, 50.0, 10.0)
+
+
+@pytest.mark.parametrize("tilt", [0.0, 25.0, -10.0])
+def test_the_eye_height_a_person_drawn_says_at_any_tilt(tilt):
+    # r7: a looking-down panel's person said nothing of the eye's height (only a level camera did).
+    from name_blockout.solve import camera_height_from_figure
+
+    cam = true_camera(1000, 800, 900.0, 30.0, tilt, 0.0, (500.0, 400.0), position=(0.0, 0.0, 2.7))
+    feet_at = (4.0, 3.0, 0.0)
+    feet, head = cam.project(feet_at), cam.project((4.0, 3.0, 1.6))
+    box = (feet[0] - 40, head[1], feet[0] + 40, feet[1])
+    assert camera_height_from_figure(cam, box, 1.6) == pytest.approx(2.7, abs=0.03)
