@@ -7,7 +7,7 @@ from name_blockout.lines import W_MAX_MM, W_MIN_MM, widths
 
 def test_touch_in_numbers_with_defaults():
     t, assumed = T.touch_of(None)
-    assert (t["lines"], t["toneStep"], t["shade"], t["lineWeight"]) == ("normal", 5, "tone", 1.0) and assumed == []
+    assert (t["lines"], t["toneStep"], t["shade"], t["lineWeight"]) == ("normal", 5, "both", 1.0) and assumed == []
     t, assumed = T.touch_of({"touch": {"lines": "bold", "shade": "hatch", "hatchMm": 9}})
     assert t["lineWeight"] == 1.4 and t["shade"] == "hatch" and t["hatchMm"] == 2.0
     paths = [a["path"] for a in assumed]

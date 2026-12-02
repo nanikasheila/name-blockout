@@ -50,6 +50,7 @@ KINDS: dict[str, tuple[str, ...]] = {
     "wall": ("塀", "ブロック塀"),
     "pole": ("電柱", "街灯", "電灯", "ポール"),
     "bush": ("低木", "植え込み", "茂み", "植栽"),
+    "plant": ("植木", "鉢植え", "観葉植物", "盆栽", "プランター"),
     "tree": ("木", "樹", "大木", "街路樹"),
     "door": ("ドア", "扉"),
     "tv": ("テレビ", "モニター"),
@@ -75,6 +76,7 @@ KIND_LABELS = {
     "wall": "塀",
     "pole": "電柱",
     "bush": "低木",
+    "plant": "植木",
     "tree": "木",
     "door": "ドア",
     "tv": "テレビ",
@@ -719,6 +721,16 @@ def bush(w, d, h, rnd) -> list[Part]:
     return parts
 
 
+def plant(w, d, h, rnd) -> list[Part]:
+    """A potted plant: a pot (a third of its height) with a shrub's leaves standing in it."""
+    pot = min(h * 0.33, max(w, d) * 0.8)
+    parts = [{**_box("鉢", (0, 0, pot / 2), (w * 0.55, d * 0.55, pot), "コンクリート"), "shape": "cylinder", "taper": 1.2}]
+    for part in bush(w, d, h - pot * 0.8, rnd):
+        c = part["c"]
+        parts.append({**part, "c": [c[0], c[1], round(c[2] + pot * 0.8, 4)]})
+    return parts
+
+
 def _leaves(c, s, rnd) -> Part:
     """A cluster of leaves: a lumpy ball (its corners pushed in or out, seeded)."""
     return {**_box("葉", c, s, "草"), "shape": "sphere", "lumpy": round(rnd.uniform(0.08, 0.16), 3), "seed": rnd.randrange(1 << 16)}
@@ -786,6 +798,7 @@ BUILDERS = {
     "wall": wall,
     "pole": pole,
     "bush": bush,
+    "plant": plant,
     "tree": tree,
     "door": door,
     "tv": tv,

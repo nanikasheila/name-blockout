@@ -514,7 +514,32 @@ def parser() -> argparse.ArgumentParser:
     m = sub.add_parser("materials", help="材質のライブラリ（3D と漫画での描き方の組）")
     m.add_argument("--json", action="store_true")
     m.set_defaults(func=cmd_materials)
+    k = sub.add_parser("kit", help="キット: 落とした CC0 の物（机・椅子・車…）のフォルダーに 素材.json を書く")
+    k.add_argument("folder", help="キットのフォルダー（指示書の folders.kit か環境変数 NAME_BLOCKOUT_KIT で使う）")
+    k.add_argument("--json", action="store_true")
+    k.set_defaults(func=cmd_kit)
     return p
+
+
+def cmd_kit(a) -> int:
+    from .kit import index_kit
+    from .shapes import KIND_LABELS
+
+    if not Path(a.folder).is_dir():
+        print(f"フォルダーがありません: {a.folder}", file=sys.stderr)
+        return 1
+    entries, missing = index_kit(a.folder)
+    if a.json:
+        _print({"assets": entries, "kindsWithout": missing}, True)
+        return 0
+    by_kind: dict[str, int] = {}
+    for e in entries:
+        for kind in e["kinds"]:
+            by_kind[kind] = by_kind.get(kind, 0) + 1
+    print(f"素材.json に {len(entries)} 件: " + "・".join(f"{KIND_LABELS.get(k, k)} {n}" for k, n in by_kind.items()))
+    if missing:
+        print("キットのない物（道具の形のまま）: " + "・".join(KIND_LABELS.get(k, k) for k in missing))
+    return 0 if entries else 1
 
 
 def cmd_materials(a) -> int:

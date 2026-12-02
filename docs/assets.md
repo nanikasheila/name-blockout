@@ -23,6 +23,23 @@ Blockout を速くし、開発（本番）で詳しくするための素材は�
 
 使わないもの: 非商用（NC）・改変禁止（ND）・ライセンスの書かれていない配布物・利用規約で競合ツールの参考を禁じているサービス。継承（SA）は既定では使いません（使うと決めたら `allowLicenses` に足す）。
 
+## キット（道具が使う CC0 の物）
+
+作品の素材がない物（ネームの言葉が「机」「椅子」「バン」などの、道具が種類を知っている物）は、キットの物を道具の形の代わりに置きます（開発のとき）。物の箱にいちばん形が合う物を選び（詳しい物を少しひいきする）、同じ形が並ぶときは物ごとに入れ替えます。作品の素材にその種類の物があれば（`逃亡用バン` は バン）、そちらが先です。
+
+キットの物はリポジトリに入れません。下の出どころから自分で落としたフォルダーで `name-blockout kit <フォルダー>` を動かすと、見つかった物の 素材.json（種類・ライセンス・出どころ・作者・向き・寸法）ができます。指示書の `folders.kit`（なければ環境変数 `NAME_BLOCKOUT_KIT`）でそのフォルダーを指します。表は `src/name_blockout/kit.py` の `KIT`。
+
+| 出どころ | ライセンス（確かめた所） | 物 | 版・日付 |
+| --- | --- | --- | --- |
+| [Poly Haven](https://polyhaven.com/models)（1k の .blend） | CC0（https://polyhaven.com/license 。クレジット不要。API で落とす機能を道具に入れるなら「Powered by Poly Haven」の表示が要る） | 机 metal_office_desk（Ulan Cabanilla）・SchoolDesk_01・WoodenTable_01・SchoolChair_01（Ethan Place）・steel_frame_shelves_01・potted_plant_04（James Ray Cock） | 2026-12-02 に落とした files_hash: 687c6d374d・6de377a9a6・acee43a646・f78668ddf3・07b34991c0・c71ad499bc |
+| [Kenney Furniture Kit](https://kenney.nl/assets/furniture-kit) | CC0（ページの表示と zip の License.txt） | 椅子・机・ソファ・ベッド・本棚・冷蔵庫・テレビ・植木・ベンチ・カウンター（GLB） | v2.0（2018-10-20） |
+| [Kenney Car Kit](https://kenney.nl/assets/car-kit) | CC0（同上） | バン・乗用車・トラック（GLB。長さを X に回して使う） | v3.1（2026-04-02） |
+| [Kenney Building Kit](https://kenney.nl/assets/building-kit) | CC0（同上） | 壁・窓・扉の部品（まだ使っていない） | v1.0（2024-06-19） |
+
+使わないもの（2026-12-02）:
+- **Quaternius**: パックの頁と License.txt は CC0 だが、サイト全体のライセンス頁（https://quaternius.com/license.html）が 2026-08-28 から Quaternius Asset License v1.0（素材そのものの再配布は不可、権利は Quaternius に残る、どこで入手してもこれが効く）。CC0 と言い切れないので作者の決定で見送り。
+- Poly Haven の potted_plant_01・02、shrub_01・02: 葉が透明の絵で切り抜いた板。今の道具のトーンは透明を持たないので、葉が四角い板に出る。透明を持てるようになるまで使わない（落としてはある）。
+
 ## 素材.json の例
 
 ```json

@@ -73,8 +73,10 @@ KEEP_ENV = "NAME_BLOCKOUT_KEEP"
 #: ground's (the light's ground, a place's lot or lawn: no line where it ends against the sky far off).
 BACKDROP_INDEX = 1
 GROUND_INDEX = 2
-#: …and natural things' (trees, bushes: told by their shade, no outline of their own).
+#: …and natural things' (trees, bushes: told by their shade, no outline of their own), and the tool's room's (its
+#: walls in shade keep their tone alone: no hatching).
 NATURAL_INDEX = 3
+ROOM_INDEX = 4
 #: Under this share of the light a white face gets facing the sun, a pixel is in shadow.
 SHADOW_SHARE = 0.12
 SHADOW_RGBA = (0.25, 0.25, 0.3, 0.55)
@@ -111,6 +113,9 @@ TOP_KEEPS = 0.5
 #: The texture lines (a floor's joints, a wall's boards) are drawn up to this many foregrounds off, ending within
 #: TEXTURE_END of that distance: farther off they would close up into a grey.
 TEXTURE_REACH = 4.0
+#: The shadows are hatched as far as this many foregrounds off: the near shadows (touch "both", the author's
+#: default; beyond, their tone alone).
+HATCH_REACH = 1.5
 TEXTURE_END = 0.1
 #: Under the ceiling's light, a place's faces this high above the floor under the camera (m) are the ceiling (and
 #: what is over it): they let the light through.
@@ -931,6 +936,16 @@ def _set_materials(built: dict, plan: dict, which: str, ground, foreground: floa
             made = LIBRARY.get(obj.get("nb_material", ""))
             if own is None and made is not None:
                 own = flat(f"dev_lib_{made.name}_{which}", made.as_dict())
+            guessed = list(obj.get("nb_thing_materials") or [])
+            if own is None and any(g != DEFAULT for g in guessed):
+                # A 素材's (a kit's) model: each slot as the library material its names say, the rest the thing's.
+                if not obj.material_slots:
+                    obj.data.materials.append(None)
+                for i, slot in enumerate(obj.material_slots):
+                    g = guessed[min(i, len(guessed) - 1)]
+                    slot.link = "OBJECT"
+                    slot.material = mat if g == DEFAULT else flat(f"dev_lib_{g}_{which}", LIBRARY[g].as_dict())
+                continue
             obj.data.materials.clear()
             obj.data.materials.append(own or mat)
     # A place's meshes: each material slot as the library material its names suggest (or the author's, by name).
@@ -1003,6 +1018,8 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
     setup(plan)
     tone_far()
     ground.pass_index = GROUND_INDEX
+    for obj in built.get("room") or []:
+        obj.pass_index = ROOM_INDEX
     for obj in [*place, *(built.get("surroundings") or [])]:
         if obj.get("nb_ground") or obj.get("nb_street"):
             obj.pass_index = GROUND_INDEX
@@ -1090,6 +1107,8 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
     faces_down = (normals[..., 2] < LEAF_UNDER)[::by, ::by][:h, :w].copy()
     # A room's ceiling (faces turned down, over the eye), and how the walls turn to the eye (for their shade's steps).
     ceiling = (normals[..., 2] < -UP_NORMAL)[::by, ::by][:h, :w].copy()
+    # The tool's room's walls (not its floor: what falls on it is hatched as any near shadow).
+    room_walls = (seen & (np.abs(depths[..., 2] - ROOM_INDEX) < 0.5) & (normals[..., 2] < UP_NORMAL))[::by, ::by][:h, :w].copy()
     turn = scene.camera.matrix_world.to_3x3()
     forward = np.array(turn @ Vector((0.0, 0.0, -1.0)), dtype=np.float32)
     rightward = np.array(turn @ Vector((1.0, 0.0, 0.0)), dtype=np.float32)
@@ -1410,8 +1429,12 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
             # The shadows hatched in the finest pen (not leaves: told by their shade's tone; not the far band; not a
             # ベタ, where a stroke would come out white), ending where the texture lines end.
             where = shadow & ~leaves & ~far_band & (tone[..., 3] > 0.5) & (tone[..., 0] >= BETA_SHOWN * 2)
+            if touch["shade"] == "both":
+                # Over a tone, the hatching is for the things' shadows and what they cast: a ceiling, a room's
+                # walls in shade keep their tone alone (2026-12-02: a ceiling hatched all over drowned the room).
+                where &= ~ceiling & ~room_walls
             hatch = hatching((h, w), dpi / 25.4, touch["hatchDeg"], touch["hatchMm"])
-            hatch *= where * texture_reach(distance, line_info["foregroundM"])
+            hatch *= where * hatch_reach(distance, line_info["foregroundM"], touch["shade"])
             black[..., 3] = np.maximum(black[..., 3], hatch)
             hatch_share = float((hatch > 0.5).mean())
         lines = _over(black, lines)
@@ -1893,6 +1916,14 @@ def texture_reach(distance: np.ndarray, foreground: float) -> np.ndarray:
     the foreground (r5: a tower 400–830 m off, the nearest thing in its panel, had all its 26 floors lined)."""
     reach = min(TEXTURE_REACH * foreground, FAR_M / (1.0 + TEXTURE_END))
     return np.clip((reach * (1.0 + TEXTURE_END) - distance) / (reach * TEXTURE_END), 0.0, 1.0).astype(np.float32)
+
+
+def hatch_reach(distance: np.ndarray, foreground: float, shade: str) -> np.ndarray:
+    """How much of the hatching is kept at each pixel's distance (m): with "hatch", as far as the texture lines; with
+    "both" (the author's default, 2026-12-02), the near shadows only, HATCH_REACH foregrounds off (farther, the
+    shadow's tone alone)."""
+    near = HATCH_REACH / TEXTURE_REACH if shade == "both" else 1.0
+    return texture_reach(distance, foreground * near)
 
 
 #: A line's pixel at least this covered is drawn (all black), any less is not.

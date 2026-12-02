@@ -15,6 +15,7 @@ the words of their names (GUESSES), else DEFAULT.
 
 from __future__ import annotations
 
+import re
 from dataclasses import asdict, dataclass
 
 
@@ -213,6 +214,11 @@ PLACE_WORDS = {
     "solar": "ガラス",
     "water": "水",
     "fabric": "布",
+    "carpet": "布",
+    "cushion": "布",
+    "pillow": "布",
+    "dirt": "土",
+    "soil": "土",
     "cloth": "布",
     "sofa": "布",
     "curtain": "布",
@@ -248,9 +254,16 @@ FINE_WORDS = ("solar", "louver", "louvre", "grating", "grille", "mesh", "ソー�
 CELL_WORDS = ("solar", "pv_panel", "photovoltaic", "ソーラー", "太陽光")
 
 
+#: Whole words (between _ . - and spaces) of a made pot: a potted plant's pot is no leaf, whatever "plant" its
+#: name also holds (potted_plant_04_pot).
+POT_WORDS = ("pot", "vase", "planter")
+
+
 def guess_part(*names: str) -> str:
     """A place's part's material from its names (the object's, its material's): the longest word found, else DEFAULT."""
     text = " ".join(n for n in names if n).lower()
+    if names and any(w in POT_WORDS for w in re.split(r"[_.\-\s]+", (names[0] or "").lower())):
+        return "コンクリート"
     found = [w for w in PLACE_WORDS if w in text]
     if found:
         return PLACE_WORDS[max(found, key=len)]

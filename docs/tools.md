@@ -37,14 +37,14 @@ name-blockout に取り入れる候補を、1 件ずつ、ライセンス・今�
 | 出どころ | ライセンス（読んだ所） | 見立て |
 | --- | --- | --- |
 | Poly Haven のモデル | CC0（polyhaven.com/license）。API は別の条件（「Powered by Poly Haven」の表示） | **使う候補（内装・小物・植木）**。家具 85・棚 16・事務 12・植木鉢など。木は面が 700 万〜1,700 万で使わない。写真から作った形なので、入れるときに `lines` と `density.py` で線の多さを確かめる |
-| Quaternius（Ultimate House Interior・Ultimate Nature・Cars） | CC0（各パックのページ） | **使う候補（窓・ドア・内装・木・車）**。簡単な形で線がきれいに出る見込み |
-| Kenney（Furniture Kit・Car Kit 2.0・Building Kit） | CC0（各ページ） | 使う候補（中景・Blockout）。とても簡単な形 |
+| Quaternius（Ultimate House Interior・Ultimate Nature・Cars） | 各パックのページと License.txt は CC0。ただしサイトのライセンス頁が 2026-08-28 から Quaternius Asset License v1.0（再配布不可・どこで入手してもこれが効く） | **使わない**（2026-12-02 作者の決定。CC0 と言い切れない） |
+| Kenney（Furniture Kit 2.0・Car Kit 3.1・Building Kit 1.0） | CC0（各ページと zip の License.txt） | **2026-12-02 から使っている**（キット: 家具・バン・車・トラック）。とても簡単な形 |
 | PLATEAU → plateaukit（MIT）→ Up3date（MIT、Blender 5.0 以上） | データは PDL1.0（CC BY 4.0 と両立）。著作権は自治体。出典の表示が要る | 候補（遠景の日本の家並み）。屋根と壁が分かれて読める見込み |
 | BagaPie | コードは GPL-3.0-or-later。販売ページは「ノードは共有不可」、extensions の決まりは「同梱の素材は CC0」で食い違う | 試すだけ。厳しい方（ノードを共有しない・リポジトリに入れない）で扱う |
 | BlenderKit（Blendkit） | 規約 7.7 で自動の台本を禁止 | 台本では使わない（作者が手で CC0 の物を選ぶなら可） |
 | BuildingNodes・Biome-Reader など | ライセンスの記載なし | 使わない |
 
-このコンテナからは Poly Haven などに届きません（ネットの許可がない）。落とすのは作者の PC で、作者の「OK」のあとにします。
+このコンテナからは Poly Haven などに届きません（ネットの許可がない）。落とすのは作者の PC で、作者の「OK」のあとにします（2026-12-02「CC0 の 3 か所だけ OK」で Poly Haven 12 件・Kenney 3 キットを落とした）。
 
 name-blockout が作るのは、白黒の線・トーン・ベタの背景です。色つきのテクスチャ、UV、ゲーム用の間引きや書き出しは要りません。効くのは「測れる物を寸法どおりに詳しく作る」「木のように測れない物の形を得る」「建物や部屋を図面から立てる」「描いた絵を別の目で確かめる」の 4 つです。
 

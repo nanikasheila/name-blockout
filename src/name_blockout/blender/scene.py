@@ -19,7 +19,17 @@ from mathutils import Matrix, Vector
 from ..far import BANDS, TONE_LIFT
 from ..groundmarks import KIND_CODES
 from ..lines import W_MIN_MM
-from ..materials import CELL_WORDS, DEFAULT, FINE_WORDS, FOLIAGE, GROUND_AS, NATURAL_WORDS, guess_part, natural_parts
+from ..materials import (
+    CELL_WORDS,
+    DEFAULT,
+    FINE_WORDS,
+    FOLIAGE,
+    GROUND_AS,
+    NATURAL_MATERIALS,
+    NATURAL_WORDS,
+    guess_part,
+    natural_parts,
+)
 from ..town import FOOTING_M as TOWN_FOOTING_M
 from ..town import HEDGE_THICK_M, WALL_THICK_M, beyond, rect, street_lines
 from ..town import STOREY_M as TOWN_STOREY_M
@@ -1099,7 +1109,10 @@ def add_surroundings(made: dict, points, camera_at, grounds=(), level: float = 0
 
 
 def _append(path: Path, wanted: str):
-    """A .blend's collection `wanted` (else all its objects), appended: the objects, cameras and lights left out."""
+    """A .blend's collection `wanted` (else its object `wanted` and what hangs from it, else all its objects), or a
+    glTF/FBX/OBJ file's objects, appended: the objects, cameras and lights left out."""
+    if path.suffix.lower() != ".blend":
+        return _imported(path)
     with bpy.data.libraries.load(str(path), link=False) as (src, dst):
         if wanted in src.collections:
             dst.collections = [wanted]
@@ -1109,8 +1122,39 @@ def _append(path: Path, wanted: str):
     for c in getattr(dst, "collections", []) or []:
         if c is not None:
             objects += list(c.all_objects)
-    objects += [o for o in getattr(dst, "objects", []) or [] if o is not None]
+    loaded = [o for o in getattr(dst, "objects", []) or [] if o is not None]
+    chosen = next((o for o in loaded if o.name == wanted), None)
+    if chosen is not None:
+        loaded = [chosen, *chosen.children_recursive]
+    objects += loaded
     return [o for o in dict.fromkeys(objects) if o.type not in ("CAMERA", "LIGHT")]
+
+
+#: The files a thing's 素材 may be besides a .blend, and how each is read.
+IMPORTERS = {
+    ".glb": lambda p: bpy.ops.import_scene.gltf(filepath=p),
+    ".gltf": lambda p: bpy.ops.import_scene.gltf(filepath=p),
+    ".fbx": lambda p: bpy.ops.import_scene.fbx(filepath=p),
+    ".obj": lambda p: bpy.ops.wm.obj_import(filepath=p),
+}
+
+
+def _imported(path: Path):
+    """A glTF/FBX/OBJ file's objects, read in and taken out of the collections the importer put them in."""
+    read = IMPORTERS.get(path.suffix.lower())
+    if read is None:
+        return []
+    before = set(bpy.data.objects)
+    read(str(path))
+    objects = [o for o in bpy.data.objects if o not in before]
+    for o in objects:
+        for c in list(o.users_collection):
+            c.objects.unlink(o)
+    keep = [o for o in objects if o.type not in ("CAMERA", "LIGHT")]
+    for o in objects:
+        if o not in keep:
+            bpy.data.objects.remove(o)
+    return keep
 
 
 def add_thing(obj: dict, camera_at, coll):
@@ -1130,6 +1174,9 @@ def add_thing(obj: dict, camera_at, coll):
     for o in meshes:
         ev = o.evaluated_get(depsgraph)
         points += [ev.matrix_world @ Vector(c) for c in ev.bound_box]
+    # (A kit's model turned first to stand as the tool's shapes do: a car's length along X.)
+    own_turn = Matrix.Rotation(math.radians(float(asset.get("turnDeg") or 0.0)), 4, "Z")
+    points = [own_turn @ q for q in points]
     lo = Vector((min(p.x for p in points), min(p.y for p in points), min(p.z for p in points)))
     hi = Vector((max(p.x for p in points), max(p.y for p in points), max(p.z for p in points)))
     size = hi - lo
@@ -1148,14 +1195,23 @@ def add_thing(obj: dict, camera_at, coll):
     k = min(w / max(size.x, 1e-6), d / max(size.y, 1e-6), h / max(size.z, 1e-6))
     holder = bpy.data.objects.new(PREFIX + "thing_" + obj["id"], None)
     coll.objects.link(holder)
-    holder.matrix_world = Matrix.Translation(centre) @ Matrix.Rotation(turn, 4, "Z") @ Matrix.Scale(k, 4) @ Matrix.Translation(-base)
+    holder.matrix_world = (
+        Matrix.Translation(centre) @ Matrix.Rotation(turn, 4, "Z") @ Matrix.Scale(k, 4) @ Matrix.Translation(-base) @ own_turn
+    )
     for o in parts:
         if o.parent is None:
+            # (Where it stood in its file is kept under the holder: a kit's model is often moved off its origin.)
             o.parent = holder
             o.matrix_parent_inverse = Matrix.Identity(4)
     for o in meshes:
         o["nb_label"] = obj["label"]
         o["nb_part"] = o.name
+        # Each material slot as the library material its names say (金属, ガラス, 葉…; none said: the thing's own).
+        names = [m.name if m else "" for m in o.data.materials]
+        o["nb_thing_materials"] = [guess_part(o.name, n) for n in names] or [guess_part(o.name)]
+        if any(g in FOLIAGE for g in o["nb_thing_materials"]):
+            o["nb_natural"] = True
+            o["nb_natural_slots"] = natural_parts(names or [o.name])
     return meshes
 
 
@@ -1233,9 +1289,11 @@ def add_shape(obj: dict, camera_at, coll, material):
                 mark_leaves(piece, dapple=p["sizeM"][2] >= DAPPLE_FROM_M)
         out.append(piece)
     if any(piece.get("nb_foliage") for piece in out):
-        # A tree, a bush: the whole thing (its trunk and boughs too) is a natural thing, told by its shade.
+        # A tree, a bush: the whole thing (its trunk and boughs too) is a natural thing, told by its shade; a
+        # made part of it (a potted plant's pot) keeps its lines.
         for piece in out:
-            piece["nb_natural"] = True
+            if piece.get("nb_material", "草") in NATURAL_MATERIALS:
+                piece["nb_natural"] = True
     return out
 
 

@@ -40,11 +40,12 @@
       "additionalProperties": false
     },
     "folders": {
-      "description": "作業フォルダー（背景のフォルダー。案/ と依頼/ がある）と素材のフォルダー（素材.json がある）。相対ならこのファイルのあるフォルダーから。",
+      "description": "作業フォルダー（背景のフォルダー。案/ と依頼/ がある）と素材のフォルダー（素材.json がある）、キットのフォルダー（name-blockout kit で 素材.json を書いた CC0 の物。なければ環境変数 NAME_BLOCKOUT_KIT）。相対ならこのファイルのあるフォルダーから。",
       "type": "object",
       "properties": {
         "background": { "type": "string" },
-        "assets": { "type": "string" }
+        "assets": { "type": "string" },
+        "kit": { "type": "string" }
       },
       "additionalProperties": false
     },

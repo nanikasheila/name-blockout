@@ -16,6 +16,7 @@ from .far import BAND_LABELS, FAR_M, NEAR_M, band_of, far_layers, level_distance
 from .far import KIND_LABELS as FAR_LABELS
 from .imagesize import image_size
 from .instruction import Frame, frame_of
+from .kit import read_kit
 from .look import DEFAULT_NORTH, aimed, lighting, setting_of
 from .materials import assign
 from .parts import assembly, floating_words
@@ -122,6 +123,7 @@ def build_plan(
 
     assets_dir = folder_of(data, "assets", base)
     assets: list[Asset] = read_assets(assets_dir)[0] if assets_dir else []
+    kit = read_kit(data, base)
     place = shot.get("place") or {}
     place_asset = next((a for a in assets if a.kind == "place" and a.name == place.get("asset")), None) if place.get("asset") else None
     use_place = bool(place_asset and cam_cfg.get("positionM"))
@@ -139,7 +141,6 @@ def build_plan(
         index = 1 if obj.get("axis") == 2 else 0
         axis = vp_axes[index] if index < len(vp_axes) and vp_axes[index] else ("+Y" if index else "+X")
         along = axis[1]
-        asset = object_asset(obj, assets)
         size = obj.get("sizeM")
         placed = fit_box(
             camera, target, size=size, along=along, on_ground=obj.get("onGround", True), prior=None if size else usual_size(obj["label"])
@@ -168,6 +169,8 @@ def build_plan(
                 f"物「{obj['label']}」は {entry['distanceM']:.0f}m 先: カメラの高さを 1m 変えても下見で 1px も動かないので、遠景の層"
                 "（街並み・山並み・全天球の画像）でも足ります"
             )
+        # Its 素材: the one named, the work's own of its kind, else the kit's that best fills its box.
+        asset = object_asset(obj, assets, kit, size=placed.size)
         if asset:
             entry["asset"] = _asset_entry(asset, assets_dir)
             used.append(asset)
@@ -278,8 +281,12 @@ def _corners(placed: dict) -> list[tuple[float, float]]:
 
 
 def _asset_entry(asset: Asset, folder: Path | None) -> dict:
+    folder = Path(asset.folder) if asset.folder else folder
     path = (folder / asset.file) if folder else Path(asset.file)
-    return {"name": asset.name, "kind": asset.kind, "file": str(path), "collection": asset.collection or asset.name}
+    out = {"name": asset.name, "kind": asset.kind, "file": str(path), "collection": asset.collection or asset.name}
+    if asset.turnDeg:
+        out["turnDeg"] = asset.turnDeg
+    return out
 
 
 def _band(camera: Camera, item: dict, centre, notes: list[str], label: str) -> dict:

@@ -62,6 +62,17 @@ class Asset:
     #: Things a place stands without having them in its model ({name, positionM: [x, y(, z)], turnDeg}): a car
     #: parked on its drive, drawn by the tool's own shape where a panel's words name it.
     things: tuple = ()
+    #: A thing's kinds (shapes.KINDS: "chair", "van"…): it stands in for the tool's own shape of a thing of that kind
+    #: that no 素材 is named for (a kit's desk for 机).
+    kinds: tuple = ()
+    #: How far the thing is turned (°, about Z) to stand as the tool's shapes do: its first side across (a car's
+    #: length along X), its front −Y.
+    turnDeg: float = 0.0
+    #: The folder its file is in (素材 or a kit).
+    folder: str | None = None
+    #: A kit's thing's size as turned (m: across, deep, up), and whether it is a detailed model (kit.py).
+    sizeM: tuple = ()
+    detailed: bool = False
 
     @property
     def needs_credit(self) -> bool:
@@ -155,6 +166,11 @@ def read_assets(folder: str | Path, usable_only: bool = True) -> tuple[list[Asse
                 for a in item.get("areas") or []
                 if isinstance(a, dict) and a.get("name") and isinstance(a.get("boxM"), list) and len(a["boxM"]) == 4
             ),
+            kinds=tuple(str(k) for k in item.get("kinds") or [] if isinstance(k, str)),
+            turnDeg=float(item.get("turnDeg") or 0.0),
+            folder=str(folder),
+            sizeM=tuple(float(v) for v in item["sizeM"]) if isinstance(item.get("sizeM"), list) and len(item["sizeM"]) == 3 else (),
+            detailed=bool(item.get("detailed")),
             things=tuple(
                 {
                     "name": str(t["name"]),
@@ -175,8 +191,11 @@ def read_assets(folder: str | Path, usable_only: bool = True) -> tuple[list[Asse
     return out, problems
 
 
-def object_asset(obj: dict, assets: list[Asset]) -> Asset | None:
-    """As bgassets.ts objectAsset: the one named, else the thing named as the label is (or its first word; the longest)."""
+def object_asset(obj: dict, assets: list[Asset], kit: list[Asset] | tuple = (), size=None) -> Asset | None:
+    """As bgassets.ts objectAsset: the one named, else the thing named as the label is (or its first word; the longest).
+    Else, for a thing of a kind the tool knows (shapes.KINDS): the work's own thing of that kind (逃亡用バン for バン),
+    else the kit's whose shape best fills the thing's box `size` (m; a detailed model favoured), the ties shared out
+    by the thing's id (a room's chairs are not all one)."""
     if obj.get("asset"):
         return next((a for a in assets if a.name == obj["asset"].strip()), None)
     label = (obj.get("label") or "").strip()
@@ -184,4 +203,41 @@ def object_asset(obj: dict, assets: list[Asset]) -> Asset | None:
         (a for a in assets if a.kind == "thing" and (label == a.name or label.startswith(a.name + " ") or label.startswith(a.name + "　"))),
         key=lambda a: -len(a.name),
     )
-    return things[0] if things else None
+    if things:
+        return things[0]
+    from .shapes import kind_of
+
+    kind = kind_of(obj)
+    if not kind:
+        return None
+    own = [a for a in assets if a.kind == "thing" and (kind in a.kinds or kind_of({"label": a.name}) == kind)]
+    if own:
+        return own[0]
+    fits = [a for a in kit if a.kind == "thing" and kind in a.kinds]
+    if not fits:
+        return None
+    key = str(obj.get("id") or label)
+    turn = sum(ord(ch) * (i + 1) for i, ch in enumerate(key)) % len(fits)
+    fits = fits[turn:] + fits[:turn]
+    if size is None:
+        return fits[0]
+    return max(fits, key=lambda a: round(fill(a.sizeM, size) * (DETAILED_FAVOUR * true_size(a.sizeM, size) if a.detailed else 1.0), 3))
+
+
+#: A detailed model is chosen over a simple one that fills the box up to this much better (kit.py).
+DETAILED_FAVOUR = 1.25
+
+
+def true_size(model, box) -> float:
+    """How near its own size a detailed model (made to scale, in m) is set down in a box: 1 at its size, ½ at half or
+    twice it (a 2 m office desk shrunk to a 1 m low table is no low table)."""
+    k = min(b / m for b, m in zip(box, model)) if len(model) == 3 and min(model) > 0 else 1.0
+    return min(k, 1.0 / k) if k > 0 else 0.0
+
+
+def fill(model, box) -> float:
+    """How much of a box (w, d, h) a model of size `model` fills, scaled alike on all sides to fit in it."""
+    if len(model) != 3 or min(model) <= 0 or min(box) <= 0:
+        return 0.0
+    k = min(b / m for b, m in zip(box, model))
+    return k**3 * model[0] * model[1] * model[2] / (box[0] * box[1] * box[2])

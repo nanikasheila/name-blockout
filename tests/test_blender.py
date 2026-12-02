@@ -282,6 +282,92 @@ def _chair_blend(folder: Path) -> None:
     )
 
 
+def _kit_chair(folder: Path) -> None:
+    """A kit made here: a chair as a glTF file, its front toward +X (its back rest at −X; turnDeg −90 stands it as
+    the tool's shapes do), its legs of a material named metal, its seat and back rest of one named carpet."""
+    import bpy
+
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    metal, carpet = bpy.data.materials.new("metal"), bpy.data.materials.new("carpet")
+    parts = {
+        "seat": ((0, 0, 0.45), (0.45, 0.45, 0.05), carpet),
+        "back": ((-0.2, 0, 0.75), (0.05, 0.45, 0.55), carpet),
+        **{
+            f"leg{i}": ((x, y, 0.21), (0.04, 0.04, 0.42), metal)
+            for i, (x, y) in enumerate(((-0.2, -0.2), (0.2, -0.2), (-0.2, 0.2), (0.2, 0.2)))
+        },
+    }
+    for name, (centre, size, material) in parts.items():
+        mesh = bpy.data.meshes.new(name)
+        hx, hy, hz = (v / 2 for v in size)
+        verts = [(centre[0] + sx * hx, centre[1] + sy * hy, centre[2] + sz * hz) for sx in (-1, 1) for sy in (-1, 1) for sz in (-1, 1)]
+        mesh.from_pydata(verts, [], [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)])
+        mesh.materials.append(material)
+        bpy.context.scene.collection.objects.link(bpy.data.objects.new(name, mesh))
+    folder.mkdir(parents=True, exist_ok=True)
+    bpy.ops.export_scene.gltf(filepath=str(folder / "chair.glb"), export_format="GLB")
+    (folder / "素材.json").write_text(
+        json.dumps(
+            {
+                "assets": [
+                    {
+                        "name": "kit:chair",
+                        "kind": "thing",
+                        "file": "chair.glb",
+                        "kinds": ["chair"],
+                        "sizeM": [0.45, 0.45, 1.025],
+                        "turnDeg": -90,
+                        "license": "CC0-1.0",
+                        "source": "https://example.org/chair",
+                        "author": "test",
+                    }
+                ]
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+
+@needs_blender
+def test_develop_sets_down_the_kits_model_for_a_thing_of_its_kind(tmp_path):
+    """No 素材 named for the chair: the kit's chair stands in for the tool's shape (a glTF file, turned to stand as
+    the tool's shapes do, its front to the camera, fitted in the box), each of its materials as the library's its
+    name says (metal: 金属; carpet: 布); the credits name it."""
+    import bpy
+    from mathutils import Vector
+
+    from name_blockout.pipeline import run_blockout
+
+    _kit_chair(tmp_path / "kit")
+    data = json.loads((ROOT / "examples" / "indoor" / "指示.json").read_text(encoding="utf-8"))
+    data["folders"] = {"kit": "kit"}
+    shot = data["shots"][0]
+    shot["objects"][1]["label"] = "椅子"
+    shot["objects"][1]["sizeM"] = [0.6, 0.6, 1.0]
+    (tmp_path / "指示.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    r = run_blockout(tmp_path / "指示.json", preview_dpi=60, log=lambda *_: None, develop=True, keep_ng=True)[0]
+    plan = json.loads((tmp_path / "blockout" / "panel1" / r["take"] / "plan.json").read_text(encoding="utf-8"))
+    chair = next(o for o in plan["objects"] if o["id"] == "o2")
+    assert chair["asset"]["name"] == "kit:chair" and chair["asset"]["turnDeg"] == -90
+    credits = json.loads((tmp_path / "blockout" / "panel1" / r["take"] / "credits.json").read_text(encoding="utf-8"))
+    assert any(c.get("name") == "kit:chair" and c.get("license") == "CC0-1.0" for c in credits), credits
+    bpy.ops.wm.open_mainfile(filepath=str(tmp_path / "blockout" / "panel1" / r["take"] / "scene.blend"))
+    holder = bpy.data.objects["NB_thing_o2"]
+    parts = [o for o in holder.children_recursive if o.type == "MESH"]
+    seat = next(o for o in parts if o.name.startswith("seat"))
+    back = next(o for o in parts if o.name.startswith("back"))
+    points = [o.matrix_world @ Vector(c) for o in parts for c in o.bound_box]
+    assert abs(min(p.z for p in points)) < 1e-3 and 0.9 < max(p.z for p in points) <= 1.0 + 1e-3
+    cam = Vector(plan["camera"]["positionM"])
+    seat_c = sum((seat.matrix_world @ Vector(c) for c in seat.bound_box), Vector()) / 8
+    back_c = sum((back.matrix_world @ Vector(c) for c in back.bound_box), Vector()) / 8
+    assert (back_c.xy - cam.xy).length > (seat_c.xy - cam.xy).length
+    leg = next(o for o in parts if o.name.startswith("leg"))
+    assert list(leg["nb_thing_materials"]) == ["金属"] and list(seat["nb_thing_materials"]) == ["布"]
+    assert leg.material_slots[0].material.name.startswith("NB_dev_lib_金属") or "金属" in leg.material_slots[0].material.name
+
+
 @needs_blender
 def test_develop_draws_a_thing_as_its_asset(tmp_path):
     """A thing with a 素材: the Blockout keeps its box, the development puts the 素材 in its place (turned to the
@@ -603,6 +689,19 @@ def test_texture_lines_end_with_distance_and_are_never_paler():
 
 
 @needs_blender
+def test_the_default_hatches_the_near_shadows_only():
+    """touch "both" (the author's default): the shadows HATCH_REACH foregrounds off are hatched, the farther ones
+    keep their tone alone; "hatch" hatches them as far as the texture lines."""
+    import numpy as np
+
+    from name_blockout.blender.develop import HATCH_REACH, TEXTURE_REACH, hatch_reach
+
+    distance = np.array([[1.0, 5.0 * HATCH_REACH, 5.0 * HATCH_REACH * 1.5, 5.0 * TEXTURE_REACH]], dtype=np.float32)
+    assert hatch_reach(distance, 5.0, "both").tolist() == [[1.0, 1.0, 0.0, 0.0]]
+    assert hatch_reach(distance, 5.0, "hatch").tolist() == [[1.0, 1.0, 1.0, 1.0]]
+
+
+@needs_blender
 def test_tops_in_the_light_are_the_lightest():
     """A face looking up in the light is TOP_LIGHTER less dense (a concrete roof's top comes out white); a dark
     tone (a solar panel's cells) and ベタ stay."""
@@ -899,6 +998,16 @@ def test_develop_with_the_shadows_hatched(tmp_path):
     assert np.median([tone[y, x, 0] for y, x in shaded]) > 0.7, [tone[p][0] for p in shaded]
     inked = np.mean([lines[max(0, y - 8) : y + 9, max(0, x - 8) : x + 9, 3].mean() for y, x in shaded])
     assert 0.12 < inked < 0.6, inked
+
+    # No touch said: the author's default, a shadow's tone with the near shadows hatched over it (here all the
+    # shadows are near: hatched as with "hatch").
+    data["shots"][0]["look"].pop("touch")
+    data["shots"][0]["output"] = {}
+    (tmp_path / "指示.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    r = run_blockout(tmp_path / "指示.json", log=lambda *_: None, develop=True, keep_ng=True)[0]
+    check = json.loads((tmp_path / "blockout" / "panel1" / r["take"] / "check.json").read_text(encoding="utf-8"))
+    both = next(c["touch"] for c in check["checks"] if "touch" in c)
+    assert both["shade"] == "both" and 0 < both["hatchShare"] <= said["hatchShare"], (both, said)
 
 
 @needs_blender

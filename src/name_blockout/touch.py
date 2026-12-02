@@ -47,7 +47,9 @@ DEFAULT = {
     "lines": "normal",
     "tones": "screen",
     "toneStep": 5,
-    "shade": "tone",
+    # (The author, 2026-12-02: a shadow is its tone with the near shadows hatched over it, "トーン＋近景の影にハッチ",
+    # after every critic of the finish said "no hatching: a 3DCG's dots".)
+    "shade": "both",
     "hatchDeg": HATCH_DEG,
     "hatchMm": HATCH_MM,
     "dotsLpi": 60,
