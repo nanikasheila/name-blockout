@@ -541,7 +541,7 @@ def _fill(data: dict, shot: dict, asset, meshes, place: dict, cam_cfg: dict, loo
         assumptions = out.setdefault("requirement", {}).setdefault("assumptions", [])
         assumptions.append({"path": "ruler", "value": aimed["ruler"], "by": "tool", "note": words[0]})
         assumptions.append({"path": "camera.positionM", "value": eye, "by": "tool", "note": words[0]})
-        _settle_setting(out, Place(meshes), Vector(eye))
+        _settle_setting(out, Place(meshes), Vector(eye), L.areas_of(asset))
         return out, {"words": words[0]}
     if no_ruler:
         # No ruler, a spot given: the camera looks at the place (its things' middle), as the tool's assumption.
@@ -552,7 +552,7 @@ def _fill(data: dict, shot: dict, asset, meshes, place: dict, cam_cfg: dict, loo
         out.setdefault("requirement", {}).setdefault("assumptions", []).append(
             {"path": "ruler", "value": aimed["ruler"], "by": "tool", "note": words[0]}
         )
-        _settle_setting(out, Place(meshes), Vector(cam_cfg["positionM"]))
+        _settle_setting(out, Place(meshes), Vector(cam_cfg["positionM"]), L.areas_of(asset))
         return out, {"words": words[0]}
     if cam_cfg.get("positionM"):
         # The author's spot: whether it is under a roof (indoors) is told by the place; a spot no one could stand
@@ -574,14 +574,14 @@ def _fill(data: dict, shot: dict, asset, meshes, place: dict, cam_cfg: dict, loo
                     {"path": "camera.positionM", "value": out["camera"]["positionM"], "by": "tool", "note": said}
                 )
         if not look.get("setting"):
-            _settle_setting(out, where, Vector(out["camera"]["positionM"]))
+            _settle_setting(out, where, Vector(out["camera"]["positionM"]), L.areas_of(asset))
         return out, ({"spot": None, "words": said} if said else None)
     found = locate(shot, meshes, L.areas_of(asset))
     if found is None:
         return shot, None
     spot, floor_z, height, height_assumed = found
     out = copy.deepcopy(shot)
-    _settle_setting(out, Place(meshes), Vector(spot.position))
+    _settle_setting(out, Place(meshes), Vector(spot.position), L.areas_of(asset))
     out.setdefault("camera", {})["positionM"] = [round(v, 3) for v in spot.position]
     assumptions = out.setdefault("requirement", {}).setdefault("assumptions", [])
     assumptions.append(
@@ -629,12 +629,16 @@ def indoors(place: Place, at: Vector) -> bool:
     return walls >= INDOOR_WALLS
 
 
-def _settle_setting(shot: dict, place: Place, at: Vector) -> None:
-    """Indoors or out from the place itself, when the author has not said (look.setting, as the tool's assumption)."""
+def _settle_setting(shot: dict, place: Place, at: Vector, areas: list[dict] | None = None) -> None:
+    """Indoors or out from the place itself, when the author has not said (look.setting, as the tool's assumption):
+    under a roof with walls round it, or under a roof in one of the place's named rooms (its note's areas: r6, a
+    director's office with a window wall and a door on two sides came out outdoor, its afternoon sun on the desk)."""
     look = shot.setdefault("look", {})
     if look.get("setting"):
         return
-    value = "indoor" if indoors(place, at) else "outdoor"
+    roofed = place.tree is not None and place.tree.ray_cast(at, UP, INDOOR_ROOF_M)[0] is not None
+    in_room = roofed and any(L.inside(a["boxM"], (at.x, at.y)) for a in areas or [])
+    value = "indoor" if in_room or indoors(place, at) else "outdoor"
     look["setting"] = value
     shot.setdefault("requirement", {}).setdefault("assumptions", []).append(
         {

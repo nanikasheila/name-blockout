@@ -218,7 +218,7 @@ def test_one_grey_over_most_of_the_picture_is_told_apart():
     distance = np.tile(np.arange(10, 0, -1, dtype=np.float32)[:, None], (1, 10))
     res, share = spread_tones(out, shown, lit_flat, distance, steps)
     assert (res[8:] == 0.1).all() and (res[0] == 1.0).all()
-    assert (res[1] == 0.1).all() and (res[7] == 0.3).all()
+    assert (res[1] == 0.1).all() and (res[7] == 0.3).all() and abs((res == 0.3).mean() - ONE_TONE_MOST) < 1e-6
     # (One step at most: the lightened ground is not taken on to the paper, so the lighter grey may then cover more.)
     assert share <= 0.5 + 1e-6
     # Under the limit: as it was.

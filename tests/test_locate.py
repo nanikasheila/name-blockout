@@ -301,3 +301,24 @@ def test_the_thing_the_lines_name_is_set_down_and_the_camera_shows_it(tmp_path):
     set_path(declined, "objects/+van", False)
     out, _ = fill_spot(data, declined, tmp_path / "指示.json")
     assert not any(o["id"] == "named-van" for o in out.get("objects") or [])
+
+
+@needs_blender
+def test_a_room_open_on_three_sides_is_still_indoors(tmp_path):
+    """A room whose window wall and door leave three sides open (no wall met that way): under its ceiling, in a room
+    the place's note names, the camera is indoors (r6: a director's office came out outdoor, the sun on the desk)."""
+    import bpy
+
+    from name_blockout.blender.locate import fill_spot
+
+    _room_blend(tmp_path / "素材")
+    bpy.ops.wm.open_mainfile(filepath=str(tmp_path / "素材" / "room.blend"))
+    for name in ("wall_n", "wall_w", "wall_e"):
+        bpy.data.objects.remove(bpy.data.objects[name])
+    bpy.ops.wm.save_as_mainfile(filepath=str(tmp_path / "素材" / "room.blend"))
+    data, shot = _shot(tmp_path)
+    given, _ = fill_spot(data, {**shot, "camera": {"positionM": [3, 3, 1.6]}}, tmp_path / "指示.json")
+    assert given["look"]["setting"] == "indoor"
+    # Out from under it, on the lawn: outdoor.
+    out, _ = fill_spot(data, {**shot, "camera": {"positionM": [-10, 3, 1.5], "keep": True}}, tmp_path / "指示.json")
+    assert out["look"]["setting"] == "outdoor"
