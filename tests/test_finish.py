@@ -169,13 +169,16 @@ def test_a_room_s_floor_takes_the_lightest_tone_but_a_table_top_stays_white():
     out = np.zeros((h, w), dtype=np.float32)
     out[:10] = 0.3  # a wall turned
     keys = np.zeros((h, w), dtype=np.int64)
-    keys[20:] = 1  # the floor
-    keys[24:27, 10:20] = 2  # a table's top
+    keys[28:] = 1  # the floor
+    keys[30:33, 10:20] = 2  # a table's top
     up = keys > 0
     shown = np.ones((h, w), dtype=bool)
     res = F.room_floor(out, up, keys, shown, (0.0, 0.1, 0.3, 0.5, 1.0))
-    assert (res[20:24] == 0.1).all() and (res[24:27, 10:20] == 0.0).all() and (res[:10] == 0.3).all()
-    assert (res[10:20] == 0.0).all()  # not upward: as it was
+    assert (res[28:30] == 0.1).all() and (res[30:33, 10:20] == 0.0).all() and (res[:10] == 0.3).all()
+    assert (res[10:28] == 0.0).all()  # not upward: as it was
+    # A room already mostly in the lightest tone: its floor stays white (r10: 52–69 % of six rooms one 10 % sheet).
+    out[:20] = 0.1
+    assert (F.room_floor(out, up, keys, shown, (0.0, 0.1, 0.3, 0.5, 1.0))[28:30] == 0.0).all()
 
 
 def test_no_beta_in_a_head_or_a_balloon():

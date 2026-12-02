@@ -337,7 +337,7 @@ FLOOR_SHARE = 0.08
 def room_floor(out: np.ndarray, up: np.ndarray, keys: np.ndarray, shown: np.ndarray, steps=TONE_STEPS) -> np.ndarray:
     """`out` (densities) with the white of each upward face (`up`, by its surface `keys`) covering at least
     FLOOR_SHARE of the picture (`shown`) given the lightest tone; a top smaller than that (a table's, a shelf's) and
-    what is toned already as they were."""
+    what is toned already as they were; none of it if that tone would cover more than ONE_TONE_MOST then."""
     total = float(shown.sum())
     where = up & shown
     if total == 0 or not where.any():
@@ -346,8 +346,13 @@ def room_floor(out: np.ndarray, up: np.ndarray, keys: np.ndarray, shown: np.ndar
     big = np.zeros(where.shape, dtype=bool)
     big[where] = (counts / total >= FLOOR_SHARE)[inverse]
     s = np.asarray(steps, dtype=np.float32)
+    index = to_steps(out, steps)
+    white = big & (index == 0)
+    # …never making that tone the grey sheet spread_tones takes apart (r10: with the floor toned, the lightest tone
+    # covered 52–69 % of six rooms, "no white left"): over ONE_TONE_MOST of the picture, the floor stays white.
+    if float(((index == 1) & shown).sum() + white.sum()) > ONE_TONE_MOST * total:
+        return out
     res = out.copy()
-    white = big & (to_steps(out, steps) == 0)
     res[white] = s[1]
     return res
 
