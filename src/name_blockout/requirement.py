@@ -64,6 +64,15 @@ def set_path(shot: dict, path: str, value) -> bool:
     """Set `path` (a.b.c, or objects/<id>/field, far/<n>/field, look.materials/<target>) in `shot`; False when a list
     item it names is missing."""
     keys = _split(path)
+    if len(keys) == 2 and keys[0] == "objects" and keys[1].startswith("+"):
+        # objects/+<kind>: a thing the words name, added where the rough draws it (False: not in the picture).
+        if value is False or value is None:
+            return True
+        objects = shot.setdefault("objects", [])
+        oid = f"named-{keys[1][1:]}"
+        objects[:] = [o for o in objects if o.get("id") != oid]
+        objects.append({"id": oid, **value})
+        return True
     node = shot
     for key in keys[:-1]:
         if isinstance(node, list):

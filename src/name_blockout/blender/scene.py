@@ -1228,6 +1228,7 @@ def add_shape(obj: dict, camera_at, coll, material):
         if part.get("material"):
             piece["nb_material"] = part["material"]
             if part["material"] in FOLIAGE and part.get("shape") == "sphere":
+                leafy_clumps(piece, int(part.get("seed", i)))
                 mark_foliage(piece)
                 mark_leaves(piece, dapple=p["sizeM"][2] >= DAPPLE_FROM_M)
         out.append(piece)
@@ -1374,6 +1375,112 @@ def mark_cells(obj, slots) -> None:
         attr.data[f.index].value = (
             0.1 + 0.9 * (zlib.crc32(f"{obj.name}:{f.index}".encode()) % 997) / 997 if f.material_index in chosen else 0.0
         )
+
+
+#: A cluster of leaves gets clumps of leaves scattered over it (Blender's own Essentials node group "Scatter on
+#: Surface", CC0, shipped with Blender 5.0 and later: no add-on): this many to a square metre of the cluster, each
+#: CLUMP_SHARE of the cluster's least width across, from CLUMP_RANDOM smaller to as much bigger. (r5's critics: "a
+#: potted plant outlined as a polygon of 10–12 straight edges", "a tree a lumpy ball, like a rock".) Without the
+#: node group (an older Blender) the clusters stay lumpy balls.
+CLUMPS_PER_M2 = 40.0
+CLUMPS_MOST = 160
+CLUMP_SHARE = 0.3
+CLUMP_RANDOM = 0.5
+ESSENTIALS = "assets/nodes/geometry_nodes_essentials.blend"
+SCATTER = "Scatter on Surface"
+
+
+def _essential(name: str):
+    """A node group of Blender's own Essentials (CC0), loaded once; None when this Blender has none."""
+    if name in bpy.data.node_groups:
+        return bpy.data.node_groups[name]
+    path = Path(bpy.utils.system_resource("DATAFILES")) / ESSENTIALS
+    if not path.exists():
+        return None
+    with bpy.data.libraries.load(str(path)) as (src, dst):
+        if name not in src.node_groups:
+            return None
+        dst.node_groups = [name]
+    return bpy.data.node_groups.get(name)
+
+
+def _clump(seed: int):
+    """One clump of leaves (a lumpy ball 1 m across, seeded), the thing scattered over a cluster."""
+    name = f"{PREFIX}clump.{seed % 8}"
+    if name in bpy.data.objects:
+        return bpy.data.objects[name]
+    bm = bmesh.new()
+    bmesh.ops.create_icosphere(bm, subdivisions=1, radius=0.5)
+    rng = random.Random(seed % 8)
+    for v in bm.verts:
+        v.co *= 1.0 + rng.uniform(-0.2, 0.2)
+    mesh = bpy.data.meshes.new(name)
+    bm.to_mesh(mesh)
+    bm.free()
+    return bpy.data.objects.new(name, mesh)  # not linked: only its shape is used
+
+
+def leafy_clumps(obj, seed: int, faces: list[bool] | None = None, slot: int = 0) -> bool:
+    """Clumps of leaves over a cluster of leaves (its mesh replaced by the cluster and its clumps, all one): its outline
+    a crown's broken edge of rounded clumps, not a ball's. `faces`: only over these (a plant in its pot), the clumps
+    in material slot `slot`. False when Blender has no Scatter on Surface."""
+    group = _essential(SCATTER)
+    if group is None:
+        return False
+    ids = {it.name: it.identifier for it in group.interface.items_tree if it.item_type == "SOCKET" and it.in_out == "INPUT"}
+    mesh = obj.data
+    lo = [min(v.co[i] for v in mesh.vertices) for i in range(3)]
+    hi = [max(v.co[i] for v in mesh.vertices) for i in range(3)]
+    if faces is not None:
+        hits = [v for f, v in zip(faces, mesh.polygons) if f]
+        if not hits:
+            return False
+        idx = {i for p in hits for i in p.vertices}
+        lo = [min(mesh.vertices[j].co[i] for j in idx) for i in range(3)]
+        hi = [max(mesh.vertices[j].co[i] for j in idx) for i in range(3)]
+    least = max(1e-3, min(h - low for h, low in zip(hi, lo)))
+    area = sum(f.area for f, keep in zip(mesh.polygons, faces or [True] * len(mesh.polygons)) if keep)
+    before = len(mesh.polygons)
+    slots = [poly.material_index for poly in mesh.polygons]
+    mod = obj.modifiers.new("leaves", "NODES")
+    mod.node_group = group
+    inputs = mod.properties.inputs
+    if faces is not None:
+        chosen = mesh.attributes.get("nb_leafy") or mesh.attributes.new("nb_leafy", "BOOLEAN", "FACE")
+        chosen.data.foreach_set("value", [bool(f) for f in faces])
+        selection = getattr(inputs, ids["Selection"])
+        selection.type = "ATTRIBUTE"
+        selection.attribute_name = "nb_leafy"
+    for key, value in (
+        ("Density Method", "Amount"),
+        ("Amount", int(min(CLUMPS_MOST, max(6, round(area * CLUMPS_PER_M2))))),
+        ("Seed", int(seed) % 100000),
+        ("Object", _clump(seed)),
+        ("Scale", (least * CLUMP_SHARE,) * 3),
+        ("Randomize", True),
+        ("Randomize Scale", CLUMP_RANDOM),
+        ("Randomize Rotation", (math.pi, math.pi, math.pi)),
+        ("Randomize Seed", int(seed) % 100000),
+        ("Keep Surface", True),
+        ("Realize Instances", True),
+    ):
+        getattr(inputs, ids[key]).value = value
+    evaluated = obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
+    baked = bpy.data.meshes.new_from_object(evaluated)
+    obj.modifiers.remove(mod)
+    baked.materials.clear()
+    for m in mesh.materials:
+        baked.materials.append(m)
+    # The cluster's own faces first, as they were (their slots: a join of meshes keeps them only where all have
+    # them); the clumps after them, in the leaves' slot.
+    baked.polygons.foreach_set("material_index", slots + [slot] * (len(baked.polygons) - before))
+    if "nb_leafy" in baked.attributes:
+        baked.attributes.remove(baked.attributes["nb_leafy"])
+    obj.data = baked
+    if mesh.users == 0:  # (a mesh other things share stays theirs)
+        bpy.data.meshes.remove(mesh)
+    obj["nb_clumps"] = True
+    return True
 
 
 def mark_foliage(obj, faces=None) -> None:
@@ -1598,6 +1705,9 @@ def add_place(place: dict):
             # …but not a pot it stands in (a slot whose own name says a made material).
             o["nb_natural_slots"] = natural_parts([m.name if m else "" for m in slots])
             if any(leafy):
+                # Clumps of leaves over its leaves (a pot stays as it is).
+                leafy_faces = [leafy[min(poly.material_index, len(leafy) - 1)] for poly in o.data.polygons]
+                leafy_clumps(o, sum(ord(c) for c in o.name), leafy_faces, leafy.index(True))
                 mark_leaves(o, [leafy[min(poly.material_index, len(leafy) - 1)] for poly in o.data.polygons])
         # Too fine for the pen: the whole object if its name says so, else the slots whose material's name does (a
         # roof kit's solar slot, not its parapet).

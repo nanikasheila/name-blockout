@@ -596,6 +596,10 @@ def test_texture_lines_end_with_distance_and_are_never_paler():
     # The band where a line ends is short: a tenth of its reach.
     between = texture_reach(np.linspace(1.0, 100.0, 1000, dtype=np.float32)[None], 5.0)
     assert ((between > 0) & (between < 1)).mean() < 0.03
+    # A tower 400 m off, the nearest thing in its panel: no floor lines, whatever its foreground (the far band).
+    from name_blockout.far import FAR_M
+
+    assert texture_reach(np.array([[FAR_M * 0.8, FAR_M, 400.0]], dtype=np.float32), 200.0).tolist() == [[1.0, 0.0, 0.0]]
 
 
 @needs_blender
@@ -1293,3 +1297,49 @@ def test_an_eye_over_a_ceiling_goes_down_into_the_room():
     # In the room, or high over the roof: not over a ceiling.
     assert place.over_slab(Vector((0.0, 0.0, 1.5))) is None and place.over_slab(Vector((0.0, 0.0, 8.0))) is None
     assert L.ABOVE_CEILING
+
+
+@needs_blender
+def test_a_bushs_leaves_are_clumps_over_its_clusters():
+    """r5: a potted plant outlined as a polygon of 10–12 straight edges. Each cluster of leaves gets clumps of leaves
+    scattered over it by Blender's own Scatter on Surface (Essentials, CC0): many more faces, the same size."""
+    import random
+
+    import bpy
+
+    from name_blockout.blender.scene import _mesh_object, _part_mesh, leafy_clumps
+    from name_blockout.shapes import bush
+
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    coll = bpy.context.scene.collection
+    material = bpy.data.materials.new("草")
+    part = bush(1.2, 1.2, 1.0, random.Random(3))[0]
+    plain = _mesh_object("plain", _part_mesh(part), coll, material)
+    clumped = _mesh_object("clumped", _part_mesh(part), coll, material)
+    assert leafy_clumps(clumped, part["seed"]) and clumped["nb_clumps"]
+    assert len(clumped.data.polygons) > 5 * len(plain.data.polygons)
+    assert list(clumped.data.materials) == [material] and {p.material_index for p in clumped.data.polygons} == {0}
+    for i in range(3):
+        a = [v.co[i] for v in plain.data.vertices]
+        b = [v.co[i] for v in clumped.data.vertices]
+        reach = max(a) - min(a)
+        assert abs((max(b) - min(b)) - reach) < 0.4 * reach
+    # The same seed, the same leaves.
+    again = _mesh_object("again", _part_mesh(part), coll, material)
+    leafy_clumps(again, part["seed"])
+    assert [tuple(v.co) for v in again.data.vertices] == [tuple(v.co) for v in clumped.data.vertices]
+    # A plant in its pot: clumps over the leaves only, in the leaves' slot; the pot's faces as they were.
+    pot = bpy.data.materials.new("鉢")
+    potted = _mesh_object("potted", _part_mesh(part), coll, pot)
+    potted.data.materials.append(material)
+    up = [p.center.z > 0.45 for p in potted.data.polygons]
+    for p, top in zip(potted.data.polygons, up):
+        p.material_index = 1 if top else 0
+    low = min(v.co.z for v in potted.data.vertices)
+    n = len(potted.data.polygons)
+    centres = [tuple(p.center) for p in potted.data.polygons]
+    assert leafy_clumps(potted, 5, up, 1)
+    assert [tuple(p.center) for p in potted.data.polygons[:n]] == centres
+    assert [p.material_index for p in potted.data.polygons[:n]] == [1 if top else 0 for top in up]
+    assert {p.material_index for p in potted.data.polygons[n:]} == {1}
+    assert abs(min(v.co.z for v in potted.data.vertices) - low) < 1e-4  # nothing hangs under the pot

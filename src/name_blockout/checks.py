@@ -22,7 +22,9 @@ from .instruction import frame_of, pixels
 from .locate import OUTSIDE, areas_of
 from .look import KEY_LABELS, PLACES, indoor_words, lighting, norths_for_key, setting_of
 from .materials import DEFAULT, LIBRARY, guess
+from .people import WIDE_SHARE, people_of
 from .plan import folder_of, instruction_dir, targets, vanishing_axes
+from .shapes import KINDS, NOT_KINDS, kind_of
 from .sizes import usual_size
 from .solve import DEFAULT_FIGURE_M, camera_height_from_figure, fit_box
 from .town import KIND_LABELS as TOWN_LABELS
@@ -98,6 +100,71 @@ def guess_area(shot: dict, areas: list[dict]) -> int:
         if a["name"] and a["name"] in words:
             return i
     return len(areas) + 1
+
+
+#: The things a shot's words can name that the rough then shows as a thing of its own (a prop, not the setting: 家 in
+#: 叔母の家 is the place). r5: a van named in the lines (「早く乗ってください」) and in the work's brief stood in no
+#: picture, and the check of the eye level and vanishing points said OK.
+PROP_KINDS = ("van", "car", "truck", "bus", "sofa", "chair", "table", "bed", "shelf", "cabinet", "tv", "bench", "counter", "stairs")
+VEHICLE_KINDS = ("van", "truck", "bus", "car")
+#: Words that put someone in or at a vehicle without naming it: the work's own vehicle (its brief), else a car.
+RIDE_WORDS = ("乗っ", "乗る", "乗り", "乗れ", "乗せ", "車中", "車内", "運転", "発車")
+
+
+def _kinds_in(text: str) -> dict[str, str]:
+    for word in NOT_KINDS:
+        text = text.replace(word, " ")
+    found: dict[str, str] = {}
+    for kind in PROP_KINDS:
+        words = [w for w in KINDS[kind] if w in text]
+        if words:
+            found[kind] = max(words, key=len)
+    # 車 inside バン's own words (救急車) is the van, not a second car.
+    if "car" in found and any(k in found for k in VEHICLE_KINDS if k != "car") and found["car"] == "車":
+        del found["car"]
+    return found
+
+
+def own_words(shot: dict) -> str:
+    """A shot's own words (its brief, its lines), not its page's memo or its scene shared with other panels."""
+    intent = shot.get("intent") or {}
+    return " ".join([str(intent.get("brief") or "")] + [str(v) for v in intent.get("dialogue") or []])
+
+
+def named_things(data: dict, shot: dict) -> list[tuple[str, str]]:
+    """The props a shot's words name (kind, word) that its objects do not hold: its lines, its scene, its page's memo;
+    a ride (乗って, 車中) the work's vehicle (the first its brief names)."""
+    words = _shot_words(shot)
+    found = _kinds_in(words)
+    generic = found.get("car") == "車" and not any(k in found for k in VEHICLE_KINDS if k != "car")
+    if generic or (not any(k in found for k in VEHICLE_KINDS) and any(w in words for w in RIDE_WORDS)):
+        # 車 alone, or a ride: the work's own vehicle when its brief names one (逃亡用バン).
+        brief = _kinds_in(str((data.get("work") or {}).get("worldBrief") or ""))
+        kind = next((k for k in VEHICLE_KINDS if k in brief), "car")
+        found.pop("car", None)
+        found[kind] = brief.get(kind, KINDS[kind][0])
+    held = {kind_of(o) for o in shot.get("objects") or []}
+    return [(k, w) for k, w in found.items() if k not in held]
+
+
+def thing_box(shot: dict, frame) -> list[float] | None:
+    """Where the rough draws a thing (mm on the paper): its largest group that is not a person nor the whole picture;
+    None when there is none (the author marks it in the name)."""
+    groups = [g for g in (shot.get("rough") or {}).get("groupsMm") or [] if len(g) == 4]
+    if not groups:
+        return None
+    people = [p.box for p in people_of(shot, frame)]
+
+    def a_person(g) -> bool:
+        a, b = frame.px((g[0], g[1])), frame.px((g[2], g[3]))
+        return any(box_iou((a[0], a[1], b[0], b[1]), q) > 0.5 for q in people)
+
+    def area(g) -> float:
+        return (g[2] - g[0]) * (g[3] - g[1])
+
+    # (Not a group as wide as the rough's whole picture: people, stairs and a van all in one.)
+    things = [g for g in groups if not a_person(g) and (g[2] - g[0]) <= WIDE_SHARE * (frame.box[2] - frame.box[0])]
+    return [round(float(v), 2) for v in max(things, key=area)] if things else None
 
 
 def check_shot(data: dict, shot: dict, base: Path | None = None) -> list[dict]:
@@ -371,6 +438,39 @@ def check_shot(data: dict, shot: dict, base: Path | None = None) -> list[dict]:
                         ),
                     )
                 )
+
+    # --- things the words name -----------------------------------------------------------------
+    for kind, word in named_things(data, shot):
+        # Named in its own lines (乗って for a vehicle too), or the shot has no words of its own to say otherwise:
+        # most likely in the picture; only in the page's memo or the scene (shared with the other panels) while its
+        # own lines talk of something else: most likely not.
+        own = own_words(shot)
+        mine = not own.strip() or word in own or (kind in VEHICLE_KINDS and any(w in own for w in RIDE_WORDS))
+        box = thing_box(shot, frame)
+        if box:
+            x0, y0, x1, y1 = box
+            put = (
+                "写る（ラフのいちばん大きな物のまとまりに置く）",
+                {f"objects/+{kind}": {"label": word, "shapeMm": [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]}},
+            )
+        else:
+            # The rough is one group (or only people): where the thing is, only the author can say.
+            put = (f"写る（ネームで「{word}」を囲って名前を付ける）", None)
+        out.append(
+            finding(
+                "object.named",
+                "info",
+                shot,
+                f"objects/+{kind}",
+                f"言葉に「{word}」がありますが、物の指定にありません（場所の素材になければ絵に出ません）",
+                question(
+                    f"「{word}」はこのコマに写る？",
+                    [put, ("写らない・場所の素材にある", {f"objects/+{kind}": False})],
+                    0 if mine else 1,
+                    "ネームで物を囲って名前を付けると、置き場所がいちばん確かです",
+                ),
+            )
+        )
 
     # --- the place --------------------------------------------------------------------------
     place = shot.get("place") or {}

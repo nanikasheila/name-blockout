@@ -228,3 +228,42 @@ def test_a_height_no_eye_could_be_at_is_not_offered():
     shot["look"] = {"setting": "outdoor"}
     findings = check_instruction(data)
     assert not [f for f in findings if f["code"] == "camera.height-odd"]
+
+
+def test_a_thing_the_lines_name_is_asked_and_added_where_the_rough_draws_it():
+    # r5: 「早く乗ってください」 and the work's 逃亡用バン, and no van in the picture: asked, then placed.
+    from name_blockout.requirement import effective
+
+    data = example()
+    data["work"]["worldBrief"] = "逃亡用バン：EV。黒。"
+    shot = data["shots"][0]
+    shot["intent"]["dialogue"] = ["「早く乗ってください」"]
+    shot["rough"] = {"groupsMm": [[10.0, 40.0, 60.0, 70.0]]}
+    found = [f for f in check_instruction(data) if f["code"] == "object.named"]
+    assert [f["path"] for f in found] == ["objects/+van"] and "バン" in found[0]["message"]
+    assert found[0]["question"]["recommended"] == 0  # its own lines: most likely in the picture
+    yes, no = (o["set"] for o in found[0]["question"]["options"])
+    added, _ = effective(shot, yes)
+    van = added["objects"][-1]
+    assert van["label"] == "バン" and van["shapeMm"][0] == [10.0, 40.0] and van["shapeMm"][2] == [60.0, 70.0]
+    assert effective(shot, no)[0]["objects"] == shot["objects"]
+    # A rough of one group as wide as the picture (people, stairs and the van in one): only the author can say where.
+    whole = copy.deepcopy(data)
+    x0, y0, x1, y1 = whole["shots"][0]["frame"]["boxMm"]
+    whole["shots"][0]["rough"] = {"groupsMm": [[x0, y0, x1, y1]]}
+    put = next(f for f in check_instruction(whole) if f["code"] == "object.named")["question"]["options"][0]
+    assert put["set"] is None and "囲って" in put["label"]
+    # Once the shot holds a van, nothing to ask; 車 alone is the work's van; 電車 is not a car.
+    assert "object.named" not in codes({**data, "shots": [added]})
+    shot["intent"]["dialogue"] = ["「車で行こう」"]
+    assert [f["path"] for f in check_instruction(data) if f["code"] == "object.named"] == ["objects/+van"]
+    shot["intent"]["dialogue"] = ["「電車で行こう」"]
+    assert "object.named" not in codes(data)
+    # Only the page's memo names it (the page's last panel is in the van): asked, most likely not in this one.
+    shot["intent"]["pageMemo"] = "場面は車中のエイコとストラへ。"
+    found = [f for f in check_instruction(data) if f["code"] == "object.named"]
+    assert [f["path"] for f in found] == ["objects/+van"] and found[0]["question"]["recommended"] == 1
+    # …but a panel with no lines of its own (the van driving off): nothing says otherwise.
+    shot["intent"]["dialogue"], shot["intent"]["brief"] = [], ""
+    found = [f for f in check_instruction(data) if f["code"] == "object.named"]
+    assert found[0]["question"]["recommended"] == 0

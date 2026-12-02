@@ -36,6 +36,7 @@ import bpy
 import numpy as np
 from mathutils import Vector
 
+from ..far import FAR_M
 from ..finish import (
     blur,
     by_surface,
@@ -1880,8 +1881,9 @@ def air_veil(distance: np.ndarray, standing: np.ndarray, foreground: float = 0.0
 
 def texture_reach(distance: np.ndarray, foreground: float) -> np.ndarray:
     """How much of a texture line is kept at each pixel's distance (m): all of it up to TEXTURE_REACH foregrounds
-    off, none a little farther (the lines end there; they are never drawn paler)."""
-    reach = TEXTURE_REACH * foreground
+    off, none a little farther (the lines end there; they are never drawn paler), and none in the far band whatever
+    the foreground (r5: a tower 400–830 m off, the nearest thing in its panel, had all its 26 floors lined)."""
+    reach = min(TEXTURE_REACH * foreground, FAR_M / (1.0 + TEXTURE_END))
     return np.clip((reach * (1.0 + TEXTURE_END) - distance) / (reach * TEXTURE_END), 0.0, 1.0).astype(np.float32)
 
 
