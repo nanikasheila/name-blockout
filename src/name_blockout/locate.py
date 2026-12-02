@@ -66,6 +66,30 @@ ROOF_ABOVE_M = 2.0
 STAND_NZ = 0.7
 
 
+#: An author's spot no one could stand at is moved (blender/locate.repair_spot): within this (m) of it, each metre
+#: moved costing this much of the spot's score.
+REPAIR_M = 3.0
+MOVE_COST = 0.3
+#: Outside every room of the place with this share of the picture against a surface within CLOSE_M: the camera is
+#: on the far side of a wall, looking through it (r3: p5 コマ3 drew the classroom's window frame across the picture).
+THROUGH_WALL_CLOSE = 0.15
+IN_WALL = "目の 0.35 m 以内に壁や物がある"
+THROUGH_WALL = "部屋の外から壁ごしに見ている"
+
+
+def box_gap(box: list[float], xy) -> tuple[float, float]:
+    """How far a point is outside a box from above, across and along (0 inside)."""
+    return (max(box[0] - xy[0], 0.0, xy[0] - box[2]), max(box[1] - xy[1], 0.0, xy[1] - box[3]))
+
+
+def moved_words(old, spot: Spot, why: list[str]) -> str:
+    x, y, z = spot.position
+    return (
+        f"カメラの位置を ({old[0]:.1f}, {old[1]:.1f}, {old[2]:.1f}) m から ({x:.1f}, {y:.1f}, {z:.1f}) m へ動かした（仮）: "
+        f"{'・'.join(why)}。向きとレンズは定規のまま。違えば camera.positionM で直し、camera.keep で動かさない"
+    )
+
+
 #: The rough's people (people.py): their feet on the floor, at least this far (m) and at most this far from the eye.
 FEET_NEAR_M, FEET_FAR_M = 0.8, 40.0
 #: How much the people's feet count: on the floor with nothing there (each share), on a thing (a sofa's seat).
@@ -223,3 +247,31 @@ def spot_words(spot: Spot, floor_z: float, height: float) -> str:
         f"場所の中のカメラの位置を道具が選んだ（仮）: ({x:.1f}, {y:.1f}) m、床 {floor_z:.2f} m から目の高さ {height:.2f} m、"
         f"1 つめの消失点の向き {spot.axes[0]}。俯瞰図で確かめ、違えば camera.positionM で直す"
     )
+
+
+def scene_place(data: dict, shot: dict) -> tuple[dict, str | None]:
+    """A shot with no place, in a scene whose other shots have one: that place (the one most of them use), as the
+    tool's assumption (r3: p17 コマ5 of a scene in a house drew four lines on white). Others as they are."""
+    if (shot.get("place") or {}).get("asset"):
+        return shot, None
+    title = ((shot.get("intent") or {}).get("scene") or {}).get("title")
+    if not title:
+        return shot, None
+    counts: dict[str, int] = {}
+    for other in data.get("shots") or []:
+        if other is shot or other.get("id") == shot.get("id"):
+            continue
+        if ((other.get("intent") or {}).get("scene") or {}).get("title") != title:
+            continue
+        asset = (other.get("place") or {}).get("asset")
+        if asset:
+            counts[asset] = counts.get(asset, 0) + 1
+    if not counts:
+        return shot, None
+    asset = max(sorted(counts), key=lambda a: counts[a])
+    out = {**shot, "place": {**(shot.get("place") or {}), "asset": asset}}
+    note = f"場所が決まっていないので、同じシーン「{title}」のほかのコマの場所「{asset}」（仮）"
+    req = dict(out.get("requirement") or {})
+    req["assumptions"] = [*(req.get("assumptions") or []), {"path": "place.asset", "value": asset, "by": "tool", "note": note}]
+    out["requirement"] = req
+    return out, note

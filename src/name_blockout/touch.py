@@ -38,7 +38,20 @@ HATCH_MM = 0.6
 HATCH_MM_RANGE = (0.3, 2.0)
 HATCH_DEG = 45.0
 
-DEFAULT = {"lines": "normal", "tones": "screen", "toneStep": 5, "shade": "tone", "hatchDeg": HATCH_DEG, "hatchMm": HATCH_MM}
+#: The screen tones' dots in the finished picture: lines per inch (0: flat greys, as the tone layer has them). A
+#: manga's tones are dots (r3: "no halftone dots: a grey render, not a page"); the tone layer stays grey for CSP's
+#: own tone to be laid on it.
+DOTS_LPI = (0, 50, 60, 70, 85)
+DOTS_DEG = 45.0
+DEFAULT = {
+    "lines": "normal",
+    "tones": "screen",
+    "toneStep": 5,
+    "shade": "tone",
+    "hatchDeg": HATCH_DEG,
+    "hatchMm": HATCH_MM,
+    "dotsLpi": 60,
+}
 
 
 def touch_of(look: dict | None, work: dict | None = None) -> tuple[dict, list[dict]]:
@@ -58,6 +71,8 @@ def touch_of(look: dict | None, work: dict | None = None) -> tuple[dict, list[di
         out["toneStep"] = DEFAULT["toneStep"]
     if out["tones"] not in TONES:
         out["tones"] = DEFAULT["tones"]
+    if out["dotsLpi"] not in DOTS_LPI:
+        out["dotsLpi"] = DEFAULT["dotsLpi"]
     if out["shade"] not in SHADES:
         out["shade"] = DEFAULT["shade"]
     out["hatchMm"] = min(max(float(out["hatchMm"]), HATCH_MM_RANGE[0]), HATCH_MM_RANGE[1])
@@ -90,3 +105,33 @@ def hatching(shape: tuple[int, int], px_per_mm: float, deg: float = HATCH_DEG, p
     off = np.abs((across % period) - period / 2.0)
     dist = period / 2.0 - off
     return np.clip(half + 0.5 - dist, 0.0, 1.0).astype(np.float32)
+
+
+def screen_dots(density: np.ndarray, dpi: float, lpi: float, deg: float = DOTS_DEG) -> np.ndarray:
+    """A screen tone's dots for each density (0 white … 1 black): ink 0 or 1, round dots on a grid `lpi` lines per
+    inch slanting `deg`, each dot's area its density (they join into a chequer at 50 % and into black with white
+    holes beyond), as a printed tone is."""
+    h, w = density.shape
+    period = dpi / lpi
+    a = math.radians(deg)
+    y, x = np.mgrid[0:h, 0:w].astype(np.float32) + 0.5
+    u = (x * math.cos(a) + y * math.sin(a)) * (2.0 * math.pi / period)
+    v = (-x * math.sin(a) + y * math.cos(a)) * (2.0 * math.pi / period)
+    # The spot function (−1 at the cells' corners … 1 at their middles): a dot grows from each middle.
+    spot = (np.cos(u) + np.cos(v)) / 2.0
+    # The share of a cell above a level of the spot function, as a level: that share is inked.
+    level = np.interp(1.0 - density, _SPOT_SHARE, _SPOT_LEVELS)
+    return (spot > level).astype(np.float32)
+
+
+def _spot_table() -> tuple[np.ndarray, np.ndarray]:
+    g = np.linspace(0.0, 2.0 * math.pi, 256, endpoint=False)
+    gu, gv = np.meshgrid(g, g)
+    values = np.sort(((np.cos(gu) + np.cos(gv)) / 2.0).ravel())
+    shares = np.linspace(0.0, 1.0, 33)
+    levels = np.quantile(values, shares)
+    # share s of the cell lies BELOW levels[s]: ink above it covers 1 − s.
+    return shares, levels
+
+
+_SPOT_SHARE, _SPOT_LEVELS = _spot_table()

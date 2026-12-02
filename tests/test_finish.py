@@ -154,4 +154,30 @@ def test_a_faces_screen_tone_is_the_one_most_of_it_has():
     keys[:, 20:] = 1
     d[:, 20:] = 0.5
     out, _ = F.finish_tones(d, np.ones((40, 40), dtype=bool), None, steps, keys)
-    assert np.unique(out[:, :20]).size == 1 and np.allclose(np.unique(out), [0.3, 0.5])
+    assert np.unique(out[:, :20]).size == 1 and np.unique(out[:, 20:]).size == 1
+    # (Half the picture at the darkest grey and no white: a step lighter, the lighter face white.)
+    assert np.allclose(np.unique(out), [0.0, 0.3]) and out[0, 0] < out[0, 39]
+
+
+def test_a_mostly_grey_picture_is_made_lighter():
+    steps = (0.0, 0.1, 0.3, 0.5, 1.0)
+    shown = np.ones((10, 10), bool)
+    # 70 % at the darkest grey, 20 % at 30 %, 10 % black: every grey a step lighter, the lightest left white.
+    index = np.full((10, 10), 3, dtype=np.uint8)
+    index[:2] = 2
+    index[9] = 4
+    out, k = F.lighten(index, shown, len(steps))
+    assert k == 1
+    assert (out[2:9] == 2).all() and (out[:2] == 0).all() and (out[9] == 4).all()
+    # A picture with white and little dark is left as it is.
+    index = np.zeros((10, 10), dtype=np.uint8)
+    index[:2] = 3
+    out, k = F.lighten(index, shown, len(steps))
+    assert k == 0 and (out == index).all()
+
+
+def test_a_close_wall_all_one_grey_stays_grey():
+    # One grey over the whole picture: a step lighter, but not white paper (r4: p2 コマ4 drew nothing).
+    index = np.full((10, 10), 3, dtype=np.uint8)
+    out, k = F.lighten(index, np.ones((10, 10), bool), 5)
+    assert k == 1 and (out == 2).all()

@@ -209,6 +209,7 @@
           "properties": {
             "heightM": { "description": "カメラ（目）の高さ。地面＝0。", "type": "number" },
             "positionM": { "description": "場所の座標でのカメラの位置。", "$ref": "#/$defs/vec3" },
+            "keep": { "description": "positionM をそのまま使う（人が立てない位置でも道具が動かさない）。", "type": "boolean" },
             "spot": { "description": "場所の中の立ち位置の名前（素材の note にあるもの）。", "type": "string" },
             "lensMm": { "description": "レンズ（36mm センサーを長い辺に）。消失点 2 つ以上なら定規から決まるので書かない。", "type": "number", "exclusiveMinimum": 0 },
             "hint": {

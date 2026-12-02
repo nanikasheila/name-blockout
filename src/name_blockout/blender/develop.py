@@ -45,7 +45,7 @@ from ..leafmarks import draw as draw_tufts
 from ..leafmarks import tufts as leaf_tufts
 from ..lines import FOREGROUND_MIN_INDOOR_M, FOREGROUND_MIN_M, W_MIN_MM, boundary_lines, tone_floor
 from ..materials import CAST_MOST, DEFAULT, GLASS_MIRROR, GLASS_MIRROR_BASE, LIBRARY, cast_deeper, mirrors, seen
-from ..touch import hatching, tones_of, touch_of
+from ..touch import hatching, screen_dots, tones_of, touch_of
 from ..town import street_lines
 from .picture import load as _load
 from .picture import save as _save
@@ -71,6 +71,10 @@ NO_SUN_ALL_SHADOW = ("dawn", "dusk", "night")
 SKY_TONES = {"dawn": 0.2, "dusk": 0.35, "night": 0.8}
 #: Under this brightness (as shown) a tone counts as ベタ, and the lines over it are drawn white.
 BETA_SHOWN = 0.12
+#: Greys this near white or black are left as they are in the dots (no lone dots, no pinholes).
+DOT_FROM = 0.03
+#: A dot's cell at least this many pixels across (a smaller one is noise, not dots: a preview keeps flat greys).
+DOT_CELL_PX = 4.0
 #: The grid of the picture's check (across, down), and the shares it must agree in.
 GRID = (32, 20)
 GROUND_SHARE = 0.75
@@ -1354,14 +1358,24 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
         # when the page is printed or turned to two values").
         lines[..., 3] = (lines[..., 3] >= LINE_SOLID).astype(np.float32)
         _save(files["線画"], lines)
-    finished_picture = _over(white_on_beta(lines, tone, reach), _over(tone, white))
+    shown_tone = tone
+    if touch["tones"] == "screen" and touch.get("dotsLpi") and dpi / touch["dotsLpi"] >= DOT_CELL_PX:
+        # The finished picture's greys as a screen tone's dots (the tone layer stays grey, for CSP's own tone).
+        shown_tone = tone.copy()
+        dens = 1.0 - tone[..., 0]
+        grey = (tone[..., 3] > 0.5) & (dens > DOT_FROM) & (dens < 1.0 - DOT_FROM)
+        dots = screen_dots(dens, dpi, touch["dotsLpi"])
+        shown_tone[grey, :3] = (1.0 - dots[grey])[:, None]
+    finished_picture = _over(white_on_beta(lines, tone, reach), _over(shown_tone, white))
     files["完成"] = _save(out_dir / "完成.png", finished_picture)
     # How much of the picture is drawn (not white): a picture of a few lines says nothing of where it is.
-    drawn_share = float((finished_picture[..., 0] < DRAWN_UNDER).mean())
+    # (Counted on the flat greys: a 10 % tone's dots leave 90 % of its area white, and it is drawn all the same.)
+    flat_picture = finished_picture if shown_tone is tone else _over(white_on_beta(lines, tone, reach), _over(tone, white))
+    drawn_share = float((flat_picture[..., 0] < DRAWN_UNDER).mean())
     check = shadow_check(plan, built, shadow, lit, sun)
     check["lines"] = line_info
     check["tones"] = finish_info
-    check["touch"] = {k: touch[k] for k in ("lines", "tones", "toneStep", "shade", "hatchDeg", "hatchMm")} | {
+    check["touch"] = {k: touch[k] for k in ("lines", "tones", "toneStep", "shade", "hatchDeg", "hatchMm", "dotsLpi")} | {
         "hatchShare": round(hatch_share, 4)
     }
     check["drawnShare"] = round(drawn_share, 4)

@@ -350,6 +350,51 @@ def fit_camera(shot: dict, frame: Frame | None = None) -> Camera | None:
     return camera
 
 
+#: An aimed camera's first axis is at least this far (degrees) from straight ahead: nearer, one point (no second).
+AIM_ONE_POINT_DEG = 1.0
+
+
+def aim_ruler(frame: Frame, eye, target, lens_mm: float | None = None) -> tuple[dict, list[str]]:
+    """A ruler (and place.axes) for a panel with none, whose camera stands at `eye` and looks at `target` (m): a
+    level camera turned toward the target, the target in the picture's middle, the eye level raised or lowered
+    (a shifted lens: uprights stay upright) to bring it there. The first axis is the world axis on the right of
+    straight ahead (0–90°), its vanishing point right of the middle and the second one left of it."""
+    dx, dy = target[0] - eye[0], target[1] - eye[1]
+    across = math.hypot(dx, dy)
+    if across < 1e-6:
+        raise CameraError("カメラの真下（真上）を向くカメラは定規なしでは作れません")
+    heading = math.degrees(math.atan2(dy, dx))
+    drop = math.atan2(eye[2] - target[2], across)
+    focal = (lens_mm or DEFAULT_LENS_MM) * frame.longer / SENSOR_MM
+    cx, cy = frame.width / 2, frame.height / 2
+    row = cy - focal * math.tan(drop)
+    names = {0: "+X", 90: "+Y", 180: "-X", 270: "-Y"}
+    # The axis whose direction is 0–90° right of straight ahead (clockwise from the heading).
+    first = next(a for a in (0, 90, 180, 270) if 0.0 <= (heading - a) % 360.0 < 90.0)
+    off = (heading - first) % 360.0
+    second = (first + 90) % 360
+    horizon = [frame.mm((0.0, row)), frame.mm((float(frame.width), row))]
+    if off < AIM_ONE_POINT_DEG or off > 90.0 - AIM_ONE_POINT_DEG:
+        # Straight down one axis: one point, at the middle.
+        axis = first if off < 45.0 else second
+        ruler = {"points": 1, "horizonMm": horizon, "vanishingMm": [frame.mm((cx, row))]}
+        axes = [names[axis], names[(axis + 90) % 360]]
+    else:
+        t = math.radians(off)
+        ruler = {
+            "points": 2,
+            "horizonMm": horizon,
+            "vanishingMm": [frame.mm((cx + focal * math.tan(t), row)), frame.mm((cx - focal / math.tan(t), row))],
+        }
+        axes = [names[first], names[second]]
+    words = [
+        f"定規がないので、カメラを場所の中心 ({target[0]:.0f}, {target[1]:.0f}, {target[2]:.0f}) m へ向けた（仮）: "
+        f"向き {heading % 360:.0f}°・見下ろし {math.degrees(drop):.0f}°（縦の線はまっすぐのまま、アイレベルを"
+        f"{'上' if row < cy else '下'}へ {abs(cy - row) * 25.4 / frame.dpi:.0f} mm ずらす）"
+    ]
+    return {"ruler": ruler, "axes": axes}, words
+
+
 def _axes_from(first_world, first_cam, second_world, second_cam, up_cam):
     """world_x/y/z in camera coordinates, from where two level world axes and Z go."""
     out = []

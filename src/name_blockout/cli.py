@@ -210,6 +210,7 @@ def cmd_parts(a) -> int:
 
 def cmd_top(a) -> int:
     from .checks import check_shot, is_buildable
+    from .locate import scene_place
     from .plan import build_develop_plan
     from .requirement import current, effective, read_requirement
     from .top import top_words, write_top
@@ -227,6 +228,7 @@ def cmd_top(a) -> int:
             continue
         version = current(read_requirement(folder, raw["id"]))
         shot, _ = effective(raw, (version or {}).get("answers", {}))
+        shot, _ = scene_place(data, shot)
         if not is_buildable(check_shot(data, shot, base), shot["id"]) and not a.force:
             print(f"{shot.get('label', shot['id'])}: 点検でエラーがあるので描きません（--force で描く）", file=sys.stderr)
             continue

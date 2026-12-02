@@ -46,3 +46,15 @@ def test_a_background_is_toned_in_a_few_screen_tones():
     steps = T.touch_of({"touch": {"tones": "steps", "toneStep": 10}})[0]
     assert T.tones_of(steps) == T.tone_steps(10)
     assert T.touch_of({"touch": {"tones": "dots"}})[0]["tones"] == "screen"
+
+
+def test_screen_dots_ink_their_density():
+    # A screen tone's dots cover as much of the paper as the tone's density, white and black left as they are.
+    for d in (0.0, 0.1, 0.3, 0.5, 1.0):
+        ink = T.screen_dots(np.full((240, 240), d, dtype=np.float32), 300, 60)
+        assert abs(float(ink.mean()) - d) < 0.02
+        assert set(np.unique(ink).tolist()) <= {0.0, 1.0}
+    # 10 %: dots apart (most of a cell white), not a flat grey.
+    ink = T.screen_dots(np.full((100, 100), 0.1, dtype=np.float32), 300, 60)
+    assert 0.05 < float(ink.mean()) < 0.15
+    assert T.touch_of(None)[0]["dotsLpi"] == 60 and T.touch_of({"touch": {"dotsLpi": 33}})[0]["dotsLpi"] == 60

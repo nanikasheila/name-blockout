@@ -812,7 +812,8 @@ def test_develop_from_above_roof_white_windows_dark_lines_black(tmp_path):
     lot = bpy.data.objects["site_ground"]
     assert lot["nb_place_materials"] == ["芝", "敷石"] and sum(m.value for m in lot.data.attributes["freestyle_edge"].data) == 1
     lawn, paving = at((-3.0, -12.0, 0.0)), at((6.0, -12.0, 0.0))
-    assert abs(tone[lawn][0] - 0.7) < 0.01 and abs(tone[paving][0] - 0.9) < 0.01, (tone[lawn], tone[paving])
+    # (A picture with little white: its lightest grey, the paving's 10 %, is left white; finish.lighten.)
+    assert abs(tone[lawn][0] - 0.7) < 0.01 and tone[paving][0] > 0.99, (tone[lawn], tone[paving])
     lines = load(tmp_path / "案" / "panel1" / r["take"] / "線画.png")
     y, x = at((0.0, -12.0, 0.0))  # on the lawn's edge against the paving, before the house
     assert lines[y - 3 : y + 4, x - 3 : x + 4, 3].max() > 0.9
@@ -972,7 +973,8 @@ def test_develop_a_town_round_the_place_and_a_tree_by_its_shade(tmp_path):
     # Its leaves in clumps: the lit tone (草 0.5), the shade (0.7), and black in the gaps between the clumps.
     wider = (slice(max(0, y - 30), y + 31), slice(max(0, x - 30), x + 31))
     shown = {round(float(v), 2) for v in tone[wider][..., 0].ravel()}
-    assert shown >= {0.5, 0.0} and len(shown) >= 3, shown  # (screen tones: white, 30 %, 50 %, ベタ)
+    # (Screen tones: white, 30 %, 50 %, ベタ; a picture mostly at 50 % a step lighter, finish.lighten.)
+    assert 0.0 in shown and shown & {0.5, 0.7} and len(shown) >= 3, shown
     assert bpy.data.objects["tree_crown"].get("nb_leaves") and bpy.data.objects["NB_town_trees"].get("nb_leaves")
     # (Far off, in foregrounds, a leaf's black comes up toward the tones: none of it up to 3 foregrounds, half the
     # way from 8 on.)
@@ -983,7 +985,9 @@ def test_develop_a_town_round_the_place_and_a_tree_by_its_shade(tmp_path):
     # white on a white mass, elsewhere in the light 0.45 dense, the shade under a leaf there 0.65 at the most; in
     # the shade the shade's tone (0.7), one in three 0.2 lighter, the shade under a leaf black; deep in the shade
     # side 0.15 deeper than the shade (0.85). The black lies in the crevices between a crown's lumps and under them.
-    assert {round(float(v), 2) for v in tone[wider][..., 0].ravel()} >= {1.0, 0.5, 0.0}  # (screen tones)
+    # (Screen tones; a picture mostly at 50 % a step lighter, finish.lighten.)
+    crown_tones = {round(float(v), 2) for v in tone[wider][..., 0].ravel()}
+    assert crown_tones >= {1.0, 0.0} and crown_tones & {0.5, 0.7}, crown_tones
     said = next(c["leafTufts"] for c in json.loads((work / "check.json").read_text(encoding="utf-8"))["checks"] if "leafTufts" in c)
     assert said["tufts"] > 20 and said["white"] < said["tufts"], said
     # The crown is not pushed about for it: the scene's meshes are as they were built.
@@ -997,9 +1001,10 @@ def test_develop_a_town_round_the_place_and_a_tree_by_its_shade(tmp_path):
     y, x = at((0.0, -17.0, -0.05))
     # (Asphalt 0.46: tone 0.54, its grain's dots deeper.)
     road = np.median(tone[y - 6 : y + 7, x - 6 : x + 7, 0])
-    assert 0.5 < road < 0.6 and alpha[y - 3 : y + 4, x - 3 : x + 4].max() < 0.05, road
+    # (50 %, or 30 % in a picture mostly at 50 % made a step lighter: finish.lighten.)
+    assert 0.45 < road < 0.75 and alpha[y - 3 : y + 4, x - 3 : x + 4].max() < 0.05, road
     y, x = at((0.0, -15.1, -0.05))
-    assert tone[y - 3 : y + 4, x - 3 : x + 4, 0].max() > 0.95 and tone[y - 3 : y + 4, x - 3 : x + 4, 0].min() < 0.7
+    assert tone[y - 3 : y + 4, x - 3 : x + 4, 0].max() > 0.95 and tone[y - 3 : y + 4, x - 3 : x + 4, 0].min() < 0.75
     # In the light, the screen tones only (the road's grain of dots 0.2 deeper is the same 50 % tone).
     in_light = tone[..., 0][(load(takes / "影.png")[..., 3] <= 0.3) & (tone[..., 3] > 0.5)]
     assert {round(float(v), 2) for v in np.unique(in_light)} <= {1.0, 0.9, 0.7, 0.5, 0.0}
@@ -1027,7 +1032,7 @@ def test_develop_a_town_round_the_place_and_a_tree_by_its_shade(tmp_path):
     foot = (slice(y - 45, y + 46), slice(x - 60, x + 61))
     lawn = tone[foot][..., 0][~shade[foot]]
     own, deeper = ((np.abs(lawn - v) < 0.01).sum() for v in (0.7, 0.5))
-    assert own > 10 * deeper > 0, (own, deeper)
+    assert own > 5 * deeper > 0, (own, deeper)
     # The air between thins what is far off: nothing up to 30 m, 0.6 of the density from 90 m on…
     from name_blockout.blender.develop import air
 
@@ -1076,7 +1081,8 @@ def test_develop_a_town_round_the_place_and_a_tree_by_its_shade(tmp_path):
     # 3 px beside it (0.8 → 50 %, 0.35 → 30 %, both thinned by the air alike).
     dense = 1.0 - tone[..., 0]
     lit = town & ~shade & (tone[..., 3] > 0.5)
-    tiles = lit & (dense > 0.17) & (dense < 0.36)
+    # (10 % or 30 %: a picture mostly at 50 % is made a step lighter, finish.lighten.)
+    tiles = lit & (dense > 0.05) & (dense < 0.36)
     joints = np.zeros_like(tiles)
     for axis, by in ((0, 3), (0, -3), (1, 3), (1, -3)):
         beside, tile = np.roll(dense, by, axis=axis), np.roll(tiles, by, axis=axis)
@@ -1095,7 +1101,9 @@ def test_develop_a_town_round_the_place_and_a_tree_by_its_shade(tmp_path):
             point = [a["centreM"][i] + (b["centreM"][i] - a["centreM"][i]) * t + a["streetward"][i] * across for i in (0, 1)]
             y, x = at((*point, a["centreM"][2] + a["heightM"] * share - sag * 4 * t * (1 - t)))
             if 3 <= y < alpha.shape[0] - 3 and 3 <= x < alpha.shape[1] - 3:
-                drawn += int(tone[y - 3 : y + 4, x - 3 : x + 4, :3].min() < 0.55)  # (a hair: at least the 50 % tone)
+                drawn += int(
+                    tone[y - 3 : y + 4, x - 3 : x + 4, :3].min() < 0.75
+                )  # (a hair: at least the 30 % tone; 50 % before finish.lighten)
     assert drawn, around["wires"]
     # A house's and a car's small parts are made near the camera only (the lines' pass pays for every edge).
     import bmesh

@@ -7,7 +7,7 @@ import random
 import pytest
 from conftest import shot_from_camera, true_camera
 
-from name_blockout.camera import CameraError, fit_camera, hint_differences
+from name_blockout.camera import CameraError, aim_ruler, fit_camera, hint_differences
 from name_blockout.instruction import frame_of
 
 BOX = (10.0, 20.0, 210.0, 120.0)
@@ -160,3 +160,18 @@ def test_third_point_too_near_is_moved_out():
     third = cam.project((0, 0, 1), direction=True)
     assert third[0] == pytest.approx(frame.px([100, -20])[0], abs=1e-6)
     assert third[1] < frame.px([100, -20])[1]
+
+
+def test_a_camera_without_a_ruler_is_aimed_at_the_place():
+    frame = {"boxMm": [0, 0, 297, 86.8], "dpi": 300, "sizePx": [3508, 1025]}
+    f = frame_of(frame)
+    for eye, target in (((-316, -260, 229), (0, 0, 20)), ((0, 0, 1.5), (10, 0, 1.5)), ((0, 0, 10), (-5, -20, 0))):
+        aimed, words = aim_ruler(f, eye, target)
+        shot = {"frame": frame, "ruler": aimed["ruler"], "place": {"axes": aimed["axes"]}, "camera": {"positionM": list(eye)}}
+        cam = fit_camera(shot)
+        x, y = cam.project(target)
+        assert abs(x - f.width / 2) < 1 and abs(y - f.height / 2) < 1
+        # Level: the uprights stay upright (the eye level moved, not the camera tilted).
+        assert abs(cam.tilt_deg) < 1e-6 and words
+    with pytest.raises(CameraError):
+        aim_ruler(f, (0, 0, 50), (0, 0, 0))

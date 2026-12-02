@@ -173,3 +173,30 @@ def test_the_camera_finds_its_spot_in_the_place(tmp_path):
     assert none is None and given["camera"]["positionM"] == [3, 3, 1.5] and given["look"]["setting"] == "indoor"
     said = {**shot, "camera": {"positionM": [3, 3, 1.5]}, "look": {"setting": "outdoor"}}
     assert fill_spot(data, said, tmp_path / "指示.json") == (said, None)
+
+
+def test_a_shot_without_a_place_takes_its_scenes():
+    scene = {"scene": {"title": "叔母の家から出発"}}
+    data = {
+        "shots": [
+            {"id": "a", "intent": scene, "place": {"asset": "叔母の家"}},
+            {"id": "b", "intent": scene, "place": {"asset": "叔母の家"}},
+            {"id": "c", "intent": {"scene": {"title": "別"}}, "place": {"asset": "教室"}},
+            {"id": "d", "intent": scene},
+            {"id": "e", "intent": {"scene": {"title": "誰もいない"}}},
+        ]
+    }
+    shot, note = L.scene_place(data, data["shots"][3])
+    assert shot["place"]["asset"] == "叔母の家" and "叔母の家から出発" in note
+    assert shot["requirement"]["assumptions"][-1]["path"] == "place.asset"
+    assert "place" not in data["shots"][3]
+    # Its own place, or no scene with one: as it is.
+    assert L.scene_place(data, data["shots"][0]) == (data["shots"][0], None)
+    assert L.scene_place(data, data["shots"][4]) == (data["shots"][4], None)
+
+
+def test_a_spot_moved_is_said_in_numbers():
+    spot = L.Spot((0.9, 4.65, 2.7), ["+X"], 1.0)
+    words = L.moved_words([-1.1, 4.9, 2.5], spot, [L.THROUGH_WALL])
+    assert "(-1.1, 4.9, 2.5)" in words and "(0.9, 4.7, 2.7)" in words and L.THROUGH_WALL in words
+    assert L.box_gap([0, 0, 8, 9], (-1.1, 4.9)) == (1.1, 0.0) and L.box_gap([0, 0, 8, 9], (3, 3)) == (0.0, 0.0)

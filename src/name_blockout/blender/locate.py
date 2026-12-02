@@ -12,7 +12,7 @@ from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
 from .. import locate as L
-from ..camera import CameraError, fit_camera
+from ..camera import CameraError, aim_ruler, fit_camera
 from ..instruction import frame_of
 from ..people import people_of
 
@@ -115,6 +115,18 @@ class Place:
         return True
 
 
+def things_middle(meshes) -> tuple[float, float, float]:
+    """The middle of a place's things (its grounds left out: they can reach far beyond them), in m."""
+    pts = []
+    for o in meshes:
+        if o.type == "MESH" and not o.hide_render and not o.get("nb_ground"):
+            pts += [(o.matrix_world @ Vector(c))[:] for c in o.bound_box]
+    if not pts:
+        pts = [(o.matrix_world @ Vector(c))[:] for o in meshes for c in o.bound_box]
+    p = np.array(pts, dtype=float)
+    return tuple(float(v) for v in (p.min(axis=0) + p.max(axis=0)) / 2)
+
+
 def _cameras(shot: dict):
     """The camera for each way the first vanishing point's axis may run (only the author's, when given)."""
     given = (shot.get("place") or {}).get("axes")
@@ -213,6 +225,64 @@ def locate(shot: dict, meshes, areas: list[dict] | None = None) -> tuple[L.Spot,
     return winner[0], winner[1], height, assumed
 
 
+def spot_trouble(place: Place, at: Vector, rays, areas: list[dict]) -> list[str]:
+    """Why no one could stand at a spot to draw this picture (none when one could)."""
+    why = []
+    if not place.clear(at):
+        why.append(L.IN_WALL)
+    if areas and not any(L.inside(a["boxM"], (at.x, at.y)) for a in areas):
+        _, parts = _score(place, at, rays)
+        if parts["close"] > L.THROUGH_WALL_CLOSE:
+            why.append(L.THROUGH_WALL)
+    return why
+
+
+def repair_spot(shot: dict, place: Place, areas: list[dict]) -> tuple[L.Spot, list[str]] | None:
+    """The nearest good spot to the author's (camera.positionM) when theirs is one no one could stand at: the same
+    turn (ruler, place.axes) and the same eye height over the floor, within REPAIR_M; None when theirs is fine or
+    nothing near is better."""
+    if place.tree is None:
+        return None
+    try:
+        cam = fit_camera(shot)
+    except CameraError:
+        return None
+    if cam is None:
+        return None
+    pos = [float(v) for v in shot["camera"]["positionM"]]
+    at = Vector(pos)
+    coarse = L.picture_rays(cam, *L.COARSE_RAYS)
+    why = spot_trouble(place, at, coarse, areas)
+    if not why:
+        return None
+    under = [z for z, _ in place.floors(pos[0], pos[1], 0.0, 12) if z <= pos[2]]
+    floor = max(under) if under else float(place.low[2])
+    height = max(0.3, pos[2] - floor)
+    # Stay in the room the author meant: the area the spot is in, else the nearest one.
+    area = None
+    if areas:
+        area = min(areas, key=lambda a: math.hypot(*L.box_gap(a["boxM"], pos[:2])))
+    best = None
+    for q in L.around((pos[0], pos[1]), L.REFINE_STEP_M, L.REPAIR_M):
+        d = math.hypot(q[0] - pos[0], q[1] - pos[1])
+        if d > L.REPAIR_M or (area is not None and not L.inside(area["boxM"], q, L.CLEAR_M)):
+            continue
+        floors = [z for z, _ in place.floors(q[0], q[1], height)]
+        if not floors:
+            continue
+        fz = min(floors, key=lambda z: abs(z - floor))
+        if abs(fz - floor) > L.ROOF_ABOVE_M:
+            continue
+        p = Vector((q[0], q[1], fz + height))
+        if spot_trouble(place, p, coarse, areas):
+            continue
+        s, parts = _score(place, p, coarse)
+        s -= L.MOVE_COST * d
+        if best is None or s > best.score:
+            best = L.Spot((q[0], q[1], fz + height), list((shot.get("place") or {}).get("axes") or []), s, parts)
+    return (best, why) if best is not None else None
+
+
 #: The second vanishing point's axis for the first's (90° left of it, as camera.py turns the world).
 SECOND = {"+X": "+Y", "+Y": "-X", "-X": "-Y", "-Y": "+X"}
 
@@ -230,13 +300,17 @@ def fill_spot(data: dict, shot: dict, instruction_path) -> tuple[dict, dict | No
     place = shot.get("place") or {}
     cam_cfg = shot.get("camera") or {}
     look = shot.get("look") or {}
-    if not place.get("asset") or (cam_cfg.get("positionM") and look.get("setting")):
+    no_ruler = not (shot.get("ruler") or {}).get("horizonMm")
+    if not place.get("asset") or (cam_cfg.get("positionM") and look.get("setting") and cam_cfg.get("keep")):
         return shot, None
-    try:
-        if fit_camera(shot) is None:
+    if no_ruler and not cam_cfg.get("positionM"):
+        return shot, None
+    if not no_ruler:
+        try:
+            if fit_camera(shot) is None:
+                return shot, None
+        except CameraError:
             return shot, None
-    except CameraError:
-        return shot, None
     path = Path(instruction_path).resolve()
     assets_dir = folder_of(data, "assets", instruction_dir(path))
     assets = read_assets(assets_dir)[0] if assets_dir else []
@@ -246,12 +320,38 @@ def fill_spot(data: dict, shot: dict, instruction_path) -> tuple[dict, dict | No
     bscene.reset()
     coll = bscene.add_place(_place_entry(asset, assets_dir, place))
     meshes = [o for o in coll.all_objects if o.type == "MESH"]
-    if cam_cfg.get("positionM"):
-        # The author's spot: only whether it is under a roof (indoors) is told by the place.
+    if no_ruler:
+        # No ruler, a spot given: the camera looks at the place (its things' middle), as the tool's assumption.
         out = copy.deepcopy(shot)
+        aimed, words = aim_ruler(frame_of(shot["frame"]), cam_cfg["positionM"], things_middle(meshes), cam_cfg.get("lensMm"))
+        out["ruler"] = aimed["ruler"]
+        out.setdefault("place", {})["axes"] = aimed["axes"]
+        out.setdefault("requirement", {}).setdefault("assumptions", []).append(
+            {"path": "ruler", "value": aimed["ruler"], "by": "tool", "note": words[0]}
+        )
         _settle_setting(out, Place(meshes), Vector(cam_cfg["positionM"]))
         bscene.reset()
-        return out, None
+        return out, {"words": words[0]}
+    if cam_cfg.get("positionM"):
+        # The author's spot: whether it is under a roof (indoors) is told by the place; a spot no one could stand
+        # at (in a wall, outside the room looking through its wall) is moved to the nearest that one can.
+        out = copy.deepcopy(shot)
+        where = Place(meshes)
+        said = None
+        if not cam_cfg.get("keep"):
+            moved = repair_spot(shot, where, L.areas_of(asset))
+            if moved is not None:
+                spot, why = moved
+                old = [round(float(v), 2) for v in cam_cfg["positionM"]]
+                out["camera"]["positionM"] = [round(v, 3) for v in spot.position]
+                said = L.moved_words(old, spot, why)
+                out.setdefault("requirement", {}).setdefault("assumptions", []).append(
+                    {"path": "camera.positionM", "value": out["camera"]["positionM"], "by": "tool", "note": said}
+                )
+        if not look.get("setting"):
+            _settle_setting(out, where, Vector(out["camera"]["positionM"]))
+        bscene.reset()
+        return out, ({"spot": None, "words": said} if said else None)
     found = locate(shot, meshes, L.areas_of(asset))
     if found is None:
         bscene.reset()

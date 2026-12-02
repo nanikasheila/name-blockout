@@ -112,6 +112,7 @@ def run_blockout(
     from .blender import people as bpeople
     from .blender import render as brender
     from .blender import scene as bscene
+    from .locate import scene_place
 
     mode = "develop" if develop else "blockout"
 
@@ -132,6 +133,10 @@ def run_blockout(
         req = read_requirement(folder, raw["id"])
         version = current(req)
         shot, replaced = effective(raw, (version or {}).get("answers", {}))
+        # No place of its own: the place of its scene (the tool's assumption).
+        shot, from_scene = scene_place(data, shot)
+        if from_scene:
+            log(f"{label}: {from_scene}")
         findings = check_shot(data, shot, instruction_dir(instruction_path))
         if not is_buildable(findings, shot["id"]) and not force:
             reports.append(

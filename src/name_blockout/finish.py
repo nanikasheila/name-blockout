@@ -138,6 +138,7 @@ def finish_tones(
     index = to_steps(mass, steps)
     for r in EDGE_RS:
         index = clean_edges(index, r)
+    lightened = 0
     if keys is not None:
         index = surface_mode(index, keys, shown & (keys >= 0))
     s = np.asarray(steps, dtype=np.float32)
@@ -152,14 +153,51 @@ def finish_tones(
     # A mark of a few pixels on its own is a speck of the render's noise, not a mark: a line, a joint, a tuft of
     # leaves drawn on purpose is MARK_LEAST pixels at least, joined.
     mark &= ~fragments(mark, MARK_LEAST)
-    out[mark] = s[to_steps(d[mark], steps)]
+    marked = to_steps(d[mark], steps)
+    if keys is not None:
+        # Lighter all together (the marks with their faces: a mark is told against its face's own step).
+        index, lightened = lighten(index, shown, len(steps))
+        out = s[index]
+        marked = np.where((marked >= 1) & (marked <= len(steps) - 2), np.maximum(marked.astype(np.int64) - lightened, 0), marked)
+    out[mark] = s[marked]
     out = np.where(shown, out, d)
     report = {
         "greysBefore": int(np.unique(np.round(d[shown] * 255)).size) if shown.any() else 0,
         "greysAfter": int(np.unique(np.round(out[shown] * 255)).size) if shown.any() else 0,
         "markShare": round(float(mark[shown].mean()) if shown.any() else 0.0, 4),
+        "lightened": lightened,
     }
     return out, report
+
+
+#: A manga's background is mostly paper: the darkest grey on at most this share of the picture, white on at least
+#: this share (r3: 50 % tone over 60–100 % of six panels, "no white anywhere", "a grey photograph").
+MOST_DARK = 0.25
+LEAST_WHITE = 0.3
+#: The lightest grey is left white only where it covers at most this share of the picture.
+LIGHTEST_MOST = 0.5
+
+
+def lighten(index: np.ndarray, shown: np.ndarray, n: int) -> tuple[np.ndarray, int]:
+    """Lighter tones for a picture that is mostly grey: the greys all a step lighter when the darkest grey covers
+    more than MOST_DARK of it, then the lightest grey left white when white covers less than LEAST_WHITE (each
+    face keeps its order; black stays). Returns the steps and how many steps the greys were lightened."""
+    if n < 4 or not shown.any():
+        return index, 0
+    out = index.copy()
+    total = float(shown.sum())
+    k = 0
+    grey = (out >= 1) & (out <= n - 2)
+    if float((shown & (out == n - 2)).sum()) / total > MOST_DARK and grey.any():
+        out[grey] -= 1
+        k = 1
+    if float((shown & (out == 0)).sum()) / total < LEAST_WHITE:
+        greys = out[shown & (out >= 1) & (out <= n - 2)]
+        # (Only when another grey is left, and the lightest is not most of the picture: a close wall all one
+        # grey stays grey, r4: p2 コマ4 came out white paper.)
+        if np.unique(greys).size >= 2 and float((shown & (out == greys.min())).sum()) / total <= LIGHTEST_MOST:
+            out[out == greys.min()] = 0
+    return out, k
 
 
 #: A surface's normal is told apart in this many steps per axis (a room's six walls, a roof's slopes: each its own).
