@@ -1430,9 +1430,13 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
             # ベタ, where a stroke would come out white), ending where the texture lines end.
             where = shadow & ~leaves & ~far_band & (tone[..., 3] > 0.5) & (tone[..., 0] >= BETA_SHOWN * 2)
             if touch["shade"] == "both":
-                # Over a tone, the hatching is for the things' shadows and what they cast: a ceiling, a room's
-                # walls in shade keep their tone alone (2026-12-02: a ceiling hatched all over drowned the room).
+                # Over a tone, the hatching is for the shadows things cast (on a floor, a ground, a top, a wall
+                # facing the light): a face turned from the light, a ceiling, a room's walls keep their tone alone
+                # (2026-12-02: a ceiling hatched all over drowned the room; a low table seen from above was hatched
+                # on every side).
                 where &= ~ceiling & ~room_walls
+                if sun is not None:
+                    where &= faces_sun
             hatch = hatching((h, w), dpi / 25.4, touch["hatchDeg"], touch["hatchMm"])
             hatch *= where * hatch_reach(distance, line_info["foregroundM"], touch["shade"])
             black[..., 3] = np.maximum(black[..., 3], hatch)
