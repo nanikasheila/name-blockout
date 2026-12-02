@@ -329,6 +329,68 @@ def _kit_chair(folder: Path) -> None:
     )
 
 
+def _desk_blend(folder: Path) -> None:
+    """A 素材 made here: an office desk (its top 0.72 m up on two side panels and a back panel), front −Y."""
+    import bpy
+
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    coll = bpy.data.collections.new("机")
+    bpy.context.scene.collection.children.link(coll)
+    parts = {
+        "天板": ((0, 0, 0.7), (1.2, 0.7, 0.04)),
+        "袖L": ((-0.58, 0, 0.34), (0.04, 0.66, 0.68)),
+        "袖R": ((0.58, 0, 0.34), (0.04, 0.66, 0.68)),
+        "幕板": ((0, 0.33, 0.4), (1.12, 0.02, 0.5)),
+    }
+    for name, (centre, size) in parts.items():
+        mesh = bpy.data.meshes.new(name)
+        hx, hy, hz = (v / 2 for v in size)
+        verts = [(centre[0] + sx * hx, centre[1] + sy * hy, centre[2] + sz * hz) for sx in (-1, 1) for sy in (-1, 1) for sz in (-1, 1)]
+        mesh.from_pydata(verts, [], [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)])
+        coll.objects.link(bpy.data.objects.new(name, mesh))
+    folder.mkdir(parents=True, exist_ok=True)
+    bpy.ops.wm.save_as_mainfile(filepath=str(folder / "desk.blend"))
+    (folder / "素材.json").write_text(
+        json.dumps({"assets": [{"name": "机", "kind": "thing", "file": "desk.blend", "license": "own"}]}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+
+@needs_blender
+def test_the_floor_under_a_desk_is_black(tmp_path):
+    """The floor under a desk (covered by its top 0.7 m up, closed by its panels) is ベタ, though within CONTACT_M
+    its sky is open (r7: no ベタ under the desks of an office and a classroom); the foot of the room's corners not."""
+    import numpy as np
+
+    from name_blockout.blender.picture import load
+    from name_blockout.camera import fit_camera
+    from name_blockout.pipeline import run_blockout
+
+    _desk_blend(tmp_path / "素材")
+    data = json.loads((ROOT / "examples" / "indoor" / "指示.json").read_text(encoding="utf-8"))
+    data["folders"] = {"assets": "素材"}
+    shot = data["shots"][0]
+    shot["objects"][1]["label"] = "机"
+    shot["objects"][1]["sizeM"] = [1.2, 0.7, 0.72]
+    (tmp_path / "指示.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    r = run_blockout(tmp_path / "指示.json", preview_dpi=60, log=lambda *_: None, develop=True, keep_ng=True)[0]
+    take = tmp_path / "blockout" / "panel1" / r["take"]
+    check = json.loads((take / "check.json").read_text(encoding="utf-8"))
+    tones = next(c["tones"] for c in check["checks"] if "tones" in c)
+    assert tones["betaShare"] > 0.002, tones
+    plan = json.loads((take / "plan.json").read_text(encoding="utf-8"))
+    desk = next(o for o in plan["objects"] if o["id"] == "o2")["placed"]
+    tone = load(take / "render" / "トーン.png")
+    camera = fit_camera(shot)
+    camera.position = tuple(plan["camera"]["positionM"])
+    sx, sy = tone.shape[1] / camera.width, tone.shape[0] / camera.height
+    cx, cy, _ = desk["centreM"]
+    under = [camera.project((cx + dx, cy + dy, 0.01)) for dx in (-0.3, 0.0, 0.3) for dy in (-0.1, 0.0, 0.1)]
+    seen = [(round(q[1] * sy), round(q[0] * sx)) for q in under if q is not None]
+    seen = [(y, x) for y, x in seen if 0 <= y < tone.shape[0] and 0 <= x < tone.shape[1]]
+    assert seen and np.mean([tone[y, x, 0] < 0.05 for y, x in seen]) > 0.5, [tone[y, x, 0] for y, x in seen]
+
+
 @needs_blender
 def test_develop_sets_down_the_kits_model_for_a_thing_of_its_kind(tmp_path):
     """No 素材 named for the chair: the kit's chair stands in for the tool's shape (a glTF file, turned to stand as

@@ -644,6 +644,17 @@ AIR_VEIL = 0.2
 #: most): a wall's lowest 0.1 m. (A wider, lighter step round it, under 0.8, was tried: on a flight of steps it
 #: read as "a grey blurred ring".)
 CONTACT_M = 0.6
+#: The ベタ's reach (m): what closes over a surface within a desk's height. Under a desk (its top 0.7 m up, its
+#: sides and back closed) the floor keeps 0.26 of the sky within it; a wall's foot and a sofa's 0.52, the floor in
+#: front of the desk 0.42 (measured 2026-12-02). Within CONTACT_M alone, the floor under a desk kept 0.8 and no ベタ
+#: came out (r7: 0–2.5 % black in 18 panels of 20).
+BETA_REACH_M = 1.5
+#: A surface keeping more than COVERED_NEAR of the sky within CONTACT_M but under COVERED_WIDE within BETA_REACH_M
+#: is covered from above (under a desk: 0.8 and 0.26; a corner of two walls' foot 0.28 and 0.27, a wall's foot 0.55
+#: and 0.52): its ベタ counts it as closed over as under a sofa (COVERED_AS).
+COVERED_NEAR = 0.5
+COVERED_WIDE = 0.32
+COVERED_AS = 0.1
 CONTACT_UNDER = (0.62,)
 CONTACT_DEEPER = 0.1
 CONTACT_SAMPLES = 24
@@ -1206,8 +1217,13 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
     # Where a thing meets another (for its contact's shade outdoors, and for the ベタ where a thing all but closes over
     # a surface, indoors too).
     layer.material_override = _occlusion()
-    contact = _render(out_dir / "_contact.exr", CONTACT_SAMPLES, exact=True)[..., 0]
-    open_sky = blur(contact, CONTACT_BLUR_PX)
+    contact = _render(out_dir / "_contact.exr", CONTACT_SAMPLES, exact=True)
+    open_sky = blur(contact[..., 0], CONTACT_BLUR_PX)
+    # Covered from above within a desk's height (the floor under a desk: open within CONTACT_M, closed within
+    # BETA_REACH_M) counts as closed over for the ベタ; a corner's foot (closed near by its walls) as it was.
+    wide = blur(contact[..., 1], CONTACT_BLUR_PX)
+    open_wide = np.where((open_sky > COVERED_NEAR) & (wide < COVERED_WIDE), COVERED_AS, open_sky).astype(np.float32)
+    contact = contact[..., 0]
     # Which solar cell (a face of the model) each pixel shows: light joints between them.
     cell_ids = None
     if any(o.get("nb_cell_faces") for o in built.get("place", [])):
@@ -1398,8 +1414,8 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
         tone[band, :3] = (1.0 - np.asarray(palette, dtype=np.float32)[step])[:, None]
     # ベタ where a thing all but closes over a surface in its shade (under a sofa, inside a shelf): the picture's black.
     beta_where = toned_shadow & ~leaves & ~tufted & ~far_band & (tone[..., 3] > 0.5)
-    beta = deepest_shade(open_sky, beta_where)
-    beta = whole_beta(beta, open_sky, surfaces, upright, beta_where, plan["render"]["dpi"] / 25.4)
+    beta = deepest_shade(open_wide, beta_where)
+    beta = whole_beta(beta, open_wide, surfaces, upright, beta_where, plan["render"]["dpi"] / 25.4)
     beta &= ~clear_of(beta.shape, plan["develop"].get("clear"))
     tone[beta, :3] = 0.0
     finish_info["betaShare"] = round(float(beta.mean()), 4)
@@ -1884,7 +1900,7 @@ def _thing_ids():
 
 def _occlusion():
     """A material showing how much of the half of the sky over each surface is clear of other things within
-    CONTACT_M (1: all of it; to be read back exactly)."""
+    CONTACT_M (red) and within BETA_REACH_M (green) (1: all of it; to be read back exactly)."""
     mat = bpy.data.materials.get(PREFIX + "occlusion") or bpy.data.materials.new(PREFIX + "occlusion")
     mat.use_nodes = True
     nodes, links = mat.node_tree.nodes, mat.node_tree.links
@@ -1893,9 +1909,17 @@ def _occlusion():
     near = nodes.new("ShaderNodeAmbientOcclusion")
     near.samples = 4
     near.inputs["Distance"].default_value = CONTACT_M
+    # (Green: the same within BETA_REACH_M, for the ベタ under a desk, inside a shelf.)
+    wide = nodes.new("ShaderNodeAmbientOcclusion")
+    wide.samples = 4
+    wide.inputs["Distance"].default_value = BETA_REACH_M
+    both = nodes.new("ShaderNodeCombineColor")
+    links.new(near.outputs["AO"], both.inputs[0])
+    links.new(wide.outputs["AO"], both.inputs[1])
+    both.inputs[2].default_value = 1.0
     emit = nodes.new("ShaderNodeEmission")
-    links.new(near.outputs["AO"], emit.inputs["Strength"])
-    emit.inputs["Color"].default_value = (1.0, 1.0, 1.0, 1.0)
+    links.new(both.outputs[0], emit.inputs["Color"])
+    emit.inputs["Strength"].default_value = 1.0
     links.new(emit.outputs[0], out.inputs[0])
     return mat
 
