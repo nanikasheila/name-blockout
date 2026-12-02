@@ -140,12 +140,22 @@ def things_middle(meshes) -> tuple[float, float, float]:
     return tuple(float(v) for v in (p.min(axis=0) + p.max(axis=0)) / 2)
 
 
+#: A thing lower than this share of its width lies flat like a ground (a site's slab, a city's low mass).
+SPRAWL_SHARE = 0.02
+
+
 def things_extent(meshes) -> tuple[tuple[float, float, float], float, float]:
-    """A place's things (its grounds left out): their middle, how far they reach from it across, and their top (m)."""
+    """A place's things (its grounds left out, and what lies flat and sprawls like one: a site's slab, a city's low
+    mass round it): their middle, how far they reach from it across, and their top (m). (r6: a headquarters 720 m
+    across in a city mass 3.8 km across was looked at from 6 km off.)"""
     pts = []
     for o in meshes:
         if o.type == "MESH" and not o.hide_render and not o.get("nb_ground"):
-            pts += [(o.matrix_world @ Vector(c))[:] for c in o.bound_box]
+            box = [(o.matrix_world @ Vector(c))[:] for c in o.bound_box]
+            size = np.ptp(np.array(box, dtype=float), axis=0)
+            if size[2] < SPRAWL_SHARE * max(size[0], size[1]):
+                continue
+            pts += box
     if not pts:
         pts = [(o.matrix_world @ Vector(c))[:] for o in meshes for c in o.bound_box]
     p = np.array(pts, dtype=float)
