@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 import numpy as np
+import pytest
 
 from name_blockout import finish as F
 
@@ -232,3 +233,14 @@ def test_one_grey_over_most_of_the_picture_is_told_apart():
     # Under the limit: as it was.
     out[:6] = 0.0
     assert (spread_tones(out, shown, lit_flat, distance, steps)[0] == out).all()
+
+
+def test_under_a_rooms_lamps_a_face_in_shade_is_a_step_over_its_own_tone():
+    # r7: under the ceiling's light the walls, shelves, pots and sashes all fell to the shadow's 30 %.
+    from name_blockout.finish import LAMP_SHADE, lamp_shade
+
+    screen = (0.0, 0.1, 0.3, 0.5, 1.0)
+    lit = np.array([0.0, 0.1, 0.15, 0.3, 1.0], dtype=np.float32)  # white wall, cloth, metal, wood, black paint
+    assert lamp_shade(lit, screen, screen=True).tolist() == pytest.approx([0.1, 0.3, 0.3, 0.5, 1.0])
+    assert len(set(lamp_shade(lit, screen, screen=True).tolist())) == 4  # not one grey
+    assert lamp_shade(lit).tolist() == pytest.approx([LAMP_SHADE, 0.2, 0.25, 0.4, 1.0])

@@ -250,9 +250,11 @@ def test_a_room_under_its_lamps_is_toned_by_how_its_faces_turn(tmp_path):
     density = np.round(1.0 - tone[..., 0], 2)
     # The ceiling (the picture's top rows): at most a step over its lit tone.
     assert np.median(density[: h // 10]) <= 0.15, np.unique(density[: h // 10], return_counts=True)
-    # The walls in shade: more than one step among them.
+    # The walls in shade: more than one step among them, the one square on white (r7: from a step over, a room's
+    # white walls, shelves and pots came out one 30 % sheet).
     walls = density[h // 4 : h // 2]
-    assert len({v for v in np.unique(walls) if 0.05 <= v <= 0.5 and (walls == v).mean() > 0.03}) >= 2, np.unique(walls, return_counts=True)
+    assert len({v for v in np.unique(walls) if v <= 0.5 and (walls == v).mean() > 0.03}) >= 2, np.unique(walls, return_counts=True)
+    assert (walls == 0.0).mean() > 0.3 and (walls >= 0.3).mean() < 0.3, np.unique(walls, return_counts=True)
 
 
 def _chair_blend(folder: Path) -> None:

@@ -255,6 +255,24 @@ def spread_tones(
     return res, max(shares, default=0.0)
 
 
+#: Under a room's lamps (look.light.key interior), a face out of their light is this much denser than lit (the
+#: finer steps of a touch), or the next screen tone over its own.
+LAMP_SHADE = 0.1
+
+
+def lamp_shade(lit: np.ndarray, steps=TONE_STEPS, screen: bool = False) -> np.ndarray:
+    """The densities of a room's faces out of its lamps' light: each a step over its own lit density (`lit`), not
+    the material's tone in the sun's shadow. A room is lit all round by its lamps and the light off its walls: a
+    wall turned from them is a shade of its own white, a shelf of its own wood (r7: under the ceiling's light every
+    upright face fell to the shadow's 30 %, the walls, the shelves, the pots and the sashes one grey). Black stays."""
+    if not screen:
+        return np.where(lit >= 1.0, lit, np.minimum(lit + LAMP_SHADE, 1.0)).astype(lit.dtype)
+    s = np.asarray(steps, dtype=np.float32)
+    index = to_steps(lit, steps).astype(np.int64)
+    black = index == s.size - 1
+    return np.where(black, s[-1], s[np.minimum(index + 1, s.size - 2)]).astype(lit.dtype)
+
+
 #: A picture more than this share in shadow has no sunlit side to tell its shadows against (an overcast street, a
 #: room in the shade): its shadows are not set apart.
 SHADOW_APART_MOST = 0.8

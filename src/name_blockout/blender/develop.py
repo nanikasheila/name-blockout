@@ -43,6 +43,7 @@ from ..finish import (
     clear_of,
     deepest_shade,
     finish_tones,
+    lamp_shade,
     near_lines,
     shade_masses,
     shadow_apart,
@@ -1204,6 +1205,11 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
     lit_tones = _render(out_dir / "_lit.png", 4)
     _set_materials(built, plan, "shadowTone", ground, line_info["foregroundM"])
     shadow_tones = _render(out_dir / "_shadow.png", 4)
+    if light.get("key") == "interior":
+        # Under the room's lamps: out of their light, a step over each face's own lit tone (finish.lamp_shade).
+        shaded = lamp_shade(1.0 - lit_tones[..., 0], tones_of(touch), touch["tones"] == "screen")
+        shadow_tones = lit_tones.copy()
+        shadow_tones[..., :3] = (1.0 - shaded)[..., None]
     scene.cycles.max_bounces = 0
     # Which pixels show leaves, and how high in their clump.
     clumps = None
@@ -1337,12 +1343,14 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
         share = np.where(square_on, WALL_SHADE[0], np.where(turned_right, WALL_SHADE[1], WALL_SHADE[2]))[..., None]
         tone[walls, :3] = (lit_tones[..., :3] + (tone[..., :3] - lit_tones[..., :3]) * share)[walls]
         if touch["tones"] == "screen":
-            # With a few screen tones the thirds would fall on one tone: the walls take the next one, two and three
-            # tones over their lit one instead (at most the densest grey).
+            # With a few screen tones the thirds would fall on one tone: the walls take their lit tone square on, the
+            # next one and two tones over it turned (at most the densest grey). (r7: from 1, 2 and 3 tones over,
+            # a room's white walls, its wooden shelves and its pots came out one 30 % sheet; square on, a white
+            # wall is white.)
             palette = tones_of(touch)
             greys = len(palette) - 2
             lit_step = to_steps(1.0 - lit_tones[..., 0], palette).astype(np.int64)
-            turn = np.where(square_on, 1, np.where(turned_right, 2, 3))
+            turn = np.where(square_on, 0, np.where(turned_right, 1, 2))
             step = np.minimum(lit_step + turn, greys)
             tone[walls, :3] = (1.0 - np.asarray(palette, dtype=np.float32)[step])[walls][:, None]
     # The air between the eye and a far thing.
