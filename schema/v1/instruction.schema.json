@@ -286,6 +286,7 @@
                 "minItems": 2,
                 "maxItems": 3
               },
+              "turnDeg": { "description": "俯瞰図で決めた向き（Z まわりの度。素材の +X、作る形の幅の向きが 0°）。positionM と一緒に書くと、カメラの向きによらずこの向きに置く（斜めの車路に停めた車）。", "type": "number" },
               "axis": { "description": "物の辺が向かう消失点（1 か 2）。なければ場の線と同じ（1）。", "enum": [1, 2] },
               "facing": { "description": "向きの言葉（横向き・正面・斜め・ドアをこちら に など）。", "type": "string" },
               "show": { "description": "見せたい面（開いたドア・正面の看板 など）。", "type": "string" },

@@ -156,6 +156,8 @@ def build_plan(
             entry["footless"] = True
         if obj.get("positionM"):
             entry["fixedPlace"] = True
+            if obj.get("turnDeg") is not None:
+                entry["turnDeg"] = float(obj["turnDeg"])
             if placed.iou < PLACED_OVERLAP:
                 notes.append(
                     f"物「{obj['label']}」: 俯瞰図の位置に置くと、ネームの範囲との重なりは {placed.iou * 100:.0f}%（位置か大きさ、どちらかがネームと違う）"

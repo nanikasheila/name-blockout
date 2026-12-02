@@ -1274,3 +1274,22 @@ def test_develop_a_street_of_the_town_laid_over_the_places_lawn(tmp_path):
     assert tone[y - 3 : y + 4, x - 3 : x + 4, 0].max() > 0.95 and tone[y - 3 : y + 4, x - 3 : x + 4, 0].min() < 0.7
     y, x = at((6.0, -8.1, 0.0))
     assert tone[y - 3 : y + 4, x - 3 : x + 4, 0].max() < 0.95
+
+
+@needs_blender
+def test_an_eye_over_a_ceiling_goes_down_into_the_room():
+    import bpy
+    from mathutils import Vector
+
+    from name_blockout import locate as L
+    from name_blockout.blender.locate import Place
+
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0.0, 0.0, -0.1), scale=(10.0, 10.0, 0.2))  # the floor
+    bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0.0, 0.0, 3.1), scale=(10.0, 10.0, 0.2))  # the ceiling slab
+    place = Place([o for o in bpy.context.scene.objects if o.type == "MESH"])
+    ceiling, floor = place.over_slab(Vector((0.0, 0.0, 3.6)))
+    assert abs(ceiling - 3.0) < 1e-4 and abs(floor - 0.0) < 1e-4
+    # In the room, or high over the roof: not over a ceiling.
+    assert place.over_slab(Vector((0.0, 0.0, 1.5))) is None and place.over_slab(Vector((0.0, 0.0, 8.0))) is None
+    assert L.ABOVE_CEILING

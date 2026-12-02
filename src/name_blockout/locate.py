@@ -75,6 +75,14 @@ MOVE_COST = 0.3
 THROUGH_WALL_CLOSE = 0.15
 IN_WALL = "目の 0.35 m 以内に壁や物がある"
 THROUGH_WALL = "部屋の外から壁ごしに見ている"
+ABOVE_CEILING = "目が天井（床板）より上にある"
+#: The eye is over a ceiling when the first surface under it, within EYE_OVER_SLAB_M, is the top of a slab at most
+#: SLAB_M thick with a room's height (ROOM_UNDER_M) under it (r4: p17 コマ2's eye at 3.9 m over a 3.37 m ceiling).
+#: It goes down to CEILING_CLEAR_M under the ceiling.
+EYE_OVER_SLAB_M = 1.2
+SLAB_M = 0.8
+ROOM_UNDER_M = 2.0
+CEILING_CLEAR_M = 0.2
 
 
 def box_gap(box: list[float], xy) -> tuple[float, float]:
@@ -277,42 +285,74 @@ def scene_place(data: dict, shot: dict) -> tuple[dict, str | None]:
     return out, note
 
 
-#: A standing figure's eye differs from the camera's by more than this (m, or this share of the camera's height) and
-#: the camera is put at the figure's (r4: p6 コマ4 at 3.1 m drew its people 1.9 times too tall, p5 コマ1 at 3.9 m
-#: 2.1–2.25 m tall).
-FIGURE_EYE_OFF_M = 0.3
-FIGURE_EYE_OFF_SHARE = 0.2
-#: The eye heights a figure may put the camera at (m over the floor): not lower than a child crouching, not higher
-#: than a storey (a higher eye is the author's to give).
+#: The people a picture is drawn round must come out a person's size (people.PERSON_M) on the floor the camera
+#: stands over; when the median of theirs does not, the camera's height over that floor is off (r4: p11 コマ2 at
+#: 3.1 m drew its people 1.9 times too tall, p5 コマ2 1.6 times). A person's height scales with the eye's height over
+#: the floor they stand on (whichever way the camera looks), so the eye is put at the height that makes the median
+#: FIGURE_EYE_TO (a standing grown-up when they come out too tall, a sitting one when too small).
+FIGURE_EYE_TO = {"tall": 1.6, "small": 1.2}
+#: …only for an eye a person or a storey could have (not an aerial view), and to one such.
 FIGURE_EYE_RANGE = (0.3, 3.0)
+FIGURE_EYE_FROM_MOST = 4.5
 
 
-def figure_eye(shot: dict) -> tuple[float, list[str]] | None:
-    """The eye height (m over the floor the figures stand on) the rough's standing figures say, with their names:
-    the median of theirs (not those cut by the frame, nor sitting or lying); None when none says one."""
+def figure_heights(shot: dict, floor_z: float) -> list[tuple[str, float]]:
+    """How tall the shot's people come out (m) standing on the level floor at `floor_z` under the camera
+    (camera.positionM): the instruction's figures (not cut, not sitting or lying) and the rough's people whose feet
+    are in the panel."""
     from .camera import CameraError, fit_camera
     from .instruction import frame_of
-    from .solve import DEFAULT_FIGURE_M, camera_height_from_figure
+    from .people import height_over, people_of
 
     try:
         cam = fit_camera(shot)
     except CameraError:
-        return None
+        return []
     if cam is None:
-        return None
+        return []
     frame = frame_of(shot["frame"])
-    got = []
+    eye = cam.position
+    boxes = []
     for fig in shot.get("figures") or []:
-        if fig.get("cut") or fig.get("pose") not in (None, "stand"):
+        if not fig.get("cut") and fig.get("pose") in (None, "stand"):
+            boxes.append((fig.get("name") or fig["id"], frame.px_box(fig["shapeMm"])))
+    if not boxes:
+        boxes = [(p.id, p.box) for p in people_of(shot, frame) if p.feet is not None]
+    out = []
+    for name, (x0, y0, x1, y1) in boxes:
+        feet = cam.ray(((x0 + x1) / 2, y1))
+        if feet[2] >= -1e-6:
             continue
-        h = camera_height_from_figure(cam, frame.px_box(fig["shapeMm"]), float(fig.get("heightM") or DEFAULT_FIGURE_M))
-        if h is not None and FIGURE_EYE_RANGE[0] <= h <= FIGURE_EYE_RANGE[1]:
-            got.append((h, fig.get("name") or fig["id"]))
+        t = (floor_z - eye[2]) / feet[2]
+        at = (eye[0] + t * feet[0], eye[1] + t * feet[1], floor_z)
+        h = height_over(eye, at, cam.ray(((x0 + x1) / 2, y0)))
+        if math.isfinite(h) and h > 0:
+            out.append((name, h))
+    return out
+
+
+def figure_eye(shot: dict, floor_z: float) -> tuple[float, str] | None:
+    """The eye's height over `floor_z` that makes the shot's people a person's size, with the words saying so; None
+    when they are one already (or none can say)."""
+    from .people import PERSON_M
+
+    eye = float(shot["camera"]["positionM"][2]) - floor_z
+    got = figure_heights(shot, floor_z)
+    if not got or not 0.0 < eye <= FIGURE_EYE_FROM_MOST:
+        return None
+    # (A figure that comes out over twice a person's size or under half has its feet hidden, not on this floor: a
+    # person behind a desk, its bottom at the desk's top. It says nothing.)
+    got = [(n, h) for n, h in got if PERSON_M[0] / 2 <= h <= PERSON_M[1] * 2]
     if not got:
         return None
-    return float(np.median([h for h, _ in got])), [n for _, n in got]
-
-
-def eye_off(now: float, said: float) -> bool:
-    """Whether the camera's eye height (`now`, m over the floor) is off the figures' (`said`)."""
-    return abs(now - said) > max(FIGURE_EYE_OFF_M, FIGURE_EYE_OFF_SHARE * now)
+    median = float(np.median([h for _, h in got]))
+    if PERSON_M[0] <= median <= PERSON_M[1]:
+        return None
+    to = FIGURE_EYE_TO["tall" if median > PERSON_M[1] else "small"]
+    new = min(max(eye * to / median, FIGURE_EYE_RANGE[0]), FIGURE_EYE_RANGE[1])
+    names = "・".join(n for n, _ in got)
+    words = (
+        f"ラフの人物（{names}）が床の上で {median:.2f}m に見える（人は {PERSON_M[0]}〜{PERSON_M[1]}m）ので、"
+        f"カメラの高さを床から {eye:.2f}m → {new:.2f}m に"
+    )
+    return new, words

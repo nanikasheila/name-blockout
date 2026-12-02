@@ -1142,6 +1142,9 @@ def add_thing(obj: dict, camera_at, coll):
     to_camera = Vector((camera_at[0] - centre.x, camera_at[1] - centre.y, 0.0))
     if front.dot(to_camera) < 0:
         turn += math.pi
+    if obj.get("turnDeg") is not None:
+        # Turned on the top view (a van parked along a drive at 38°): as given, whichever way the camera is.
+        turn = math.radians(obj["turnDeg"])
     k = min(w / max(size.x, 1e-6), d / max(size.y, 1e-6), h / max(size.z, 1e-6))
     holder = bpy.data.objects.new(PREFIX + "thing_" + obj["id"], None)
     coll.objects.link(holder)
@@ -1210,6 +1213,8 @@ def add_shape(obj: dict, camera_at, coll, material):
     front = Matrix.Rotation(turn, 3, "Z") @ Vector((0, -1, 0))
     if front.dot(Vector((camera_at[0] - centre.x, camera_at[1] - centre.y, 0.0))) < 0:
         turn += math.pi
+    if obj.get("turnDeg") is not None:
+        turn = math.radians(obj["turnDeg"])
     holder = bpy.data.objects.new(PREFIX + "thing_" + obj["id"], None)
     coll.objects.link(holder)
     holder.matrix_world = Matrix.Translation(centre) @ Matrix.Rotation(turn, 4, "Z")

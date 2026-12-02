@@ -105,6 +105,19 @@ class Place:
                 return False
         return True
 
+    def over_slab(self, at: Vector) -> tuple[float, float] | None:
+        """(the ceiling's underside, the floor of the room under it) when the eye at `at` is over a ceiling (a slab with
+        a room under it, locate.ABOVE_CEILING); None when it is not."""
+        loc, normal, _i, dist = self.tree.ray_cast(at, DOWN, L.EYE_OVER_SLAB_M)
+        if loc is None or abs(normal.z) < L.STAND_NZ:
+            return None
+        inside, back, _i, _d = self.tree.ray_cast(loc + DOWN * 1e-3, DOWN, L.SLAB_M)
+        # Going on down from its top, the slab's underside is met from inside (its normal turned the ray's way).
+        if inside is None or back.dot(DOWN) <= 0.0:
+            return None
+        under = [z for z, _ in self.floors(at.x, at.y, 0.0, 12) if z <= inside.z - L.ROOM_UNDER_M]
+        return (inside.z, max(under)) if under else None
+
     def clear(self, at: Vector) -> bool:
         """Nothing within reach of the eye round it."""
         for k in range(8):
@@ -228,6 +241,8 @@ def locate(shot: dict, meshes, areas: list[dict] | None = None) -> tuple[L.Spot,
 def spot_trouble(place: Place, at: Vector, rays, areas: list[dict]) -> list[str]:
     """Why no one could stand at a spot to draw this picture (none when one could)."""
     why = []
+    if place.over_slab(at) is not None:
+        why.append(L.ABOVE_CEILING)
     if not place.clear(at):
         why.append(L.IN_WALL)
     if areas and not any(L.inside(a["boxM"], (at.x, at.y)) for a in areas):
@@ -255,9 +270,20 @@ def repair_spot(shot: dict, place: Place, areas: list[dict]) -> tuple[L.Spot, li
     why = spot_trouble(place, at, coarse, areas)
     if not why:
         return None
-    under = [z for z, _ in place.floors(pos[0], pos[1], 0.0, 12) if z <= pos[2]]
-    floor = max(under) if under else float(place.low[2])
-    height = max(0.3, pos[2] - floor)
+    slab = place.over_slab(at) if L.ABOVE_CEILING in why else None
+    if slab is not None:
+        # Over a ceiling: down into the room under it, as high as it lets the eye be.
+        ceiling, floor = slab
+        at = Vector((pos[0], pos[1], ceiling - L.CEILING_CLEAR_M))
+        pos[2] = at.z
+        if not spot_trouble(place, at, coarse, areas):
+            spot = L.Spot((pos[0], pos[1], pos[2]), list((shot.get("place") or {}).get("axes") or []), 0.0, {})
+            return spot, why
+        height = at.z - floor
+    else:
+        under = [z for z, _ in place.floors(pos[0], pos[1], 0.0, 12) if z <= pos[2]]
+        floor = max(under) if under else float(place.low[2])
+        height = max(0.3, pos[2] - floor)
     # Stay in the room the author meant: the area the spot is in, else the nearest one.
     area = None
     if areas:
@@ -284,20 +310,16 @@ def repair_spot(shot: dict, place: Place, areas: list[dict]) -> tuple[L.Spot, li
 
 
 def figure_spot(shot: dict, place: Place) -> str | None:
-    """The author's spot (camera.positionM) at the eye height the rough's standing figures say, when its own is off
-    theirs (locate.figure_eye): `shot` changed, with the tool's assumption; the words, or None when it stays."""
+    """The spot's eye height (camera.positionM) set to what the rough's people say, when they come out no person's
+    size on the floor under it (locate.figure_eye): `shot` changed, with the tool's assumption; the words, or None."""
     pos = [float(v) for v in shot["camera"]["positionM"]]
-    said = L.figure_eye(shot)
-    if said is None:
-        return None
     under = [z for z, _ in place.floors(pos[0], pos[1], 0.0, 12) if z <= pos[2]]
     floor = max(under) if under else float(place.low[2])
-    now = pos[2] - floor
-    eye, names = said
-    if not L.eye_off(now, eye):
+    said = L.figure_eye(shot, floor)
+    if said is None:
         return None
+    eye, words = said
     shot["camera"]["positionM"] = [round(pos[0], 3), round(pos[1], 3), round(floor + eye, 3)]
-    words = f"人物「{'・'.join(names)}」の大きさから、カメラの高さを床から {now:.2f}m → {eye:.2f}m に"
     shot.setdefault("requirement", {}).setdefault("assumptions", []).append(
         {"path": "camera.positionM", "value": shot["camera"]["positionM"], "by": "tool", "note": words}
     )

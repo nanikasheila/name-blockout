@@ -206,19 +206,23 @@ def test_the_figures_say_the_eye_height():
     import json
     from pathlib import Path
 
-    from name_blockout.locate import eye_off, figure_eye
+    from name_blockout.locate import figure_eye, figure_heights
 
     data = json.loads((Path(__file__).parent.parent / "examples" / "two-point" / "指示.json").read_text(encoding="utf-8"))
     shot = data["shots"][0]
-    got = figure_eye(shot)
-    assert got is not None and got[1] == ["人"]
-    eye = got[0]
-    assert 0.3 <= eye <= 3.0
-    # Drawn twice as tall from the same feet: the eye half as high. A figure cut by the frame or sitting says nothing.
-    (x0, y0), _, (x1, y1), _ = shot["figures"][0]["shapeMm"]
-    shot["figures"][0]["shapeMm"] = [[x0, y1 - 2 * (y1 - y0)], [x1, y1 - 2 * (y1 - y0)], [x1, y1], [x0, y1]]
-    assert abs(figure_eye(shot)[0] - eye / 2) < 0.02
+    shot["camera"]["positionM"] = [0.0, -8.0, 1.5]
+    (name, h), *_ = figure_heights(shot, 0.0)
+    assert name == "人" and 0.5 < h < 4.0
+    # A person comes out as tall as the eye is high over the floor: the eye at the height that makes them 1.6 m
+    # (too tall) or 1.2 m (too small); none when they are a person's size.
+    for eye in (1.5 * 1.6 / h * 1.5, 1.5 * 1.6 / h * 0.5):
+        shot["camera"]["positionM"][2] = eye
+        got = figure_heights(shot, 0.0)[0][1]
+        fixed = figure_eye(shot, 0.0)
+        if 0.9 <= got <= 2.1:
+            assert fixed is None
+        else:
+            assert fixed is not None and abs(fixed[0] - eye * (1.6 if got > 2.1 else 1.2) / got) < 1e-6
+    # A figure sitting or cut by the frame says nothing; nor does one whose feet are hidden (twice a person's size).
     shot["figures"][0]["pose"] = "sit"
-    assert figure_eye(shot) is None
-    # Off by more than 0.3 m or a fifth of the camera's height.
-    assert eye_off(3.1, 1.6) and not eye_off(1.5, 1.7) and eye_off(1.0, 1.35) is True
+    assert figure_heights(shot, 0.0) == [] or all(n != "人" for n, _ in figure_heights(shot, 0.0))
