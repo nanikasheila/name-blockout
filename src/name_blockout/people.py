@@ -45,6 +45,10 @@ PERSON_M = (0.9, 2.1)
 #: it is tall is a line.
 ASPECT_MOST = 1.6
 THIN_MOST = 0.12
+#: Groups in one row of writing overlap in height by this share of the smaller one's at least.
+ROW_OVERLAP = 0.7
+#: …and are about as tall (the smaller at least this share of the taller): letters of one hand.
+ROW_ALIKE = 0.7
 #: The head: the top of a group, as a share of its height (at most HEAD_MOST of the panel's height).
 HEAD_SHARE = 0.3
 HEAD_MOST = 0.35
@@ -85,12 +89,40 @@ def _inside_share(a, b) -> float:
     return w * h / area
 
 
+def _same_row(a, b) -> bool:
+    """Two groups (x0, y0, x1, y1) side by side in one line of writing: their heights overlap by most of the smaller
+    one's, they are about as tall, and the gap between them is under the taller one's height."""
+    ha, hb = a[3] - a[1], b[3] - b[1]
+    overlap = min(a[3], b[3]) - max(a[1], b[1])
+    gap = max(a[0], b[0]) - min(a[2], b[2])
+    alike = min(ha, hb) >= ROW_ALIKE * max(ha, hb)
+    return alike and overlap >= ROW_OVERLAP * min(ha, hb) and gap <= max(ha, hb)
+
+
+def writing(groups) -> set[int]:
+    """The groups (indexes) that are words written by hand in the panel: a group as wide as a line of words
+    (ASPECT_MOST), and the groups in a row with it (one letter of a word on its own is narrow enough to be a
+    figure: r2, a note "ストラオバの…" written in the panel read as a person 6.3 m tall)."""
+    words = {i for i, g in enumerate(groups) if g[2] - g[0] > ASPECT_MOST * (g[3] - g[1])}
+    grown = True
+    while grown:
+        grown = False
+        for i, g in enumerate(groups):
+            if i not in words and any(_same_row(g, groups[j]) for j in words):
+                words.add(i)
+                grown = True
+    return words
+
+
 def people_of(shot: dict, frame) -> list[Person]:
     """The people the rough shows in a shot's panel (frame: instruction.Frame), right to left as the rough gives them."""
     groups = (shot.get("rough") or {}).get("groupsMm") or []
     balloons = [frame.px_box([b["boxMm"][:2], b["boxMm"][2:]]) for b in shot.get("balloons") or [] if b.get("boxMm")]
+    words = writing(groups)
     out = []
-    for g in groups:
+    for i, g in enumerate(groups):
+        if i in words:
+            continue
         a, b = frame.px((g[0], g[1])), frame.px((g[2], g[3]))
         x0, y0 = max(0.0, a[0]), max(0.0, a[1])
         x1, y1 = min(float(frame.width), b[0]), min(float(frame.height), b[1])

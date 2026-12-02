@@ -99,3 +99,59 @@ def test_a_plant_in_three_values_as_clean_masses():
     masses = shade_masses(white, black, region)
     assert set(np.unique(masses[region])) <= {0, 1, 2} and (masses[~region] == 3).all()
     assert (masses[8:17, 8:32] == 0).all() and (masses[28:33, 8:32] == 2).all()
+
+
+def test_screen_tones_keep_a_deep_shadow_grey():
+    # With the few screen tones, a deep cast shadow (0.8) is the densest grey, black only from BLACK_FROM.
+    steps = (0.0, 0.1, 0.3, 0.5, 1.0)
+    d = np.array([0.04, 0.12, 0.35, 0.8, 0.95], dtype=np.float32)
+    assert [steps[i] for i in F.to_steps(d, steps)] == [0.0, 0.1, 0.3, 0.5, 1.0]
+    # Every 5 %: the nearest as before.
+    assert F.TONE_STEPS[F.to_steps(np.array([0.8], dtype=np.float32))[0]] == 0.8
+
+
+def test_a_walls_beta_is_all_of_its_shade_or_none():
+    h, w = 20, 40
+    keys = np.zeros((h, w), dtype=np.int64)
+    keys[:, 20:] = 1  # two walls
+    upright = np.ones((h, w), dtype=bool)
+    where = np.ones((h, w), dtype=bool)
+    beta = np.zeros((h, w), dtype=bool)
+    beta[:, :14] = True  # most of the left wall: black all over it
+    beta[5:9, 25:28] = True  # a blot on the right wall: none
+    sky = np.zeros((h, w), dtype=np.float32)
+    out = F.whole_beta(beta, sky, keys, upright, where, 4.0)
+    assert out[:, :20].all() and not out[:, 20:].any()
+
+
+def test_a_floors_beta_is_only_under_a_thing_and_no_sliver():
+    h, w = 30, 30
+    keys = np.zeros((h, w), dtype=np.int64)
+    upright = np.zeros((h, w), dtype=bool)
+    where = np.ones((h, w), dtype=bool)
+    sky = np.full((h, w), 0.25, dtype=np.float32)  # the foot of a corner of two walls
+    sky[10:20, 10:20] = 0.05  # under a sofa
+    beta = np.ones((h, w), dtype=bool)
+    beta[0, :] = True
+    out = F.whole_beta(beta, sky, keys, upright, where, 4.0)
+    assert out[10:20, 10:20].all() and out.sum() == 100
+    sliver = np.zeros((h, w), dtype=bool)
+    sliver[5, 2:28] = True
+    assert not F.whole_beta(sliver, np.zeros((h, w), dtype=np.float32), keys, upright, where, 4.0).any()
+
+
+def test_no_beta_in_a_head_or_a_balloon():
+    out = F.clear_of((10, 10), [[2, 2, 5.5, 4], [8, 8, 20, 20]])
+    assert out[2:4, 2:6].all() and out[8:, 8:].all() and out.sum() == 8 + 4
+
+
+def test_a_faces_screen_tone_is_the_one_most_of_it_has():
+    # A wall's grain snapped between 10 % and 30 % comes out a camouflage: the face takes the tone most of it has.
+    steps = (0.0, 0.1, 0.3, 0.5, 1.0)
+    rng = np.random.default_rng(1)
+    d = np.full((40, 40), 0.24, dtype=np.float32) + rng.normal(0, 0.06, (40, 40)).astype(np.float32)
+    keys = np.zeros((40, 40), dtype=np.int64)
+    keys[:, 20:] = 1
+    d[:, 20:] = 0.5
+    out, _ = F.finish_tones(d, np.ones((40, 40), dtype=bool), None, steps, keys)
+    assert np.unique(out[:, :20]).size == 1 and np.allclose(np.unique(out), [0.3, 0.5])

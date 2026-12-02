@@ -36,7 +36,7 @@ import bpy
 import numpy as np
 from mathutils import Vector
 
-from ..finish import blur, by_surface, deepest_shade, finish_tones, near_lines, shade_masses, surface_keys
+from ..finish import blur, by_surface, clear_of, deepest_shade, finish_tones, near_lines, shade_masses, surface_keys, to_steps, whole_beta
 from ..groundmarks import KIND_CODES, laid_streets
 from ..groundmarks import counts as mark_counts
 from ..groundmarks import draw as draw_marks
@@ -45,7 +45,7 @@ from ..leafmarks import draw as draw_tufts
 from ..leafmarks import tufts as leaf_tufts
 from ..lines import FOREGROUND_MIN_INDOOR_M, FOREGROUND_MIN_M, W_MIN_MM, boundary_lines, tone_floor
 from ..materials import CAST_MOST, DEFAULT, GLASS_MIRROR, GLASS_MIRROR_BASE, LIBRARY, cast_deeper, mirrors, seen
-from ..touch import hatching, tone_steps, touch_of
+from ..touch import hatching, tones_of, touch_of
 from ..town import street_lines
 from .picture import load as _load
 from .picture import save as _save
@@ -1042,6 +1042,7 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
     toward = np.asarray((light.get("sun") or {}).get("direction") or (0.0, 0.0, 1.0), dtype=np.float32)
     faces_sun = ((normals @ (toward / max(float(np.linalg.norm(toward)), 1e-6))) > CAST_FACING)[::by, ::by][:h, :w].copy()
     far_band = backdrop[::by, ::by][:h, :w].copy()
+    ground_px = lot[::by, ::by][:h, :w].copy()
     # The faces turned down (a leaf cluster's underside).
     faces_down = (normals[..., 2] < LEAF_UNDER)[::by, ::by][:h, :w].copy()
     # A room's ceiling (faces turned down, over the eye), and how the walls turn to the eye (for their shade's steps).
@@ -1053,7 +1054,7 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
     square_on = (small_normals @ -forward) > WALL_SQUARE
     turned_right = (small_normals @ rightward) > 0.0
     del small_normals
-    del depths, normals, seen, backdrop, lot, standing, surfaces
+    del depths, normals, seen, backdrop, lot, standing
     # The marks that say what a white ground is made of (a lawn's blades, soil's dots), as far as texture goes.
     marks, mark_info, laid = ground_marks(plan, built, out_dir, distance, line_info["foregroundM"])
 
@@ -1174,6 +1175,7 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
     tufted, leaf_info = np.zeros(tone.shape[:2], dtype=bool), None
     if clumps is not None:
         leaves = (clumps[..., 3] > 0.5) & (clumps[..., 2] > 0.5) & (tone[..., 3] > 0.5)
+    contact_steps = np.zeros(tone.shape[:2], dtype=np.int64)
     if light.get("setting", "outdoor") == "outdoor":
         # A thing's foot, the wall under the eaves, an inner corner: a step denser (not leaves: they have their
         # own gaps; not the far band), as a band along the line where the two meet (CONTACT_BAND_MM: a soft blot
@@ -1185,6 +1187,7 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
             close = majority(open_sky < under, 2) & band & (tone[..., 3] > 0.5) & ~far_band & ~leaves
             density = 1.0 - tone[close, :3]
             tone[close, :3] = 1.0 - np.where(density >= CAST_MOST, density, np.minimum(density + CONTACT_DEEPER, CAST_MOST))
+            contact_steps += close
     if clumps is not None:
         # Leaves are drawn by their shade, in white, tones and black: the clumps' tops squarest to the sun are left
         # white; the gaps between the clumps are black, wider in the shade than in the light. (Where the sun does
@@ -1254,6 +1257,15 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
         walls = upright & toned_shadow & ~ceiling & ~leaves & shown
         share = np.where(square_on, WALL_SHADE[0], np.where(turned_right, WALL_SHADE[1], WALL_SHADE[2]))[..., None]
         tone[walls, :3] = (lit_tones[..., :3] + (tone[..., :3] - lit_tones[..., :3]) * share)[walls]
+        if touch["tones"] == "screen":
+            # With a few screen tones the thirds would fall on one tone: the walls take the next one, two and three
+            # tones over their lit one instead (at most the densest grey).
+            palette = tones_of(touch)
+            greys = len(palette) - 2
+            lit_step = to_steps(1.0 - lit_tones[..., 0], palette).astype(np.int64)
+            turn = np.where(square_on, 1, np.where(turned_right, 2, 3))
+            step = np.minimum(lit_step + turn, greys)
+            tone[walls, :3] = (1.0 - np.asarray(palette, dtype=np.float32)[step])[walls][:, None]
     # The air between the eye and a far thing.
     thin = np.where(far_band, 0.0, air(standing_at, line_info["foregroundM"]))
     tone[..., :3] = 1.0 - (1.0 - tone[..., :3]) * (1.0 - thin[..., None])
@@ -1285,15 +1297,38 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
         weight = blur(far_leaves.astype(np.float32), LEAF_MASS_PX)
         masses = blur(np.where(far_leaves, dens, 0.0), LEAF_MASS_PX) / np.maximum(weight, 1e-3)
         tone[far_leaves, :3] = (1.0 - masses[far_leaves] * LEAF_FAR_LIGHTER)[:, None]
-    finished, finish_info = finish_tones(1.0 - tone[..., 0], tone[..., 3] > 0.5, keep_marks, tone_steps(touch["toneStep"]))
+    tone_keys = None
+    if touch["tones"] == "screen":
+        # A few screen tones: each face one tone (its shade, a cast shadow, a contact's band, a street, a joint apart),
+        # not a render's texture snapped into a camouflage of 10 % and 30 % (r3's check: a wall's grain and a pane's
+        # reflections came out mottled). Leaves, tufts and the far band keep their own masses.
+        tone_keys = surfaces * 16 + toned_shadow * 8 + np.minimum(contact_steps, 3) * 2
+        if laid is not None:
+            tone_keys += laid[0]
+        # (Nor the place's ground: one mesh of lawn, paving and soil, told apart by their materials' tones.)
+        tone_keys[leaves | tufted | massed | far_band | ground_px] = -1
+        if cell_ids is not None:
+            tone_keys[gaps] = -1
+    finished, finish_info = finish_tones(1.0 - tone[..., 0], tone[..., 3] > 0.5, keep_marks, tones_of(touch), tone_keys)
     tone[..., :3] = (1.0 - finished)[..., None]
+    if tone_keys is not None and contact_steps.any():
+        # A foot's contact band is the next screen tone over its face's (CONTACT_DEEPER would fall on the same one).
+        palette = tones_of(touch)
+        band = (contact_steps > 0) & (tone[..., 3] > 0.5) & ~leaves & ~far_band
+        step = np.minimum(to_steps(finished[band], palette).astype(np.int64) + 1, len(palette) - 2)
+        tone[band, :3] = (1.0 - np.asarray(palette, dtype=np.float32)[step])[:, None]
     # ベタ where a thing all but closes over a surface in its shade (under a sofa, inside a shelf): the picture's black.
-    beta = deepest_shade(open_sky, toned_shadow & ~leaves & ~tufted & ~far_band & (tone[..., 3] > 0.5))
+    beta_where = toned_shadow & ~leaves & ~tufted & ~far_band & (tone[..., 3] > 0.5)
+    beta = deepest_shade(open_sky, beta_where)
+    beta = whole_beta(beta, open_sky, surfaces, upright, beta_where, plan["render"]["dpi"] / 25.4)
+    beta &= ~clear_of(beta.shape, plan["develop"].get("clear"))
     tone[beta, :3] = 0.0
     finish_info["betaShare"] = round(float(beta.mean()), 4)
     files["トーン"] = _save(out_dir / "トーン.png", tone)
     shade = np.zeros((h, w, 4), dtype=np.float32)
-    shade[shadow] = SHADOW_RGBA
+    # The 影 layer is where the light does not reach on the place's own things: never the sky or the far band (r2:
+    # "the band of sky and far trees 99.6 % in shadow: a shade with no sun in it").
+    shade[shadow & ~far_band] = SHADOW_RGBA
     files["影"] = _save(out_dir / "影.png", shade)
     white = np.ones((h, w, 4), dtype=np.float32)
     lines = _load(files["線画"]) if "線画" in files else np.zeros((h, w, 4), dtype=np.float32)
@@ -1315,6 +1350,9 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
             black[..., 3] = np.maximum(black[..., 3], hatch)
             hatch_share = float((hatch > 0.5).mean())
         lines = _over(black, lines)
+        # A pen's line is black or nothing (r2: "38–51 % of the lines' pixels lighter than 50 % grey: a line breaks up
+        # when the page is printed or turned to two values").
+        lines[..., 3] = (lines[..., 3] >= LINE_SOLID).astype(np.float32)
         _save(files["線画"], lines)
     finished_picture = _over(white_on_beta(lines, tone, reach), _over(tone, white))
     files["完成"] = _save(out_dir / "完成.png", finished_picture)
@@ -1323,7 +1361,9 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
     check = shadow_check(plan, built, shadow, lit, sun)
     check["lines"] = line_info
     check["tones"] = finish_info
-    check["touch"] = {k: touch[k] for k in ("lines", "toneStep", "shade", "hatchDeg", "hatchMm")} | {"hatchShare": round(hatch_share, 4)}
+    check["touch"] = {k: touch[k] for k in ("lines", "tones", "toneStep", "shade", "hatchDeg", "hatchMm")} | {
+        "hatchShare": round(hatch_share, 4)
+    }
     check["drawnShare"] = round(drawn_share, 4)
     if place_share is not None:
         check["placeShare"] = round(place_share, 4)
@@ -1779,6 +1819,10 @@ def texture_reach(distance: np.ndarray, foreground: float) -> np.ndarray:
     return np.clip((reach * (1.0 + TEXTURE_END) - distance) / (reach * TEXTURE_END), 0.0, 1.0).astype(np.float32)
 
 
+#: A line's pixel at least this covered is drawn (all black), any less is not.
+LINE_SOLID = 0.4
+
+
 #: A ベタ narrower than this many reaches (a dark fascia, a strip of dark glass) keeps its lines black: white lines
 #: on it would be specks.
 BETA_WIDE = 3
@@ -1921,6 +1965,8 @@ def shadow_check(plan: dict, built: dict, shadow: np.ndarray, lit: np.ndarray, s
             x, y = int(v.x * (w - 1)), int((1 - v.y) * (h - 1))
             if not (0 <= x < w and 0 <= y < h) or _edge(shadow, x, y, edge) or hit_obj.get("nb_leaves"):
                 continue  # (leaves: lit and shaded clump by clump)
+            if hit_obj.pass_index == BACKDROP_INDEX:
+                continue  # (the far band: a backdrop's faces, with no shadow of their own in the 影 layer)
             facing = normal.dot(toward)
             start = location + normal * (1e-3 + 1e-4 * (location - origin).length)
             hidden = [_blocked(scene, depsgraph, start, ray) for ray in rays]

@@ -805,14 +805,14 @@ def test_develop_from_above_roof_white_windows_dark_lines_black(tmp_path):
     # A dark pane that mirrors what is before it (the lawn's tone here), not a solid black; across it the sky's
     # slanting streaks, left white (a pane in the light, near enough for a streak to show a pen wide).
     pane = np.array([tone[at((x / 10.0, -0.05, z / 10.0))][0] for x in range(-27, 28) for z in range(6, 25)])
-    assert 0.3 < np.median(pane) < 0.7 and 0.01 < (pane > 0.9).mean() < 0.3, (np.median(pane), (pane > 0.9).mean())
+    assert 0.3 < np.median(pane) <= 0.71 and 0.01 < (pane > 0.9).mean() < 0.3, (np.median(pane), (pane > 0.9).mean())
     # The lot's two materials keep their own tones (a lawn's, paving's: the top of a ground is not made lighter),
     # and are told apart by a line.
     bpy.ops.wm.open_mainfile(filepath=str(tmp_path / "blockout" / "panel1" / r["take"] / "scene.blend"))
     lot = bpy.data.objects["site_ground"]
     assert lot["nb_place_materials"] == ["芝", "敷石"] and sum(m.value for m in lot.data.attributes["freestyle_edge"].data) == 1
     lawn, paving = at((-3.0, -12.0, 0.0)), at((6.0, -12.0, 0.0))
-    assert abs(tone[lawn][0] - 0.75) < 0.01 and abs(tone[paving][0] - 0.9) < 0.01, (tone[lawn], tone[paving])
+    assert abs(tone[lawn][0] - 0.7) < 0.01 and abs(tone[paving][0] - 0.9) < 0.01, (tone[lawn], tone[paving])
     lines = load(tmp_path / "案" / "panel1" / r["take"] / "線画.png")
     y, x = at((0.0, -12.0, 0.0))  # on the lawn's edge against the paving, before the house
     assert lines[y - 3 : y + 4, x - 3 : x + 4, 3].max() > 0.9
@@ -971,7 +971,8 @@ def test_develop_a_town_round_the_place_and_a_tree_by_its_shade(tmp_path):
     assert alpha[box].max() < 0.05, alpha[box].max()
     # Its leaves in clumps: the lit tone (草 0.5), the shade (0.7), and black in the gaps between the clumps.
     wider = (slice(max(0, y - 30), y + 31), slice(max(0, x - 30), x + 31))
-    assert {round(float(v), 2) for v in tone[wider][..., 0].ravel()} >= {0.5, 0.3, 0.0}
+    shown = {round(float(v), 2) for v in tone[wider][..., 0].ravel()}
+    assert shown >= {0.5, 0.0} and len(shown) >= 3, shown  # (screen tones: white, 30 %, 50 %, ベタ)
     assert bpy.data.objects["tree_crown"].get("nb_leaves") and bpy.data.objects["NB_town_trees"].get("nb_leaves")
     # (Far off, in foregrounds, a leaf's black comes up toward the tones: none of it up to 3 foregrounds, half the
     # way from 8 on.)
@@ -982,7 +983,7 @@ def test_develop_a_town_round_the_place_and_a_tree_by_its_shade(tmp_path):
     # white on a white mass, elsewhere in the light 0.45 dense, the shade under a leaf there 0.65 at the most; in
     # the shade the shade's tone (0.7), one in three 0.2 lighter, the shade under a leaf black; deep in the shade
     # side 0.15 deeper than the shade (0.85). The black lies in the crevices between a crown's lumps and under them.
-    assert {round(float(v), 2) for v in tone[wider][..., 0].ravel()} >= {1.0, 0.55, 0.5, 0.35, 0.3, 0.15, 0.0}
+    assert {round(float(v), 2) for v in tone[wider][..., 0].ravel()} >= {1.0, 0.5, 0.0}  # (screen tones)
     said = next(c["leafTufts"] for c in json.loads((work / "check.json").read_text(encoding="utf-8"))["checks"] if "leafTufts" in c)
     assert said["tufts"] > 20 and said["white"] < said["tufts"], said
     # The crown is not pushed about for it: the scene's meshes are as they were built.
@@ -999,13 +1000,13 @@ def test_develop_a_town_round_the_place_and_a_tree_by_its_shade(tmp_path):
     assert 0.5 < road < 0.6 and alpha[y - 3 : y + 4, x - 3 : x + 4].max() < 0.05, road
     y, x = at((0.0, -15.1, -0.05))
     assert tone[y - 3 : y + 4, x - 3 : x + 4, 0].max() > 0.95 and tone[y - 3 : y + 4, x - 3 : x + 4, 0].min() < 0.7
-    # Near the eye the road is not one flat tone: a grain of dots on it (0.2 deeper), over less of it than is bare.
+    # In the light, the screen tones only (the road's grain of dots 0.2 deeper is the same 50 % tone).
     in_light = tone[..., 0][(load(takes / "影.png")[..., 3] <= 0.3) & (tone[..., 3] > 0.5)]
-    assert 1000 < (np.abs(in_light - 0.34) < 0.01).sum() < (np.abs(in_light - 0.54) < 0.01).sum()
+    assert {round(float(v), 2) for v in np.unique(in_light)} <= {1.0, 0.9, 0.7, 0.5, 0.0}
     # The tree's shadow lies on the lawn: a cast shadow (影), deeper than the lawn's own shade (0.4 + 0.25); a
     # side turned from the sun is in its own shade (陰), no deeper (the block's wall: 白壁 0.3).
     shade = load(takes / "影.png")[..., 3] > 0.3
-    assert (shade & (np.abs(tone[..., 0] - 0.35) < 0.01)).sum() > 200
+    assert (shade & (np.abs(tone[..., 0] - 0.5) < 0.01)).sum() > 200  # (0.65: the 50 % screen tone)
     # The sun falls through the crown in flecks: where the middle of its shadow lies on the ground (at the
     # picture's left edge) there is shadow, and light in it.
     toward = np.array(plan["develop"]["lighting"]["sun"]["direction"])
@@ -1021,11 +1022,11 @@ def test_develop_a_town_round_the_place_and_a_tree_by_its_shade(tmp_path):
     y, x = at((-8.7, -8.7, 0.9))
     assert alpha[y - 4 : y + 5, x - 4 : x + 5].max() > 0.9
     # Where it meets the lawn the lawn is a little darker (足もとの暗がり): in the light round its foot, the
-    # lawn's tone (0.25) 10% deeper over a little of it, the most of it its own tone.
+    # lawn's tone (0.25: the 30 % screen tone) the next tone deeper over a little of it, the most of it its own tone.
     y, x = at((-8.0, -8.0, 0.0))
     foot = (slice(y - 45, y + 46), slice(x - 60, x + 61))
     lawn = tone[foot][..., 0][~shade[foot]]
-    own, deeper = ((np.abs(lawn - v) < 0.01).sum() for v in (0.75, 0.65))
+    own, deeper = ((np.abs(lawn - v) < 0.01).sum() for v in (0.7, 0.5))
     assert own > 10 * deeper > 0, (own, deeper)
     # The air between thins what is far off: nothing up to 30 m, 0.6 of the density from 90 m on…
     from name_blockout.blender.develop import air
@@ -1046,8 +1047,8 @@ def test_develop_a_town_round_the_place_and_a_tree_by_its_shade(tmp_path):
     for along in (-10.0, -5.0, 5.0):
         y, x = at((-14.08, along, 0.0))
         if 2 <= y < alpha.shape[0] - 2 and 2 <= x < alpha.shape[1] - 2:
-            # (Nothing darker than the lawn's own tone, 0.25, which begins a few centimetres off.)
-            assert tone[y - 2 : y + 3, x - 2 : x + 3, :3].min() > 0.74 or tone[y - 2 : y + 3, x - 2 : x + 3, 3].max() < 0.01
+            # (Nothing darker than the lawn's own tone, 0.25 as the 30 % screen tone, which begins a few centimetres off.)
+            assert tone[y - 2 : y + 3, x - 2 : x + 3, :3].min() > 0.69 or tone[y - 2 : y + 3, x - 2 : x + 3, 3].max() < 0.01
     # The house keeps its lines (its slab's near corner), and the town's houses have theirs and their tones.
     y, x = at((5.0, -1.0, 3.3))
     assert alpha[y - 4 : y + 5, x - 4 : x + 5].max() > 0.9
@@ -1071,16 +1072,16 @@ def test_develop_a_town_round_the_place_and_a_tree_by_its_shade(tmp_path):
         toned += int(((tone[area][..., 3] > 0.5) & (tone[area][..., :3].max(axis=-1) < 0.8)).sum())
     assert inked > 50 and toned > 200, (inked, toned)
     # Their tiled roofs show their tiles: joints darker than the tiles (瓦 0.35 + 0.45) in the light, over a part of
-    # the roofs only (most of a roof stays its tone). The air between thins both by the same share, so a joint is
-    # told by how much denser it is than the tile 3 px beside it (0.8 / 0.35).
+    # the roofs only (most of a roof stays its tone). In screen tones a joint is a tone or more denser than the tile
+    # 3 px beside it (0.8 → 50 %, 0.35 → 30 %, both thinned by the air alike).
     dense = 1.0 - tone[..., 0]
     lit = town & ~shade & (tone[..., 3] > 0.5)
     tiles = lit & (dense > 0.17) & (dense < 0.36)
     joints = np.zeros_like(tiles)
     for axis, by in ((0, 3), (0, -3), (1, 3), (1, -3)):
         beside, tile = np.roll(dense, by, axis=axis), np.roll(tiles, by, axis=axis)
-        joints |= lit & tile & (np.abs(dense / np.maximum(beside, 0.01) - 0.8 / 0.35) < 0.08)
-    assert joints.sum() > 300 and joints.sum() < tiles.sum(), (joints.sum(), tiles.sum())
+        joints |= lit & tile & (dense >= beside + 0.15)
+    assert joints.sum() > 200 and joints.sum() < tiles.sum(), (joints.sum(), tiles.sum())
     # A wire between two poles is drawn: a black hair where it hangs (the lowest of them, the telephone cable, along
     # its sag).
     from name_blockout.blender.scene import TOWN_WIRES
@@ -1094,7 +1095,7 @@ def test_develop_a_town_round_the_place_and_a_tree_by_its_shade(tmp_path):
             point = [a["centreM"][i] + (b["centreM"][i] - a["centreM"][i]) * t + a["streetward"][i] * across for i in (0, 1)]
             y, x = at((*point, a["centreM"][2] + a["heightM"] * share - sag * 4 * t * (1 - t)))
             if 3 <= y < alpha.shape[0] - 3 and 3 <= x < alpha.shape[1] - 3:
-                drawn += int(tone[y - 3 : y + 4, x - 3 : x + 4, :3].min() < 0.3)
+                drawn += int(tone[y - 3 : y + 4, x - 3 : x + 4, :3].min() < 0.55)  # (a hair: at least the 50 % tone)
     assert drawn, around["wires"]
     # A house's and a car's small parts are made near the camera only (the lines' pass pays for every edge).
     import bmesh
@@ -1251,14 +1252,14 @@ def test_develop_a_street_of_the_town_laid_over_the_places_lawn(tmp_path):
     takes = tmp_path / "案" / "panel1" / r["take"]
     tone, alpha = load(takes / "トーン.png"), load(takes / "線画.png")[..., 3]
     y, x = at((-6.0, -10.0, 0.0))
-    assert abs(tone[y, x, 0] - 0.54) < 0.01, tone[y, x]  # the road on the lawn (アスファルト 0.46, flat: laid on the picture)
+    assert abs(tone[y, x, 0] - 0.5) < 0.01, tone[y, x]  # the road on the lawn (アスファルト 0.46 as the 50 % screen tone)
     assert alpha[y - 12 : y + 13, x - 12 : x + 13].max() < 0.05  # no blades on it
     y, x = at((-6.0, -4.0, 0.0))
-    assert abs(tone[y, x, 0] - 0.75) < 0.01 and alpha[y - 12 : y + 13, x - 12 : x + 13].max() > 0.9  # the lawn beside it
+    assert abs(tone[y, x, 0] - 0.7) < 0.01 and alpha[y - 12 : y + 13, x - 12 : x + 13].max() > 0.9  # the lawn beside it
     y, x = at((6.0, -10.0, 0.0))
     # The place's paving stays (in the light or a shadow; its grain's dots apart).
     paving = sorted(float(v) for v in tone[y - 4 : y + 5, x - 4 : x + 5, 0].ravel())[40]
-    assert 0.85 < paving < 0.92 or 0.35 < paving < 0.42, paving  # (敷石 0.1, its shadow 0.6)
+    assert 0.85 < paving < 0.92 or 0.45 < paving < 0.52, paving  # (敷石 0.1, its shadow 0.6: the 50 % tone)
     # The white line 0.6 m in from the street's edge (y −7.5), on the lawn's side only.
     y, x = at((-6.0, -8.1, 0.0))
     assert tone[y - 3 : y + 4, x - 3 : x + 4, 0].max() > 0.95 and tone[y - 3 : y + 4, x - 3 : x + 4, 0].min() < 0.7

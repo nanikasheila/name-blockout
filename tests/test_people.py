@@ -109,3 +109,13 @@ def test_many_desk_tops_are_no_ground():
     assert largest_patch(tops, (0, 0, 6.1, 5.2)) < 1.0
     tiles = [(x, y, x + 1, y + 1) for x in range(5) for y in range(5)]  # a terrace laid in 1 m tiles
     assert abs(largest_patch(tiles, (0, 0, 5, 5)) - 25.0) < 1.0
+
+
+def test_a_note_written_in_the_panel_is_no_person():
+    # r2 (panel3796): a note in a row of three groups, the widest a line of words; one letter of it alone is narrow
+    # enough to be a figure, and was read as a person 6.3 m tall.
+    row = [[217.09, 80.77, 242.07, 95.21], [199.92, 81.55, 212.41, 98.72], [158.74, 83.5, 192.87, 101.32]]
+    assert P.writing(row) == {0, 1, 2}
+    # Two people side by side, one tall and one sitting, next to a wide thing that is not as tall: people.
+    people = [[10.0, 10.0, 20.0, 40.0], [22.0, 25.0, 32.0, 40.0], [34.0, 30.0, 80.0, 40.0]]
+    assert P.writing(people) == {2}

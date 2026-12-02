@@ -38,3 +38,11 @@ def test_hatching_is_parallel_strokes_of_the_finest_pen():
     # Level strokes at 0°: a row is all ink or all paper (near enough).
     flat = T.hatching((60, 60), px_per_mm, 0.0, 0.6)
     assert (flat.std(axis=1) < 1e-5).all() and flat[:, 0].max() > 0.99
+
+
+def test_a_background_is_toned_in_a_few_screen_tones():
+    t = T.touch_of(None)[0]
+    assert t["tones"] == "screen" and T.tones_of(t) == T.SCREEN_TONES
+    steps = T.touch_of({"touch": {"tones": "steps", "toneStep": 10}})[0]
+    assert T.tones_of(steps) == T.tone_steps(10)
+    assert T.touch_of({"touch": {"tones": "dots"}})[0]["tones"] == "screen"

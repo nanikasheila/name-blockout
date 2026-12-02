@@ -82,10 +82,20 @@ def nearest_gap(d: np.ndarray, out: np.ndarray, r: int) -> np.ndarray:
     return gap
 
 
+#: With a few screen tones (a wide gap below black), a density is ベタ only from here: a deep cast shadow (0.8) is the
+#: densest grey, not a black the picture did not mean.
+BLACK_FROM = 0.9
+
+
 def to_steps(density: np.ndarray, steps=TONE_STEPS) -> np.ndarray:
-    """Each density's nearest step (its index)."""
+    """Each density's nearest step (its index); where black is a wide step over the greys, black only from
+    BLACK_FROM."""
     s = np.asarray(steps, dtype=np.float32)
-    return np.abs(density[..., None] - s).argmin(axis=-1).astype(np.uint8)
+    nearest = np.abs(density[..., None] - s).argmin(axis=-1).astype(np.uint8)
+    if s.size > 2 and s[-1] >= 1.0 and s[-1] - s[-2] > 0.2:
+        greys = np.abs(density[..., None] - s[:-1]).argmin(axis=-1).astype(np.uint8)
+        nearest = np.where(density >= BLACK_FROM, np.uint8(s.size - 1), greys)
+    return nearest
 
 
 def clean_edges(index: np.ndarray, r: int = 1) -> np.ndarray:
@@ -100,10 +110,25 @@ def clean_edges(index: np.ndarray, r: int = 1) -> np.ndarray:
     return best
 
 
-def finish_tones(density: np.ndarray, shown: np.ndarray, marks: np.ndarray | None = None, steps=TONE_STEPS) -> tuple[np.ndarray, dict]:
+def surface_mode(index: np.ndarray, keys: np.ndarray, where: np.ndarray) -> np.ndarray:
+    """Each surface's pixels (`keys`, where `where`) given the step most of them have: one screen tone to a face."""
+    out = index.copy()
+    if not where.any():
+        return out
+    _, inverse = np.unique(keys[where], return_inverse=True)
+    n = int(index.max()) + 1
+    counts = np.bincount(inverse * n + index[where].astype(np.int64), minlength=(inverse.max() + 1) * n)
+    out[where] = counts.reshape(-1, n).argmax(axis=1)[inverse].astype(index.dtype)
+    return out
+
+
+def finish_tones(
+    density: np.ndarray, shown: np.ndarray, marks: np.ndarray | None = None, steps=TONE_STEPS, keys: np.ndarray | None = None
+) -> tuple[np.ndarray, dict]:
     """The tones in steps: `density` 0 white … 1 black, `shown` where the picture has something (the sky left as
-    it is), `marks` where marks drawn on purpose are kept (None: everywhere). Returns the densities and a report
-    (how many greys before and after, how many pixels were marks)."""
+    it is), `marks` where marks drawn on purpose are kept (None: everywhere), `keys` each pixel's surface (≥ 0; a
+    face's tone is the step most of it has, as a screen tone is laid on a face: none where < 0). Returns the
+    densities and a report (how many greys before and after, how many pixels were marks)."""
     d = np.clip(density, 0.0, 1.0).astype(np.float32)
     mass = d
     for _ in range(MASS_PASSES):
@@ -113,11 +138,15 @@ def finish_tones(density: np.ndarray, shown: np.ndarray, marks: np.ndarray | Non
     index = to_steps(mass, steps)
     for r in EDGE_RS:
         index = clean_edges(index, r)
+    if keys is not None:
+        index = surface_mode(index, keys, shown & (keys >= 0))
     s = np.asarray(steps, dtype=np.float32)
     out = s[index]
     # A mark stands out of the tones round it: a pixel as dense as a step within TOOTH_R of it is a tooth of that
     # step's ragged edge (cleaned away above), not a mark.
-    mark = (np.abs(d - out) >= MARK) & (nearest_gap(d, out, TOOTH_R) >= MARK / 2)
+    # (With a few screen tones, a mark is two of their steps off its face's tone: one step off is the texture's grain.)
+    least = max(MARK, 2 * float(np.diff(s).min())) if s.size > 1 else MARK
+    mark = (np.abs(d - out) >= least) & (nearest_gap(d, out, TOOTH_R) >= least / 2)
     if marks is not None:
         mark &= marks
     # A mark of a few pixels on its own is a speck of the render's noise, not a mark: a line, a joint, a tuft of
@@ -179,6 +208,53 @@ def deepest_shade(open_sky: np.ndarray, where: np.ndarray, under: float = BETA_G
         dark = np.zeros_like(dark)
         dark.ravel()[keep] = True
     return dark
+
+
+#: A wall's ベタ is all of its shade or none: a wall (a shelf's back, a cupboard's inside) whose deepest shade is this
+#: share of its shade is black all over it, else none of it. (r2: "black bells and hourglasses in the shelves,
+#: across the boards: the books' shadows, not a shelf's dark".)
+BETA_SURFACE = 0.5
+#: On a floor or a top, ベタ only where a thing closes over it this much (under a sofa, not the foot of a corner of
+#: two walls: r2 "a black triangle with white axes in it, at the foot of the walls").
+BETA_GAP_FLAT = 0.15
+#: …in masses at least this wide (mm on the paper): a sliver of black is a speck.
+BETA_LEAST_MM = 1.0
+
+
+def whole_beta(
+    beta: np.ndarray, open_sky: np.ndarray, keys: np.ndarray, upright: np.ndarray, where: np.ndarray, px_per_mm: float
+) -> np.ndarray:
+    """ベタ in the shapes a pen fills: on a standing surface (`upright`) all of the surface's shade (`where`) or none
+    of it (BETA_SURFACE); on a floor or a top where a thing closes over it (BETA_GAP_FLAT), in masses at least
+    BETA_LEAST_MM wide."""
+    walls = where & upright
+    share = by_surface(beta.astype(np.float32), keys, walls)
+    standing = walls & (share >= BETA_SURFACE)
+    flat = beta & ~upright & (open_sky < BETA_GAP_FLAT)
+    r = max(1, round(BETA_LEAST_MM * px_per_mm / 2))
+    flat = _grow(_erode(flat, r), r) & flat
+    return standing | flat
+
+
+def _erode(mask: np.ndarray, r: int) -> np.ndarray:
+    return box_count(~mask, r) == 0
+
+
+def _grow(mask: np.ndarray, r: int) -> np.ndarray:
+    return box_count(mask, r) > 0
+
+
+def clear_of(shape: tuple[int, int], boxes) -> np.ndarray:
+    """The pixels inside `boxes` (x0, y0, x1, y1 px): the rough's heads and the balloons, where no ベタ goes (r2: "a
+    black box behind the face, 21 % of the head's box black: it fights the figure's outline")."""
+    out = np.zeros(shape, dtype=bool)
+    h, w = shape
+    for x0, y0, x1, y1 in boxes or []:
+        a, b = max(0, int(x0)), max(0, int(y0))
+        c, d = min(w, int(np.ceil(x1))), min(h, int(np.ceil(y1)))
+        if c > a and d > b:
+            out[b:d, a:c] = True
+    return out
 
 
 def near_lines(ink: np.ndarray, r: int) -> np.ndarray:

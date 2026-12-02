@@ -7,7 +7,9 @@ A background is drawn in one hand: the lines' weight, the screen tones' steps, a
 
   - lines: "fine" / "normal" / "bold": the deepest boundary's line (lines.W_MAX_MM) times LINE_WEIGHT; the finest
     pen (0.15 mm) stays the finest;
-  - toneStep: 5 or 10 (%): the steps a tone is finished in (finish.py);
+  - tones: "screen" (the few screen tones a manga background is toned in: SCREEN_TONES, 10 %, 30 % and 50 %, with
+    white and ベタ) or "steps" (every toneStep %);
+  - toneStep: 5 or 10 (%): the steps a tone is finished in with tones "steps" (finish.py);
   - shade: "tone" (a shadow is a deeper tone), "hatch" (its own tone, hatched over in the finest pen), or "both";
   - hatchDeg: the hatching's slant on the paper (degrees from the horizontal, counter-clockwise), and hatchMm its
     pitch (mm between strokes).
@@ -25,13 +27,18 @@ from .lines import W_MIN_MM
 
 LINE_WEIGHT = {"fine": 0.7, "normal": 1.0, "bold": 1.4}
 TONE_STEP_PCT = (5, 10)
+TONES = ("screen", "steps")
+#: The screen tones (density) a background is toned in with tones "screen": three greys between white and ベタ. (r2's
+#: critics: "six or seven greys, 115/140/153/179/204/217, a render's, not a manga's: two or three tones, white and
+#: black".)
+SCREEN_TONES = (0.0, 0.1, 0.3, 0.5, 1.0)
 SHADES = ("tone", "hatch", "both")
 #: The hatching's strokes: the finest pen, this far apart on the paper (mm), at this slant (degrees).
 HATCH_MM = 0.6
 HATCH_MM_RANGE = (0.3, 2.0)
 HATCH_DEG = 45.0
 
-DEFAULT = {"lines": "normal", "toneStep": 5, "shade": "tone", "hatchDeg": HATCH_DEG, "hatchMm": HATCH_MM}
+DEFAULT = {"lines": "normal", "tones": "screen", "toneStep": 5, "shade": "tone", "hatchDeg": HATCH_DEG, "hatchMm": HATCH_MM}
 
 
 def touch_of(look: dict | None, work: dict | None = None) -> tuple[dict, list[dict]]:
@@ -49,12 +56,19 @@ def touch_of(look: dict | None, work: dict | None = None) -> tuple[dict, list[di
         out["lines"] = DEFAULT["lines"]
     if out["toneStep"] not in TONE_STEP_PCT:
         out["toneStep"] = DEFAULT["toneStep"]
+    if out["tones"] not in TONES:
+        out["tones"] = DEFAULT["tones"]
     if out["shade"] not in SHADES:
         out["shade"] = DEFAULT["shade"]
     out["hatchMm"] = min(max(float(out["hatchMm"]), HATCH_MM_RANGE[0]), HATCH_MM_RANGE[1])
     out["hatchDeg"] = float(out["hatchDeg"]) % 180.0
     out["lineWeight"] = LINE_WEIGHT[out["lines"]]
     return out, assumed
+
+
+def tones_of(touch: dict) -> tuple[float, ...]:
+    """The tones (density 0 … 1) a touch finishes the picture in."""
+    return SCREEN_TONES if touch.get("tones", DEFAULT["tones"]) == "screen" else tone_steps(touch["toneStep"])
 
 
 def tone_steps(step_pct: int) -> tuple[float, ...]:

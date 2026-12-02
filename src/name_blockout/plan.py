@@ -19,6 +19,7 @@ from .instruction import Frame, frame_of
 from .look import DEFAULT_NORTH, aimed, lighting, setting_of
 from .materials import assign
 from .parts import assembly, floating_words
+from .people import people_of
 from .room import WALL_LABELS, build_room, room_of, room_words, window_heading
 from .scope import hashes, object_hashes
 from .shapes import KIND_LABELS as SHAPE_LABELS
@@ -431,6 +432,13 @@ def default_far(shot: dict) -> list[dict]:
     return [{"kind": "trees", "seed": seed}, hills, {"kind": "mountains", "seed": seed + 1}]
 
 
+def clear_boxes(shot: dict, frame: Frame) -> list[list[float]]:
+    """Where the picture keeps clear of ベタ (px at the frame's dpi): the rough's heads and the balloons."""
+    heads = [p.head for p in people_of(shot, frame)]
+    balloons = [frame.px_box([b["boxMm"][:2], b["boxMm"][2:]]) for b in shot.get("balloons") or [] if b.get("boxMm")]
+    return [[round(float(v), 1) for v in box] for box in heads + balloons]
+
+
 def build_develop_plan(data: dict, shot: dict, instruction_path: str | Path | None = None, dpi: float | None = None) -> dict:
     """The development plan: the same camera and layout as the Blockout (the design does not move), with the light
     (look.py) and each thing's material (materials.py) in numbers, drawn at `dpi` (default 300) from the frame's
@@ -460,7 +468,7 @@ def build_develop_plan(data: dict, shot: dict, instruction_path: str | Path | No
         light["sun"] = aimed(light["sun"], toward[0], (shot.get("look") or {}).get("north") or DEFAULT_NORTH)
         plan["notes"].append(f"窓の光は{WALL_LABELS[toward[1]]}の壁の窓から")
     touch, touch_assumed = touch_of(shot.get("look"), data.get("work"))
-    plan["develop"] = {"lighting": light, "materials": materials, "touch": touch}
+    plan["develop"] = {"lighting": light, "materials": materials, "touch": touch, "clear": clear_boxes(shot, frame.at_dpi(dpi))}
     # The development draws each thing as its 素材 where it has one (the Blockout keeps the boxes).
     plan["detail"] = True
     swapped = [f"{o['label']}（{o['asset']['name']}）" for o in plan["objects"] if o.get("asset")]
