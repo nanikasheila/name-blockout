@@ -86,11 +86,16 @@ def _horizon_ray(c: dict, u: float):
     return _unit2(c["ray"](u, c["size"][1] / 2))
 
 
-def _rect(centre, size, along: str):
+def _rect(centre, size, along: str, turn_deg: float | None = None):
+    """A thing's footprint: its box along X or Y, or turned on the top view by `turn_deg` (counter-clockwise from
+    +X, as the scene turns it: r7, a van parked at 38° along its drive drawn square to the axes)."""
     w, d = size[0], size[1]
+    x, y = centre[0], centre[1]
+    if turn_deg is not None:
+        c, s = math.cos(math.radians(turn_deg)), math.sin(math.radians(turn_deg))
+        return [[x + a * c - b * s, y + a * s + b * c] for a, b in ((-w / 2, -d / 2), (w / 2, -d / 2), (w / 2, d / 2), (-w / 2, d / 2))]
     if along == "Y":
         w, d = d, w
-    x, y = centre[0], centre[1]
     return [[x - w / 2, y - d / 2], [x + w / 2, y - d / 2], [x + w / 2, y + d / 2], [x - w / 2, y + d / 2]]
 
 
@@ -109,7 +114,7 @@ def _thing(item: dict, kind: str, camera_at) -> dict:
         "baseM": round(centre[2], 3),
         "sizeM": [round(v, 3) for v in size],
         "along": p.get("along", "X"),
-        "footprintM": [[round(v, 3) for v in q] for q in _rect(centre, size, p.get("along", "X"))],
+        "footprintM": [[round(v, 3) for v in q] for q in _rect(centre, size, p.get("along", "X"), item.get("turnDeg"))],
         "distanceM": round(math.hypot(centre[0] - camera_at[0], centre[1] - camera_at[1]), 2),
         "band": item.get("band", "near"),
     }

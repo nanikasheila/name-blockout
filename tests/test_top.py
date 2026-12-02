@@ -118,6 +118,14 @@ def test_a_thing_placed_on_the_top_view_stands_there(tmp_path):
     shot["objects"][0]["positionM"] = before["centreM"][:2]
     same = {o["id"]: o for o in build_plan(data, shot, TWO_POINT)["objects"]}["o1"]["placed"]
     assert abs(same["iou"] - before["iou"]) < 1e-3
+    # Turned on the top view (a van at 38° along its drive): its footprint is turned as the scene turns it (r7: drawn
+    # square to the axes).
+    shot["objects"][0]["turnDeg"] = 38.0
+    plan = build_plan(data, shot, TWO_POINT)
+    t = {x["id"]: x for x in build_top(plan)["things"]}["o1"]
+    (ax, ay), (bx, by) = t["footprintM"][0], t["footprintM"][1]
+    assert abs(math.degrees(math.atan2(by - ay, bx - ax)) - 38.0) < 0.1
+    assert abs(math.hypot(bx - ax, by - ay) - plan["objects"][0]["placed"]["sizeM"][0]) < 2e-3
 
 
 def test_top_command_writes_the_drawing_and_takes_a_correction(tmp_path, capsys):
