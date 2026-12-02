@@ -283,6 +283,27 @@ def repair_spot(shot: dict, place: Place, areas: list[dict]) -> tuple[L.Spot, li
     return (best, why) if best is not None else None
 
 
+def figure_spot(shot: dict, place: Place) -> str | None:
+    """The author's spot (camera.positionM) at the eye height the rough's standing figures say, when its own is off
+    theirs (locate.figure_eye): `shot` changed, with the tool's assumption; the words, or None when it stays."""
+    pos = [float(v) for v in shot["camera"]["positionM"]]
+    said = L.figure_eye(shot)
+    if said is None:
+        return None
+    under = [z for z, _ in place.floors(pos[0], pos[1], 0.0, 12) if z <= pos[2]]
+    floor = max(under) if under else float(place.low[2])
+    now = pos[2] - floor
+    eye, names = said
+    if not L.eye_off(now, eye):
+        return None
+    shot["camera"]["positionM"] = [round(pos[0], 3), round(pos[1], 3), round(floor + eye, 3)]
+    words = f"人物「{'・'.join(names)}」の大きさから、カメラの高さを床から {now:.2f}m → {eye:.2f}m に"
+    shot.setdefault("requirement", {}).setdefault("assumptions", []).append(
+        {"path": "camera.positionM", "value": shot["camera"]["positionM"], "by": "tool", "note": words}
+    )
+    return words
+
+
 #: The second vanishing point's axis for the first's (90° left of it, as camera.py turns the world).
 SECOND = {"+X": "+Y", "+Y": "-X", "-X": "-Y", "-Y": "+X"}
 
@@ -339,12 +360,15 @@ def fill_spot(data: dict, shot: dict, instruction_path) -> tuple[dict, dict | No
         where = Place(meshes)
         said = None
         if not cam_cfg.get("keep"):
-            moved = repair_spot(shot, where, L.areas_of(asset))
+            eyed = figure_spot(out, where)
+            if eyed:
+                said = eyed
+            moved = repair_spot(out, where, L.areas_of(asset))
             if moved is not None:
                 spot, why = moved
-                old = [round(float(v), 2) for v in cam_cfg["positionM"]]
+                old = [round(float(v), 2) for v in out["camera"]["positionM"]]
                 out["camera"]["positionM"] = [round(v, 3) for v in spot.position]
-                said = L.moved_words(old, spot, why)
+                said = (said + "。" if said else "") + L.moved_words(old, spot, why)
                 out.setdefault("requirement", {}).setdefault("assumptions", []).append(
                     {"path": "camera.positionM", "value": out["camera"]["positionM"], "by": "tool", "note": said}
                 )

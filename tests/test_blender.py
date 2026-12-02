@@ -178,7 +178,8 @@ def test_develop_indoors_and_beta(tmp_path):
     beta = (tone[..., 3] > 0.5) & (tone[..., :3].max(axis=-1) < 0.05)
     assert beta.sum() > 1000
     drawn = beta & (lines[..., 3] > 0.5)
-    assert drawn.sum() > 10 and (done[drawn][:, 0] > 0.5).mean() > 0.8
+    # (Most: a sofa's outline, a pen size thicker since r5, lies half over the ベタ's edge and stays black there.)
+    assert drawn.sum() > 10 and (done[drawn][:, 0] > 0.5).mean() > 0.7
 
 
 @needs_blender

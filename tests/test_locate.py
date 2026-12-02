@@ -200,3 +200,25 @@ def test_a_spot_moved_is_said_in_numbers():
     words = L.moved_words([-1.1, 4.9, 2.5], spot, [L.THROUGH_WALL])
     assert "(-1.1, 4.9, 2.5)" in words and "(0.9, 4.7, 2.7)" in words and L.THROUGH_WALL in words
     assert L.box_gap([0, 0, 8, 9], (-1.1, 4.9)) == (1.1, 0.0) and L.box_gap([0, 0, 8, 9], (3, 3)) == (0.0, 0.0)
+
+
+def test_the_figures_say_the_eye_height():
+    import json
+    from pathlib import Path
+
+    from name_blockout.locate import eye_off, figure_eye
+
+    data = json.loads((Path(__file__).parent.parent / "examples" / "two-point" / "指示.json").read_text(encoding="utf-8"))
+    shot = data["shots"][0]
+    got = figure_eye(shot)
+    assert got is not None and got[1] == ["人"]
+    eye = got[0]
+    assert 0.3 <= eye <= 3.0
+    # Drawn twice as tall from the same feet: the eye half as high. A figure cut by the frame or sitting says nothing.
+    (x0, y0), _, (x1, y1), _ = shot["figures"][0]["shapeMm"]
+    shot["figures"][0]["shapeMm"] = [[x0, y1 - 2 * (y1 - y0)], [x1, y1 - 2 * (y1 - y0)], [x1, y1], [x0, y1]]
+    assert abs(figure_eye(shot)[0] - eye / 2) < 0.02
+    shot["figures"][0]["pose"] = "sit"
+    assert figure_eye(shot) is None
+    # Off by more than 0.3 m or a fifth of the camera's height.
+    assert eye_off(3.1, 1.6) and not eye_off(1.5, 1.7) and eye_off(1.0, 1.35) is True

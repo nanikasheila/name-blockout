@@ -181,3 +181,24 @@ def test_a_close_wall_all_one_grey_stays_grey():
     index = np.full((10, 10), 3, dtype=np.uint8)
     out, k = F.lighten(index, np.ones((10, 10), bool), 5)
     assert k == 1 and (out == 2).all()
+
+
+def test_a_shadow_is_a_tone_over_its_surface_lit():
+    steps = (0.0, 0.1, 0.3, 0.5, 1.0)
+    h, w = 10, 20
+    out = np.zeros((h, w), dtype=np.float32)
+    out[:, 10:] = 0.3  # a 30 % wall, half in shadow but finished the same
+    lit = out.copy()
+    shadow = np.zeros((h, w), dtype=bool)
+    shadow[5:, :] = True
+    where = np.ones((h, w), dtype=bool)
+    got = F.shadow_apart(out, shadow, lit, where, steps)
+    # White paper in shadow: 10 %; the 30 % wall in shadow: 50 %; the lit halves as they were.
+    assert (got[5:, :10] == np.float32(0.1)).all() and (got[5:, 10:] == np.float32(0.5)).all()
+    assert (got[:5] == out[:5]).all()
+    # Lightened a step: the wall's own step is 10 %, its shadow 30 %. Black stays black, and nothing turns black.
+    out[5:, 15:] = 1.0
+    got = F.shadow_apart(out, shadow, lit, where, steps, lightened=1)
+    assert (got[5:, 10:15] == np.float32(0.3)).all() and (got[5:, 15:] == 1.0).all()
+    # Most of the picture in shadow (overcast): left as it is.
+    assert (F.shadow_apart(out, np.ones_like(shadow), lit, where, steps) == out).all()

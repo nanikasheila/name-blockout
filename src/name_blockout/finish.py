@@ -200,6 +200,34 @@ def lighten(index: np.ndarray, shown: np.ndarray, n: int) -> tuple[np.ndarray, i
     return out, k
 
 
+#: A picture more than this share in shadow has no sunlit side to tell its shadows against (an overcast street, a
+#: room in the shade): its shadows are not set apart.
+SHADOW_APART_MOST = 0.8
+
+
+def shadow_apart(
+    out: np.ndarray, shadow: np.ndarray, lit: np.ndarray, where: np.ndarray, steps=TONE_STEPS, lightened: int = 0
+) -> np.ndarray:
+    """A shadow a screen tone darker than its surface in the light (r4: "the same dots in and out of the shadow; a
+    shadow on white paper stays white"). `out` the finished densities, `shadow` where the light does not reach,
+    `lit` each pixel's density lit (its material's tone, before finishing), `where` the pixels this is for (not
+    leaves, not the far band), `lightened` how many steps finish_tones lightened the greys. A shadow pixel is at
+    least a step over its lit tone's step (black stays black; never black from a grey)."""
+    n = len(steps)
+    shown = where & shadow
+    if n < 3 or not shown.any() or float(shown.sum()) > SHADOW_APART_MOST * float(where.sum()):
+        return out
+    s = np.asarray(steps, dtype=np.float32)
+    own = to_steps(lit[shown], steps).astype(np.int64)
+    own = np.where((own >= 1) & (own <= n - 2), np.maximum(own - lightened, 0), own)
+    least = np.minimum(own + 1, n - 2)
+    now = to_steps(out[shown], steps).astype(np.int64)
+    keep = (now >= n - 1) | (own >= n - 1)
+    res = out.copy()
+    res[shown] = np.where(keep, out[shown], s[np.maximum(now, least)])
+    return res
+
+
 #: A surface's normal is told apart in this many steps per axis (a room's six walls, a roof's slopes: each its own).
 SURFACE_BINS = 8
 
@@ -254,7 +282,7 @@ def deepest_shade(open_sky: np.ndarray, where: np.ndarray, under: float = BETA_G
 BETA_SURFACE = 0.5
 #: On a floor or a top, ベタ only where a thing closes over it this much (under a sofa, not the foot of a corner of
 #: two walls: r2 "a black triangle with white axes in it, at the foot of the walls").
-BETA_GAP_FLAT = 0.15
+BETA_GAP_FLAT = 0.2
 #: …in masses at least this wide (mm on the paper): a sliver of black is a speck.
 BETA_LEAST_MM = 1.0
 

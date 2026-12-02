@@ -10,6 +10,8 @@ from name_blockout.lines import (
     FOLD_DEPTH,
     FOREGROUND_MIN_M,
     MID_TONE,
+    OUTLINE_DEPTH,
+    OUTLINE_MM,
     OUTLINE_REACH,
     TONE_FROM,
     W_DROP_MM,
@@ -112,15 +114,17 @@ def test_beyond_the_foreground_a_boundary_counts_less_and_tones_take_over():
 
 def test_a_small_thing_s_outline_is_closed_however_shallow():
     """A stone on the ground seen from above: the ground behind its top is hardly farther than the stone, yet it is
-    a thing before another surface, and its outline is drawn (the finest line) all the way round."""
+    a thing before another surface, and its outline is drawn all the way round: in the foreground a pen size over a
+    fold's (OUTLINE_MM at the foreground's distance, less by the square of how much farther)."""
     h, w = 60, 60
     z = np.full((h, w), 40.0, dtype=np.float32)
     thing = np.ones((h, w), dtype=bool)
     z[20:40, 20:40] = 39.0  # 2.5 % nearer than the ground behind it
     depth, *_ = boundary_depths(z, thing, None, None, d_ref=35.0, deepest=100.0)
     rim = [depth[20, 30], depth[39, 30], depth[30, 20], depth[30, 39]]
-    assert all(abs(d - FOLD_DEPTH) < 1e-4 for d in rim)
-    assert all(v == W_MIN_MM for v in (widths(depth, 1.0)[20, 30], widths(depth, 1.0)[30, 39]))
+    held = OUTLINE_DEPTH * (35.0 / 39.0) ** 2
+    assert all(abs(d - held) < 1e-4 for d in rim) and held > FOLD_DEPTH
+    assert all(abs(v - OUTLINE_MM * 35.0 / 39.0) < 1e-3 for v in (widths(depth, 1.0)[20, 30], widths(depth, 1.0)[30, 39]))
     # A surface turning away a little (under 1 % of its distance from pixel to pixel) is no outline.
     z[20:40, 20:40] = 39.8
     assert boundary_depths(z, thing, None, None, d_ref=35.0, deepest=100.0)[0].max() < FOLD_DEPTH / 2
@@ -139,7 +143,7 @@ def test_a_bush_on_the_ground_has_its_outline_though_nothing_is_behind_it():
     normal[..., 2] = 1.0
     depth, *_ = boundary_depths(z, thing, normal, soft, d_ref=35.0, deepest=100.0)
     rim = [depth[20, 30], depth[39, 30], depth[30, 20], depth[30, 39]]
-    assert all(abs(d - FOLD_DEPTH) < 1e-4 for d in rim)
+    assert all(abs(d - OUTLINE_DEPTH * (35.0 / 39.9) ** 2) < 1e-4 for d in rim)
     assert depth[19, 30] == 0.0 and depth[30, 30] == 0.0  # not on the ground's side, not inside
     # A post before the bush: the edge is the post's (its own outline), not the bush's.
     z[:, 28:32] = 30.0
@@ -325,3 +329,27 @@ def test_a_far_horizon_is_no_line_but_a_thing_s_top_against_the_sky_is():
     assert depth[20, 45] == 0  # the far ground's end against the sky: a horizon
     assert depth[20, 75] > 0  # the far ground's end before the hill
     assert depth[20, 105] > 0  # a far thing's top against the sky
+
+
+def test_a_texture_line_behind_a_nearer_surface_is_hidden():
+    import math
+
+    from name_blockout.lines import DIST_CODE_M, distance_of, hidden_strokes
+
+    def coded(d):
+        code = math.log1p(d) / math.log1p(DIST_CODE_M)
+        # (Approximately: the knots are dense, and the test's distances lie at no knot's far side.)
+        return 1.055 * code ** (1 / 2.4) - 0.055
+
+    h, w = 10, 30
+    z = np.full((h, w), 5.0, dtype=np.float32)
+    z[:, 10:20] = 2.5  # a wall before the rest
+    rgba = np.zeros((h, w, 4), dtype=np.float32)
+    rgba[:, 5, :3] = coded(5.0)  # on the far surface: drawn
+    rgba[:, 15, :3] = coded(5.0)  # behind the wall: hidden
+    rgba[:, 18, :3] = coded(2.5)  # on the wall: drawn
+    rgba[:, 20, :3] = coded(5.0)  # along the wall's edge, on the far side: drawn
+    rgba[:, (5, 15, 18, 20), 3] = 1.0
+    hidden = hidden_strokes(rgba, z, np.ones((h, w)), np.ones((h, w), dtype=bool))
+    assert hidden[:, 15].all() and not hidden[:, (5, 18, 20)].any() and hidden.sum() == h
+    assert abs(float(distance_of(np.array([math.log1p(7.0) / math.log1p(DIST_CODE_M)]))[0]) - 7.0) < 0.1

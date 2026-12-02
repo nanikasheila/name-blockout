@@ -36,14 +36,26 @@ import bpy
 import numpy as np
 from mathutils import Vector
 
-from ..finish import blur, by_surface, clear_of, deepest_shade, finish_tones, near_lines, shade_masses, surface_keys, to_steps, whole_beta
+from ..finish import (
+    blur,
+    by_surface,
+    clear_of,
+    deepest_shade,
+    finish_tones,
+    near_lines,
+    shade_masses,
+    shadow_apart,
+    surface_keys,
+    to_steps,
+    whole_beta,
+)
 from ..groundmarks import KIND_CODES, laid_streets
 from ..groundmarks import counts as mark_counts
 from ..groundmarks import draw as draw_marks
 from ..groundmarks import spots as mark_spots
 from ..leafmarks import draw as draw_tufts
 from ..leafmarks import tufts as leaf_tufts
-from ..lines import FOREGROUND_MIN_INDOOR_M, FOREGROUND_MIN_M, W_MIN_MM, boundary_lines, tone_floor
+from ..lines import FOREGROUND_MIN_INDOOR_M, FOREGROUND_MIN_M, W_MIN_MM, boundary_lines, fragments, hidden_strokes, tone_floor
 from ..materials import CAST_MOST, DEFAULT, GLASS_MIRROR, GLASS_MIRROR_BASE, LIBRARY, cast_deeper, mirrors, seen
 from ..touch import hatching, screen_dots, tones_of, touch_of
 from ..town import street_lines
@@ -159,6 +171,9 @@ BARK_DEEPER = 0.3
 #: evaluators who knew nothing of the picture, r25: "grey stripes with no roundness".)
 BARK_ROUND = 0.35
 WORN = (*GRAIN, WOOD, BARK)
+#: With screen tones, these have no grain: a screen tone is flat, and a concrete wall's or a paving's grain comes out
+#: as specks over its dots (r4: "the render's noise left in the tone", four panels). A road keeps its 砂目.
+SCREEN_FLAT = ("コンクリート", "敷石")
 
 
 def _worn(name: str, density: float, mirrored: float, pen_per_m: float, grain: float, wood: bool, reach: float, bark: bool = False):
@@ -843,11 +858,29 @@ def _over(top: np.ndarray, bottom: np.ndarray) -> np.ndarray:
     return np.concatenate([rgb, out[..., 3:4]], axis=-1)
 
 
+#: A shadow set a tone apart (finish.shadow_apart) in masses at least this wide (mm on the paper).
+SHADOW_LEAST_MM = 1.0
+#: A slot toned by its modeller's paint (scene.painted_tone) is this much denser in shadow.
+PAINTED_SHADE = 0.2
+
+
+def _ray_cosines(scene, w: int, h: int) -> np.ndarray:
+    """Each pixel's ray's cosine to the camera's view (a distance from the camera × it = the depth along the view)."""
+    tr, _br, bl, tl = scene.camera.data.view_frame(scene=scene)
+    u = (np.arange(w, dtype=np.float64) + 0.5) / w
+    v = (np.arange(h, dtype=np.float64) + 0.5) / h
+    x = tl.x + (tr.x - tl.x) * u[None, :] + (bl.x - tl.x) * v[:, None]
+    y = tl.y + (tr.y - tl.y) * u[None, :] + (bl.y - tl.y) * v[:, None]
+    z = abs(tl.z)
+    return z / np.sqrt(x * x + y * y + z * z)
+
+
 def _set_materials(built: dict, plan: dict, which: str, ground, foreground: float = 0.0) -> None:
     """Every thing as its material's flat tone (`which`: "tone" lit, "shadowTone" in shadow; ベタ black), a made
     surface's wear over it (`foreground`: the picture's, m: the grain reaches GRAIN_REACH of it)."""
     materials = plan["develop"]["materials"]
     lighting = plan["develop"]["lighting"]
+    screen = (plan["develop"].get("touch") or {}).get("tones") == "screen"
 
     # How wide the finest pen's line is (m) on a surface 1 m from the camera.
     scene = bpy.context.scene
@@ -868,7 +901,7 @@ def _set_materials(built: dict, plan: dict, which: str, ground, foreground: floa
             # A tiled roof: its tiles' joints in a denser tone.
             joint = _linear(max(0.0, 1.0 - m[which] - TILE_JOINT_DARKER))
             return _tiles(f"dev_tiles_{which}", grey(m), joint, pen_per_m)
-        if m.get("name") in WORN and not m["beta"] and foreground > 0.0:
+        if m.get("name") in WORN and not m["beta"] and foreground > 0.0 and not (screen and m.get("name") in SCREEN_FLAT):
             kind = m["name"]
             return _worn(
                 f"dev_worn_{kind}_{which}",
@@ -901,12 +934,16 @@ def _set_materials(built: dict, plan: dict, which: str, ground, foreground: floa
     # A place's meshes: each material slot as the library material its names suggest (or the author's, by name).
     for obj in list(built.get("place", [])) + list(built.get("surroundings", [])):
         guessed = obj.get("nb_place_materials") or []
+        painted = list(obj.get("nb_place_painted") or [])
         slots = obj.material_slots
         if not slots:
             obj.data.materials.append(None)
         for i, slot in enumerate(obj.material_slots):
             name = guessed[i] if i < len(guessed) else DEFAULT
             m = materials.get(_part_name(obj.name)) or LIBRARY.get(name, LIBRARY[DEFAULT]).as_dict()
+            if not materials.get(_part_name(obj.name)) and i < len(painted) and painted[i] >= 0.0:
+                d = float(painted[i])
+                m = {**m, "name": f"塗り{d:.2f}", "tone": d, "shadowTone": min(d + PAINTED_SHADE, 0.9)}
             slot.link = "OBJECT"
             # A solar panel: dark cells with light joints between them, as a manga draws one (too fine for the pen).
             # Where the model's faces are the cells, the joints go between them on the picture (cell_gaps);
@@ -1058,6 +1095,7 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
     square_on = (small_normals @ -forward) > WALL_SQUARE
     turned_right = (small_normals @ rightward) > 0.0
     del small_normals
+    seen_px = seen[::by, ::by][:h, :w].copy()
     del depths, normals, seen, backdrop, lot, standing
     # The marks that say what a white ground is made of (a lawn's blades, soil's dots), as far as texture goes.
     marks, mark_info, laid = ground_marks(plan, built, out_dir, distance, line_info["foregroundM"])
@@ -1314,6 +1352,15 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
         if cell_ids is not None:
             tone_keys[gaps] = -1
     finished, finish_info = finish_tones(1.0 - tone[..., 0], tone[..., 3] > 0.5, keep_marks, tones_of(touch), tone_keys)
+    if tone_keys is not None and sun is not None:
+        # Each shadow a screen tone over its surface lit, a shadow on white paper the lightest grey.
+        apart = (tone[..., 3] > 0.5) & ~leaves & ~tufted & ~massed & ~far_band
+        # (The shadow in masses a millimetre across at least: a wall lit at a grazing angle flickers in and out of it.)
+        least = round((plan["render"]["dpi"] / 25.4 * SHADOW_LEAST_MM) ** 2)
+        massed_shadow = toned_shadow & ~fragments(toned_shadow, least)
+        massed_shadow |= ~toned_shadow & fragments(~toned_shadow, least)
+        lightened = finish_info.get("lightened", 0)
+        finished = shadow_apart(finished, massed_shadow, 1.0 - lit_tones[..., 0], apart, tones_of(touch), lightened)
     tone[..., :3] = (1.0 - finished)[..., None]
     if tone_keys is not None and contact_steps.any():
         # A foot's contact band is the next screen tone over its face's (CONTACT_DEEPER would fall on the same one).
@@ -1339,6 +1386,11 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
     dpi = plan["render"]["dpi"]
     reach = max(2, round(line_px(dpi) * 1.2))
     if "線画" in files:
+        # The lines Freestyle drew through a nearer surface out (their colour is their distance), then all black.
+        hidden = hidden_strokes(lines, distance, _ray_cosines(scene, w, h), seen_px)
+        line_info["hiddenShare"] = round(float(hidden.mean()), 5)
+        lines[hidden, 3] = 0.0
+        lines[..., :3] = 0.0
         lines[..., 3] *= texture_reach(distance, line_info["foregroundM"])
         black = np.zeros((h, w, 4), dtype=np.float32)
         black[..., 3] = ink[:h, :w] if marks is None else np.maximum(ink[:h, :w], marks)

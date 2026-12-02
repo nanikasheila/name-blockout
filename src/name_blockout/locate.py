@@ -275,3 +275,44 @@ def scene_place(data: dict, shot: dict) -> tuple[dict, str | None]:
     req["assumptions"] = [*(req.get("assumptions") or []), {"path": "place.asset", "value": asset, "by": "tool", "note": note}]
     out["requirement"] = req
     return out, note
+
+
+#: A standing figure's eye differs from the camera's by more than this (m, or this share of the camera's height) and
+#: the camera is put at the figure's (r4: p6 コマ4 at 3.1 m drew its people 1.9 times too tall, p5 コマ1 at 3.9 m
+#: 2.1–2.25 m tall).
+FIGURE_EYE_OFF_M = 0.3
+FIGURE_EYE_OFF_SHARE = 0.2
+#: The eye heights a figure may put the camera at (m over the floor): not lower than a child crouching, not higher
+#: than a storey (a higher eye is the author's to give).
+FIGURE_EYE_RANGE = (0.3, 3.0)
+
+
+def figure_eye(shot: dict) -> tuple[float, list[str]] | None:
+    """The eye height (m over the floor the figures stand on) the rough's standing figures say, with their names:
+    the median of theirs (not those cut by the frame, nor sitting or lying); None when none says one."""
+    from .camera import CameraError, fit_camera
+    from .instruction import frame_of
+    from .solve import DEFAULT_FIGURE_M, camera_height_from_figure
+
+    try:
+        cam = fit_camera(shot)
+    except CameraError:
+        return None
+    if cam is None:
+        return None
+    frame = frame_of(shot["frame"])
+    got = []
+    for fig in shot.get("figures") or []:
+        if fig.get("cut") or fig.get("pose") not in (None, "stand"):
+            continue
+        h = camera_height_from_figure(cam, frame.px_box(fig["shapeMm"]), float(fig.get("heightM") or DEFAULT_FIGURE_M))
+        if h is not None and FIGURE_EYE_RANGE[0] <= h <= FIGURE_EYE_RANGE[1]:
+            got.append((h, fig.get("name") or fig["id"]))
+    if not got:
+        return None
+    return float(np.median([h for h, _ in got])), [n for _, n in got]
+
+
+def eye_off(now: float, said: float) -> bool:
+    """Whether the camera's eye height (`now`, m over the floor) is off the figures' (`said`)."""
+    return abs(now - said) > max(FIGURE_EYE_OFF_M, FIGURE_EYE_OFF_SHARE * now)

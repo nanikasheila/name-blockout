@@ -95,6 +95,11 @@ GAMMA = 0.5
 #: A fold between two faces (no depth between them), at the foreground's distance: how deep it counts (the finest
 #: line). Farther off it counts less, as its distance grows.
 FOLD_DEPTH = (W_MIN_MM / W_MAX_MM) ** (1.0 / GAMMA)
+#: A thing's outline in the foreground, however shallow (a desk before the floor it stands on): a pen size over a
+#: fold's (r4: "the outlines and a floor's joints all 2 px: 63–91 % of the lines' pixels 0.17–0.25 mm"; the outline
+#: 0.3–0.4 mm, a fold 0.15–0.2 mm).
+OUTLINE_MM = 0.3
+OUTLINE_DEPTH = (OUTLINE_MM / W_MAX_MM) ** (1.0 / GAMMA)
 #: A boundary pixel with fewer than this many boundary pixels in the 5 × 5 round it is a speck (a face smaller
 #: than a pixel), not a line.
 SPECK_UNDER = 4
@@ -204,7 +209,10 @@ def boundary_depths(
         for dy, dx in _SHIFTS:
             other = _shift(q, dy, dx)
             outline |= bush & ~_shift(bush, dy, dx) & ((other - q) * np.maximum(z, 1e-3) <= OUTLINE_GAP)
-    depth = np.maximum(depth, np.where(outline, FOLD_DEPTH * np.minimum(1.0, q * d_ref * OUTLINE_REACH), 0.0))
+    # A thing's outline is a pen size over a fold's in the foreground (OUTLINE_MM), down to the finest with distance.
+    near = np.minimum(1.0, q * d_ref)
+    held = np.maximum(OUTLINE_DEPTH * near**2, FOLD_DEPTH * np.minimum(1.0, q * d_ref * OUTLINE_REACH))
+    depth = np.maximum(depth, np.where(outline, held, 0.0))
     if normal is not None:
         cos_min = math.cos(math.radians(FOLD_MIN_DEG))
         hard = thing if soft is None else thing & ~soft
@@ -216,7 +224,8 @@ def boundary_depths(
             bent = both & ((normal * other).sum(axis=-1) < cos_min)
             fold |= bent
             nearest = np.maximum(nearest, np.where(bent, np.maximum(q, _shift(q, dy, dx)), 0.0))
-        depth = np.maximum(depth, np.where(fold, FOLD_DEPTH * np.minimum(1.0, nearest * d_ref), 0.0))
+        # (A fold fades by the square beyond the foreground: in the middle distance a thing is its outline only.)
+        depth = np.maximum(depth, np.where(fold, FOLD_DEPTH * np.minimum(1.0, nearest * d_ref) ** 2, 0.0))
     if natural is not None:
         # A natural thing is told by its shade, not by a line round it: its own boundaries get none, but in the
         # near band the finest (there a line may tell a thing by its silhouette).
@@ -404,3 +413,38 @@ def bands_report(width: np.ndarray, z: np.ndarray, thing: np.ndarray) -> dict:
         # A band with next to nothing in it (a sliver at the picture's edge) tells nothing.
         out[name] = round(min(1.0, float(area[where].sum() / where.sum())), 4) if where.mean() >= BAND_MIN_SHARE else None
     return out
+
+
+#: The texture lines (Freestyle's) carry their distance from the camera in their colour, so a line Freestyle draws
+#: through a nearer surface can be told and taken out (r4: a stair's edge 5 m off ran down across a wall 2.5 m off;
+#: Freestyle judges a long edge's visibility once for all of it). Distances up to DIST_CODE_M, coded on a log scale
+#: in DIST_KNOTS pieces (the same pieces both ways: exact).
+DIST_CODE_M = 1000.0
+DIST_KNOTS_M = np.concatenate(([0.0], np.geomspace(0.1, DIST_CODE_M, 31)))
+DIST_CODES = np.log1p(DIST_KNOTS_M) / math.log1p(DIST_CODE_M)
+#: A line is behind the surface it is drawn over when farther than the farthest surface within a pixel of it by this
+#: share and these metres (a fold drawn on its own surface, or along the edge before a farther one, is not). Wide:
+#: Freestyle takes a long edge's distance between its ends as it runs across the picture, not as it runs away, and
+#: a lot's joint 26 m off comes out up to 20 % farther (8-bit steps add 4 %).
+HIDDEN_SHARE = 0.25
+HIDDEN_M = 0.3
+
+
+def distance_of(code: np.ndarray) -> np.ndarray:
+    """A texture line's distance from the camera (m) from its colour's code (0–1, linear light)."""
+    return np.interp(code, DIST_CODES, DIST_KNOTS_M)
+
+
+def hidden_strokes(rgba: np.ndarray, z: np.ndarray, cos: np.ndarray, seen: np.ndarray) -> np.ndarray:
+    """Where a texture line (`rgba` as stored: sRGB, its colour its distance's code) lies behind the surface it is
+    drawn over: `z` each pixel's surface depth (m along the view), `cos` each pixel's ray's cosine to the view
+    (distance × cos = depth), `seen` where there is a surface (elsewhere nothing is in front)."""
+    c = np.clip(rgba[..., 0].astype(np.float64), 0.0, 1.0)
+    code = np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+    depth = distance_of(code) * cos
+    far = np.where(seen, z, np.inf).astype(np.float64)
+    nearby = far.copy()
+    for dy in (-1, 0, 1):
+        for dx in (-1, 0, 1):
+            nearby = np.maximum(nearby, np.roll(np.roll(far, dy, axis=0), dx, axis=1))
+    return (rgba[..., 3] > 0.02) & (depth > nearby * (1.0 + HIDDEN_SHARE) + HIDDEN_M)

@@ -1403,9 +1403,22 @@ def mark_leaves(obj, faces=None, dapple: bool = True) -> None:
 DARK_PAINT = 0.25
 
 
-def _brightness(mat) -> float:
+#: A slot painted darker than this (its colour's luminance, linear 0–1) by its modeller is toned by that paint; lighter
+#: ones are white walls. (Linear: a modeller's "dark grey" 0.32 is 0.6 on the screen, a light 30 % tone; a board
+#: is a dark one.)
+PAINTED_UNDER = 0.8
+
+
+def painted_tone(brightness: float) -> float:
+    """The density (0 white … 1 black) of a slot whose material no word tells, from its modeller's grey: -1 when it
+    is light enough to be a white wall."""
+    return round(1.0 - brightness, 2) if brightness < PAINTED_UNDER else -1.0
+
+
+def _brightness(mat, linear: bool = False) -> float:
     """How bright a material's colour shows: the darker of its Principled BSDF's Base Color and its viewport colour
-    (a .blend drawn with an emission shader keeps its real colour only in the viewport's)."""
+    (a .blend drawn with an emission shader keeps its real colour only in the viewport's); `linear`: as light, not
+    as the screen shows it."""
     colours = [mat.diffuse_color]
     if mat.use_nodes and mat.node_tree:
         for node in mat.node_tree.nodes:
@@ -1413,8 +1426,8 @@ def _brightness(mat) -> float:
                 colours.append(node.inputs["Base Color"].default_value)
     shown = []
     for c in colours:
-        linear = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
-        shown.append(12.92 * linear if linear <= 0.0031308 else 1.055 * linear ** (1 / 2.4) - 0.055)
+        lum = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+        shown.append(lum if linear else 12.92 * lum if lum <= 0.0031308 else 1.055 * lum ** (1 / 2.4) - 0.055)
     return min(shown)
 
 
@@ -1548,6 +1561,7 @@ def add_place(place: dict):
         # paint the modeller made very dark is ベタ whatever its name (a black van's body).
         groups = [c.name for c in o.users_collection]
         guessed = []
+        painted = []
         for mat in slots:
             n = mat.name if mat else ""
             g = guess_part(o.name, n)
@@ -1556,6 +1570,9 @@ def add_place(place: dict):
             if mat is not None and g not in ("ガラス",) and _brightness(mat) < DARK_PAINT:
                 g = "黒い塗装"
             guessed.append(g)
+            # A slot no word tells the material of keeps the modeller's grey as its tone (r4: "the blackboard, the
+            # lockers and the desks' sides all one 30 % tone": a classroom's board painted 0.32 came out a wall).
+            painted.append(painted_tone(_brightness(mat, linear=True)) if mat is not None and g == DEFAULT else -1.0)
         # A large flat surface (a lot's ground, a terrace) is a ground: its lawn, soil, paving and road keep tones
         # of their own (GROUND_AS), the rest of it stays white, its shadows toned.
         if _flat_and_large(o, lowest):
@@ -1565,6 +1582,7 @@ def add_place(place: dict):
             o["nb_ground"] = True
             mark_material_borders(o)
         o["nb_place_materials"] = guessed
+        o["nb_place_painted"] = painted
         if any(g == "黒い塗装" for g in guessed):
             mark_sharp(o)
         leafy = [g in FOLIAGE for g in guessed]
