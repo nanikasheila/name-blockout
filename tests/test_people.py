@@ -119,3 +119,41 @@ def test_a_note_written_in_the_panel_is_no_person():
     # Two people side by side, one tall and one sitting, next to a wide thing that is not as tall: people.
     people = [[10.0, 10.0, 20.0, 40.0], [22.0, 25.0, 32.0, 40.0], [34.0, 30.0, 80.0, 40.0]]
     assert P.writing(people) == {2}
+
+
+@needs_blender
+def test_a_movable_thing_before_a_face_is_taken_out(tmp_path):
+    """r7: a chair's back over a seated girl's face in three classroom panels. A movable thing between the eye and
+    the head of the rough's person goes (said so); the walls stay."""
+    import bpy
+    from test_locate import _room_blend
+
+    from name_blockout.blender.people import make_room
+    from name_blockout.camera import fit_camera
+
+    _room_blend(tmp_path / "素材")
+    frame = frame_of(FRAME)
+    w, h = frame.width, frame.height
+    truth = true_camera(w, h, 520.0, 35.0, 0.0, 0.0, (w / 2, h / 2))
+    shot = shot_from_camera(truth, 2)
+    feet_at = (1.5, 4.5, 0.1)
+    for axes in (["+X", "+Y"], ["+Y", "-X"], ["-X", "-Y"], ["-Y", "+X"]):
+        shot.update({"camera": {"positionM": [5.6, 5.6, 1.2]}, "place": {"asset": "離れ", "axes": axes}})
+        cam = fit_camera(shot)
+        q = cam.project(feet_at)
+        if q and 0 < q[0] < w and 0 < q[1] < h * 0.9:
+            break
+    head = cam.project((1.5, 4.5, 1.7))
+    shot["rough"] = {"groupsMm": [[frame.mm(q)[0] - 6, frame.mm(head)[1], frame.mm(q)[0] + 6, frame.mm(q)[1]]]}
+    # A screen (1.9 m tall, small enough to move) halfway from the eye to the person.
+    mid = ((5.6 + 1.5) / 2, (5.6 + 4.5) / 2)
+    mesh = bpy.data.meshes.new("partition")
+    verts = [(mid[0] + sx * 0.3, mid[1] + sy * 0.3, 0.1 + sz * 1.9) for sx in (-1, 1) for sy in (-1, 1) for sz in (0, 1)]
+    mesh.from_pydata(verts, [], [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)])
+    bpy.context.scene.collection.objects.link(bpy.data.objects.new("partition", mesh))
+    bpy.context.view_layer.update()
+    place = [o for o in bpy.data.objects if o.type == "MESH"]
+    found = make_room({}, {"place": place}, shot)
+    assert "partition（1 個、顔の前）" in found[0]["moved"], found
+    assert len(bpy.data.objects["partition"].data.vertices) == 0
+    assert found[0]["headCovered"] == 0.0 and len(bpy.data.objects["wall_n"].data.vertices) == 8
