@@ -358,3 +358,22 @@ def test_a_subject_is_shown_as_tall_as_the_rough_draws_it_and_not_behind_a_wall(
     behind_cam = fit_camera({**shot, "place": {"asset": "離れ", "axes": ["-X"]}})
     blocked, said = subject_score(behind_cam, place, Vector((12.0, 4.0, 1.5)), [{**sub[0], "tall": None}])
     assert said["subjectsHidden"] >= 0.6 or said["subjectsSeen"] == 0, said
+    # Outside (camera.spot 外), the place itself is a subject beside a thing set down at it (r9: a spot by the van
+    # showed none of the house).
+    from name_blockout.blender.locate import subjects_of
+
+    outside = {**shot, "camera": {"spot": "外"}, "objects": [{"id": "van", "label": "バン", "positionM": [4.0, -6.0, 0.0]}]}
+    subjects = subjects_of(outside, [o for o in bpy.data.objects if o.type == "MESH"])
+    assert len(subjects) == 2 and subjects[0]["weight"] == 1.0 and subjects[1]["weight"] < 1.0, subjects
+    # A range as large as the picture (no rough of it): neither a target nor a height.
+    from name_blockout.instruction import frame_of
+
+    frame = frame_of(shot["frame"])
+    whole = {
+        **outside,
+        "objects": [
+            {**outside["objects"][0], "shapeMm": [frame.box[:2], [frame.box[2], frame.box[1]], frame.box[2:], [frame.box[0], frame.box[3]]]}
+        ],
+    }
+    first = subjects_of(whole, [o for o in bpy.data.objects if o.type == "MESH"])[0]
+    assert first["target"] is None and first["tall"] is None

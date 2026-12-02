@@ -419,12 +419,16 @@ def stage_things(data: dict, shot: dict, asset, meshes, place: Place) -> tuple[d
     return (out or shot), words
 
 
+#: A thing's range this share of the picture or more says nothing of where or how tall the rough draws it.
+WHOLE_SHARE = 0.6
+
+
 def subjects_of(shot: dict, meshes) -> list[dict]:
     """What the picture is of, for choosing the spot: {"at": a world point, "half": how far it reaches across and up
     from it (m), "target": where on the picture the rough puts it or None, "tall": how tall the rough draws it (px)
     or None, "weight"}. The shot's things set down on the top view (positionM), at the middle of their height, where
     its rough draws them; outside the place's buildings (camera.spot 外), the place itself, anywhere in the picture
-    (r6: a camera over a house turned to its garden, a van out of four panels that name it)."""
+    (r6: a camera over a house turned to its garden, a van out of four panels that name it), the things or not."""
     from ..instruction import frame_of
 
     out = []
@@ -437,9 +441,14 @@ def subjects_of(shot: dict, meshes) -> list[dict]:
         target = tall = None
         if frame is not None and o.get("shapeMm"):
             a, b, c, d = frame.px_box(o["shapeMm"])
-            target, tall = ((a + c) / 2, (b + d) / 2), d - b
+            if (c - a) * (d - b) < WHOLE_SHARE * frame.width * frame.height:
+                target, tall = ((a + c) / 2, (b + d) / 2), d - b
+            # (A range the whole picture: no rough of it, put at the place's note (stage_things): neither where nor
+            # how tall. r9: a van "as tall as the picture" drew the spot 3 m off it, the house 0 % of the picture.)
         out.append({"at": (p[0], p[1], p[2] + h / 2), "half": (w / 2, h / 2), "target": target, "tall": tall, "weight": 1.0})
-    if not out and (shot.get("camera") or {}).get("spot") == L.OUTSIDE:
+    # Outside, the place itself too, beside the things set down at it (r9: a van parked on the drive, and a spot
+    # 2.9 m off it that showed the van and none of the house: the place 0 % of the picture).
+    if (shot.get("camera") or {}).get("spot") == L.OUTSIDE:
         middle, reach, top = things_extent(meshes)
         half_up = max(0.5, (top - (middle[2] - (top - middle[2]))) / 2)
         out.append({"at": middle, "half": (min(reach, 15.0) / 2, half_up), "target": None, "tall": None, "weight": 0.6})
