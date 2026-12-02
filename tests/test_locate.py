@@ -241,15 +241,23 @@ def test_the_figures_say_the_eye_height():
     (name, h), *_ = figure_heights(shot, 0.0)
     assert name == "人" and 0.5 < h < 4.0
     # A person comes out as tall as the eye is high over the floor: the eye at the height that makes them 1.6 m
-    # (too tall) or 1.2 m (too small); none when they are a person's size.
-    for eye in (1.5 * 1.6 / h * 1.5, 1.5 * 1.6 / h * 0.5):
+    # (too tall, or too small with no word seating them: they stand); none when they are a standing person's size.
+    for eye in (1.5 * 1.6 / h * 1.5, 1.5 * 1.6 / h * 0.5, 1.5 * 1.6 / h * 0.7):
         shot["camera"]["positionM"][2] = eye
         got = figure_heights(shot, 0.0)[0][1]
         fixed = figure_eye(shot, 0.0)
-        if 0.9 <= got <= 2.1:
+        if 1.3 <= got <= 2.1:
             assert fixed is None
         else:
-            assert fixed is not None and abs(fixed[0] - eye * (1.6 if got > 2.1 else 1.2) / got) < 1e-6
+            assert fixed is not None and abs(fixed[0] - eye * 1.6 / got) < 1e-6 and "立った人" in fixed[1]
+    # The words seat them: a person 1.1 m tall is a sitting one; under 0.9 m the eye goes to a sitting one's 1.2 m.
+    shot.setdefault("intent", {})["brief"] = "ソファに座って話す"
+    shot["camera"]["positionM"][2] = 1.5 * 1.1 / h
+    assert figure_eye(shot, 0.0) is None
+    shot["camera"]["positionM"][2] = 1.5 * 0.7 / h
+    got = figure_heights(shot, 0.0)[0][1]
+    fixed = figure_eye(shot, 0.0)
+    assert fixed is not None and abs(fixed[0] - 1.5 * 0.7 / h * 1.2 / got) < 1e-6 and "座った人" in fixed[1]
     # A figure sitting or cut by the frame says nothing; nor does one whose feet are hidden (twice a person's size).
     shot["figures"][0]["pose"] = "sit"
     assert figure_heights(shot, 0.0) == [] or all(n != "人" for n, _ in figure_heights(shot, 0.0))

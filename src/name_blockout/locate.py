@@ -362,6 +362,11 @@ FIGURE_EYE_TO = {"tall": 1.6, "small": 1.2}
 #: …only for an eye a person or a storey could have (not an aerial view), and to one such.
 FIGURE_EYE_RANGE = (0.3, 3.0)
 FIGURE_EYE_FROM_MOST = 4.5
+#: Unless a shot's words seat its people (SIT_WORDS), they stand: one under this (m) says the eye is higher, not
+#: that they sit (r10: three looking-down rooms kept the eye at 1.5 m, their rough's people 0.97 m tall on the
+#: floor, "a grown-up 0.7 m": a person drawn below the eye level in a rough looked down on is standing).
+STAND_LEAST_M = 1.3
+SIT_WORDS = ("座", "腰掛", "腰か", "椅子に", "ソファ", "正座", "着席", "席に", "しゃが", "寝", "横に")
 
 
 def figure_heights(shot: dict, floor_z: float) -> list[tuple[str, float]]:
@@ -414,13 +419,18 @@ def figure_eye(shot: dict, floor_z: float) -> tuple[float, str] | None:
     if not got:
         return None
     median = float(np.median([h for _, h in got]))
-    if PERSON_M[0] <= median <= PERSON_M[1]:
+    from .checks import _shot_words
+
+    seated = any(w in _shot_words(shot) for w in SIT_WORDS)
+    least = PERSON_M[0] if seated else STAND_LEAST_M
+    if least <= median <= PERSON_M[1]:
         return None
-    to = FIGURE_EYE_TO["tall" if median > PERSON_M[1] else "small"]
+    # (Too tall: a standing grown-up; too small: a sitting one if the words seat them, else a standing one.)
+    to = FIGURE_EYE_TO["tall" if median > PERSON_M[1] or not seated else "small"]
     new = min(max(eye * to / median, FIGURE_EYE_RANGE[0]), FIGURE_EYE_RANGE[1])
     names = "・".join(n for n, _ in got)
     words = (
-        f"ラフの人物（{names}）が床の上で {median:.2f}m に見える（人は {PERSON_M[0]}〜{PERSON_M[1]}m）ので、"
+        f"ラフの人物（{names}）が床の上で {median:.2f}m に見える（{'座った人' if seated else '立った人'}は {least}〜{PERSON_M[1]}m）ので、"
         f"カメラの高さを床から {eye:.2f}m → {new:.2f}m に"
     )
     return new, words
