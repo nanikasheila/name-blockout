@@ -1403,7 +1403,7 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
         # step lighter.
         spread_where = (tone[..., 3] > 0.5) & ~leaves & ~tufted & ~massed & ~far_band
         lit_flat = ~upright & ~toned_shadow
-        finished, finish_info["oneToneShare"] = spread_tones(finished, spread_where, lit_flat, distance, tones_of(touch))
+        finished, finish_info["oneToneShare"] = spread_tones(finished, spread_where, lit_flat, distance, tones_of(touch), faces=surfaces)
         finish_info["oneToneShare"] = round(finish_info["oneToneShare"], 3)
     tone[..., :3] = (1.0 - finished)[..., None]
     if tone_keys is not None and contact_steps.any():

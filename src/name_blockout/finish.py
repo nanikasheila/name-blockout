@@ -206,12 +206,15 @@ ONE_TONE_MOST = 0.4
 
 
 def spread_tones(
-    out: np.ndarray, shown: np.ndarray, lit_flat: np.ndarray, distance: np.ndarray, steps=TONE_STEPS
+    out: np.ndarray, shown: np.ndarray, lit_flat: np.ndarray, distance: np.ndarray, steps=TONE_STEPS, faces: np.ndarray | None = None
 ) -> tuple[np.ndarray, float]:
     """A picture whose one grey covers more than ONE_TONE_MOST of it (`shown`) told apart: that grey's lit floors and
     grounds (`lit_flat`) a step lighter (white from the lightest grey: the paper is a sunlit ground's tone), then,
     if it still covers too much, its farther part (by `distance`, the part over the limit) a step lighter too, the
-    air between; the darker greys first, so what they give the lighter is told apart in turn. Black stays black. Returns the densities and the largest grey's share after."""
+    air between; the darker greys first, so what they give the lighter is told apart in turn. Black stays black.
+    `faces` (an id for each pixel's face): the farther part goes face by face, farthest (by its middle distance)
+    first, never part of a face (r7: a classroom's one ceiling cut 3 m off into 10 % and white along a straight
+    line across the picture). Returns the densities and the largest grey's share after."""
     n = len(steps)
     total = float(shown.sum())
     if n < 3 or total == 0:
@@ -235,7 +238,15 @@ def spread_tones(
         over = int((on & ~move).sum() - ONE_TONE_MOST * total)
         if over > 0:
             at = np.flatnonzero(free)
-            far = at[np.argsort(-distance.ravel()[at], kind="stable")[:over]]
+            if faces is None:
+                far = at[np.argsort(-distance.ravel()[at], kind="stable")[:over]]
+            else:
+                by_face = at[np.argsort(faces.ravel()[at], kind="stable")]
+                _, starts = np.unique(faces.ravel()[by_face], return_index=True)
+                groups = np.split(by_face, starts[1:])
+                groups.sort(key=lambda g: -float(np.median(distance.ravel()[g])))
+                sizes = np.cumsum([g.size for g in groups])
+                far = np.concatenate(groups[: int(np.searchsorted(sizes, over)) + 1])
             index.ravel()[far] = k - 1
             moved.ravel()[far] = True
     changed = shown & (to_steps(out, steps).astype(np.int64) != index)

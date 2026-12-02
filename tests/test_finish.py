@@ -221,6 +221,14 @@ def test_one_grey_over_most_of_the_picture_is_told_apart():
     assert (res[1] == 0.1).all() and (res[7] == 0.3).all() and abs((res == 0.3).mean() - ONE_TONE_MOST) < 1e-6
     # (One step at most: the lightened ground is not taken on to the paper, so the lighter grey may then cover more.)
     assert share <= 0.5 + 1e-6
+    # By faces: one face (rows 1–5, a ceiling) running from far to near goes whole or not at all, never cut along a
+    # line of its distance (r7: a classroom's ceiling 10 % near the eye and white past 3 m).
+    faces = np.zeros((10, 10), dtype=np.int64)
+    faces[1:6] = 1
+    faces[6:8] = 2
+    res, _ = spread_tones(out, shown, lit_flat, distance, steps, faces=faces)
+    assert len(set(res[1:6].ravel().tolist())) == 1 and len(set(res[6:8].ravel().tolist())) == 1
+    assert (res[1:6] == 0.1).all() and (res[6:8] == 0.3).all()  # the farther face lighter
     # Under the limit: as it was.
     out[:6] = 0.0
     assert (spread_tones(out, shown, lit_flat, distance, steps)[0] == out).all()
