@@ -46,6 +46,11 @@ from .far import FAR_M, NEAR_M
 W_MAX_MM = 0.5
 W_MIN_MM = 0.15
 W_DROP_MM = 0.1
+#: The finest line a print keeps whole once the picture is black and white: 2 pixels at 300 dpi (0.17 mm). A
+#: 0.15 mm line is 1.8 pixels there and comes out 1 pixel (0.085 mm) on a slant, or dotted (r6: a panel all 1 pixel,
+#: a wall's edge a row of dots). Coarser pictures (a preview) keep W_MIN_MM.
+PRINT_LEAST_MM = 0.17
+PRINT_LEAST_PX = 2.0
 #: A thing's line is no wider than this share of the thing's own width where it is drawn (a wire, an aerial's ring:
 #: thinner than the line its depth asks for), and no thinner than the finest.
 THIN_SHARE = 0.5
@@ -240,11 +245,19 @@ def fold_mm() -> float:
     return W_MAX_MM * FOLD_DEPTH**GAMMA
 
 
-def widths(depth: np.ndarray, px_per_mm: float, weight: float = 1.0) -> np.ndarray:
-    """Each boundary pixel's line width in pixels (0: no line): as its depth asks, no thinner than the finest, and
-    none where the depth asks for under W_DROP_MM; `weight`: the touch's (touch.py), on the deepest line."""
+def finest_px(px_per_mm: float, by: int = 1) -> float:
+    """The finest line in pixels of a picture drawn `by` times as large: W_MIN_MM, and no thinner than a print keeps
+    (PRINT_LEAST_PX at the picture's own size, when PRINT_LEAST_MM is that many pixels or more)."""
+    least = PRINT_LEAST_PX if PRINT_LEAST_MM * px_per_mm >= PRINT_LEAST_PX else 0.0
+    return max(W_MIN_MM * px_per_mm, least) * by
+
+
+def widths(depth: np.ndarray, px_per_mm: float, weight: float = 1.0, by: int = 1) -> np.ndarray:
+    """Each boundary pixel's line width in pixels (0: no line) of a picture drawn `by` times as large (`px_per_mm`
+    its own): as its depth asks, no thinner than the finest (finest_px), and none where the depth asks for under
+    W_DROP_MM; `weight`: the touch's (touch.py), on the deepest line."""
     mm = W_MAX_MM * weight * np.power(depth, GAMMA, dtype=np.float32)
-    return np.where(mm >= W_DROP_MM, np.maximum(mm, W_MIN_MM) * px_per_mm, 0.0).astype(np.float32)
+    return np.where(mm >= W_DROP_MM, np.maximum(mm * px_per_mm * by, finest_px(px_per_mm, by)), 0.0).astype(np.float32)
 
 
 def thickness(z: np.ndarray, thing: np.ndarray, reach: int) -> np.ndarray:
@@ -369,8 +382,8 @@ def boundary_lines(
     if flat is not None:
         depth[flat] = 0.0
     depth[z > NO_LINE_M] = 0.0
-    width = widths(depth, px_per_mm * by, weight)
-    width = no_wider_than_the_thing(width, z, thing, W_MIN_MM * px_per_mm * by)
+    width = widths(depth, px_per_mm, weight, by)
+    width = no_wider_than_the_thing(width, z, thing, finest_px(px_per_mm, by))
     width[fragments(width > 0, int(round(FRAGMENT_MM * px_per_mm * by)))] = 0.0
     drawn = stroke(width)
     info = {

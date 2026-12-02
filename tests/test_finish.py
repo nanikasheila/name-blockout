@@ -202,3 +202,25 @@ def test_a_shadow_is_a_tone_over_its_surface_lit():
     assert (got[5:, 10:15] == np.float32(0.3)).all() and (got[5:, 15:] == 1.0).all()
     # Most of the picture in shadow (overcast): left as it is.
     assert (F.shadow_apart(out, np.ones_like(shadow), lit, where, steps) == out).all()
+
+
+def test_one_grey_over_most_of_the_picture_is_told_apart():
+    """A 30 % tone over the whole picture (a grey sheet): its sunlit ground goes white, then its far half a step
+    lighter, so the 30 % covers ONE_TONE_MOST; black stays."""
+    from name_blockout.finish import ONE_TONE_MOST, spread_tones
+
+    steps = (0.0, 0.1, 0.3, 0.5, 1.0)
+    out = np.full((10, 10), 0.3, dtype=np.float32)
+    out[0, :] = 1.0
+    shown = np.ones((10, 10), dtype=bool)
+    lit_flat = np.zeros((10, 10), dtype=bool)
+    lit_flat[8:, :] = True
+    distance = np.tile(np.arange(10, 0, -1, dtype=np.float32)[:, None], (1, 10))
+    res, share = spread_tones(out, shown, lit_flat, distance, steps)
+    assert (res[8:] == 0.1).all() and (res[0] == 1.0).all()
+    assert (res[1] == 0.1).all() and (res[7] == 0.3).all()
+    # (One step at most: the lightened ground is not taken on to the paper, so the lighter grey may then cover more.)
+    assert share <= 0.5 + 1e-6
+    # Under the limit: as it was.
+    out[:6] = 0.0
+    assert (spread_tones(out, shown, lit_flat, distance, steps)[0] == out).all()

@@ -46,6 +46,7 @@ from ..finish import (
     near_lines,
     shade_masses,
     shadow_apart,
+    spread_tones,
     surface_keys,
     to_steps,
     whole_beta,
@@ -1362,6 +1363,13 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
         massed_shadow |= ~toned_shadow & fragments(~toned_shadow, least)
         lightened = finish_info.get("lightened", 0)
         finished = shadow_apart(finished, massed_shadow, 1.0 - lit_tones[..., 0], apart, tones_of(touch), lightened)
+    if tone_keys is not None:
+        # One grey over most of the picture (a grey sheet): its sunlit floors and grounds white, then its far part a
+        # step lighter.
+        spread_where = (tone[..., 3] > 0.5) & ~leaves & ~tufted & ~massed & ~far_band
+        lit_flat = ~upright & ~toned_shadow
+        finished, finish_info["oneToneShare"] = spread_tones(finished, spread_where, lit_flat, distance, tones_of(touch))
+        finish_info["oneToneShare"] = round(finish_info["oneToneShare"], 3)
     tone[..., :3] = (1.0 - finished)[..., None]
     if tone_keys is not None and contact_steps.any():
         # A foot's contact band is the next screen tone over its face's (CONTACT_DEEPER would fall on the same one).

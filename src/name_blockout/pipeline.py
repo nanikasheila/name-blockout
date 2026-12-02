@@ -102,9 +102,11 @@ def run_blockout(
     render: bool = True,
     log=print,
     develop: bool = False,
+    keep_ng: bool = False,
 ) -> list[dict]:
     """The design phase (Blockout) for the shots; with `develop`, the development: the same camera and layout, with
-    the light and materials (by default only the shots whose stage is develop)."""
+    the light and materials (by default only the shots whose stage is develop). A development whose check fails is
+    not handed over as a take (its pictures stay in the work folder), unless `keep_ng`."""
     import bpy
 
     from .blender import locate as blocate
@@ -194,6 +196,7 @@ def run_blockout(
         write_json(work / "measured.json", measured)
         write_json(work / "check.json", result)
         files = {}
+        withheld = False
         if render and develop:
             from .blender import develop as bdevelop
 
@@ -233,10 +236,15 @@ def run_blockout(
                 )
                 result["pass"] = result["pass"] and seen
             write_json(work / "check.json", result)
-            takes_dir.mkdir(parents=True, exist_ok=True)
-            for name, path in rendered.items():
-                shutil.copyfile(path, takes_dir / f"{name}.png")
-                files[name] = f"{TAKES_DIR}/{shot['id']}/{number}/{name}.png"
+            if result["pass"] or keep_ng:
+                takes_dir.mkdir(parents=True, exist_ok=True)
+                for name, path in rendered.items():
+                    shutil.copyfile(path, takes_dir / f"{name}.png")
+                    files[name] = f"{TAKES_DIR}/{shot['id']}/{number}/{name}.png"
+            else:
+                # A picture that fails its check is not a background to hand over (r6: a panel whose place showed on
+                # 10 % of it, a wall across the speaker's head, went out as a take). It stays in the work folder.
+                withheld = True
         elif render:
             rendered = brender.render_passes(plan, work / "render", passes=plan["render"]["passes"])
             takes_dir.mkdir(parents=True, exist_ok=True)
@@ -261,7 +269,7 @@ def run_blockout(
             note += "。クレジット: " + " / ".join(credits)
         if plan.get("credits"):
             write_json(work / "credits.json", plan["credits"])
-            if render:
+            if render and files:
                 write_json(takes_dir / "credits.json", plan["credits"])
         if files:
             add_take(
@@ -300,7 +308,11 @@ def run_blockout(
             "files": files,
             "note": note,
             "seconds": round(time.time() - started, 2),
+            **({"withheld": str(work / "render")} if withheld else {}),
         }
         reports.append(report)
-        log(f"{label}: 案{number} {note}（{report['seconds']} 秒）")
+        if withheld:
+            log(f"{label}: 照合 NG なので案にしません（絵は {work / 'render'}、--keep-ng で案にする）。{note}")
+        else:
+            log(f"{label}: 案{number} {note}（{report['seconds']} 秒）")
     return reports

@@ -59,6 +59,9 @@ class Asset:
     attribution: str | None = None
     #: A place's named areas from above ({name, boxM: [x0, y0, x1, y1]}): where a panel's camera may stand (camera.spot).
     areas: tuple = ()
+    #: Things a place stands without having them in its model ({name, positionM: [x, y(, z)], turnDeg}): a car
+    #: parked on its drive, drawn by the tool's own shape where a panel's words name it.
+    things: tuple = ()
 
     @property
     def needs_credit(self) -> bool:
@@ -151,6 +154,15 @@ def read_assets(folder: str | Path, usable_only: bool = True) -> tuple[list[Asse
                 {"name": str(a["name"]), "boxM": [float(v) for v in a["boxM"]]}
                 for a in item.get("areas") or []
                 if isinstance(a, dict) and a.get("name") and isinstance(a.get("boxM"), list) and len(a["boxM"]) == 4
+            ),
+            things=tuple(
+                {
+                    "name": str(t["name"]),
+                    "positionM": [float(v) for v in t["positionM"]],
+                    **({"turnDeg": float(t["turnDeg"])} if t.get("turnDeg") is not None else {}),
+                }
+                for t in item.get("things") or []
+                if isinstance(t, dict) and t.get("name") and isinstance(t.get("positionM"), list) and len(t["positionM"]) in (2, 3)
             ),
         )
     out = list(named.values())

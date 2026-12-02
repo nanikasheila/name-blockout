@@ -1378,14 +1378,16 @@ def mark_cells(obj, slots) -> None:
 
 
 #: A cluster of leaves gets clumps of leaves scattered over it (Blender's own Essentials node group "Scatter on
-#: Surface", CC0, shipped with Blender 5.0 and later: no add-on): this many to a square metre of the cluster, each
-#: CLUMP_SHARE of the cluster's least width across, from CLUMP_RANDOM smaller to as much bigger. (r5's critics: "a
-#: potted plant outlined as a polygon of 10–12 straight edges", "a tree a lumpy ball, like a rock".) Without the
-#: node group (an older Blender) the clusters stay lumpy balls.
-CLUMPS_PER_M2 = 40.0
-CLUMPS_MOST = 160
+#: Surface", CC0, shipped with Blender 5.0 and later: no add-on): each clump CLUMP_SHARE of its plant's least width
+#: across (each plant: a piece of the mesh standing apart, the median of them), from CLUMP_RANDOM smaller to as much
+#: bigger, as many as cover its leaves CLUMP_COVER times over (CLUMPS_MOST at the most). (r5's critics: "a potted
+#: plant outlined as a polygon of 10–12 straight edges", "a tree a lumpy ball, like a rock"; r6: a place's plants all
+#: one mesh got a handful of clumps as big as a plant's half.) Without the node group (an older Blender) the
+#: clusters stay lumpy balls.
 CLUMP_SHARE = 0.3
 CLUMP_RANDOM = 0.5
+CLUMP_COVER = 1.5
+CLUMPS_MOST = 6000
 ESSENTIALS = "assets/nodes/geometry_nodes_essentials.blend"
 SCATTER = "Scatter on Surface"
 
@@ -1402,6 +1404,35 @@ def _essential(name: str):
             return None
         dst.node_groups = [name]
     return bpy.data.node_groups.get(name)
+
+
+def _plant_width(mesh, chosen) -> float | None:
+    """The median least width (m) of the pieces of a mesh the chosen faces make, each standing apart (a place's plants
+    in one mesh: each its own)."""
+    parent = {}
+
+    def root(v):
+        while parent.setdefault(v, v) != v:
+            parent[v] = parent[parent[v]]
+            v = parent[v]
+        return v
+
+    for p in chosen:
+        vs = list(p.vertices)
+        for v in vs[1:]:
+            a, b = root(vs[0]), root(v)
+            if a != b:
+                parent[a] = b
+    pieces: dict = {}
+    for v in parent:
+        co = mesh.vertices[v].co
+        lo_hi = pieces.setdefault(root(v), [list(co), list(co)])
+        for i in range(3):
+            lo_hi[0][i] = min(lo_hi[0][i], co[i])
+            lo_hi[1][i] = max(lo_hi[1][i], co[i])
+    widths = sorted(min(b - a for a, b in zip(lo, hi)) for lo, hi in pieces.values())
+    widths = [w for w in widths if w > 1e-3]
+    return widths[len(widths) // 2] if widths else None
 
 
 def _clump(seed: int):
@@ -1438,8 +1469,10 @@ def leafy_clumps(obj, seed: int, faces: list[bool] | None = None, slot: int = 0)
         idx = {i for p in hits for i in p.vertices}
         lo = [min(mesh.vertices[j].co[i] for j in idx) for i in range(3)]
         hi = [max(mesh.vertices[j].co[i] for j in idx) for i in range(3)]
-    least = max(1e-3, min(h - low for h, low in zip(hi, lo)))
-    area = sum(f.area for f, keep in zip(mesh.polygons, faces or [True] * len(mesh.polygons)) if keep)
+    chosen_faces = [p for p, keep in zip(mesh.polygons, faces or [True] * len(mesh.polygons)) if keep]
+    least = _plant_width(mesh, chosen_faces) or max(1e-3, min(h - low for h, low in zip(hi, lo)))
+    area = sum(f.area for f in chosen_faces)
+    clump = least * CLUMP_SHARE
     before = len(mesh.polygons)
     slots = [poly.material_index for poly in mesh.polygons]
     mod = obj.modifiers.new("leaves", "NODES")
@@ -1453,10 +1486,10 @@ def leafy_clumps(obj, seed: int, faces: list[bool] | None = None, slot: int = 0)
         selection.attribute_name = "nb_leafy"
     for key, value in (
         ("Density Method", "Amount"),
-        ("Amount", int(min(CLUMPS_MOST, max(6, round(area * CLUMPS_PER_M2))))),
+        ("Amount", int(min(CLUMPS_MOST, max(6, round(CLUMP_COVER * area / (0.785 * clump * clump)))))),
         ("Seed", int(seed) % 100000),
         ("Object", _clump(seed)),
-        ("Scale", (least * CLUMP_SHARE,) * 3),
+        ("Scale", (clump,) * 3),
         ("Randomize", True),
         ("Randomize Scale", CLUMP_RANDOM),
         ("Randomize Rotation", (math.pi, math.pi, math.pi)),

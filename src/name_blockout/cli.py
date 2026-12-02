@@ -435,6 +435,7 @@ def cmd_blockout(a) -> int:
         render=not a.no_render,
         log=(lambda *_: None) if a.json else print,
         develop=a.command == "develop",
+        keep_ng=getattr(a, "keep_ng", False),
     )
     if a.json:
         _print(reports, True)
@@ -495,6 +496,8 @@ def parser() -> argparse.ArgumentParser:
         c.add_argument("--force", action="store_true", help="点検のエラーがあっても組む")
         c.add_argument("--only-changed", action="store_true", help="前に組んだときから変わったコマだけ")
         c.add_argument("--no-render", action="store_true", help="組んで照合するだけ（描き出さない）")
+        if name == "develop":
+            c.add_argument("--keep-ng", action="store_true", help="照合 NG の絵も案にする（既定: 作業フォルダーに残すだけ）")
         c.add_argument("--blender", help="Blender の場所")
     c = command("read", cmd_read, "読み取り: 何も知らない読み手に渡す、絵だけの一式を作る")
     c.add_argument("--shot", required=True)

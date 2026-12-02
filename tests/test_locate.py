@@ -43,6 +43,16 @@ def test_a_wall_in_front_of_the_lens_scores_below_a_room_in_view():
     crown = (np.where(rows < 0.9, 3.0, 8.0), np.where(rows < 0.9, 3, np.arange(n) % 7), np.where(rows < 0.9, 0.0, 1.0))
     s_crown, cparts = L.score_view(*crown, rows, below)
     assert cparts["screen"] >= 0.75 and parts["screen"] < L.SCREEN_SHARE and s_crown < s_room - 2.0, (s_crown, s_room)
+    # …a bush's top (facing up) 3 m off is a screen too, when it is not a floor (r6: a bush over 70 % of a garden).
+    bush = (np.where(rows < 0.9, 3.0, 8.0), np.where(rows < 0.9, 3, 0), np.ones(n))
+    s_bush, bparts = L.score_view(*bush, rows, below, frozenset({0}))
+    assert bparts["screen"] >= 0.75 and s_bush < s_room - 2.0
+    # A picture of floor (r6: "the floor takes most of it, the place does not come across") below one of the room's
+    # walls and things beyond its floor.
+    floor = (np.linspace(2.5, 9.0, n), np.zeros(n, dtype=int), np.ones(n))
+    s_floor, fparts = L.score_view(*floor, rows, below, frozenset({0}))
+    s_room2, rparts = L.score_view(*room, rows, below, frozenset({0}))
+    assert fparts["floor"] == 1.0 and fparts["standing"] == 0 and rparts["standing"] > 0.3 and s_floor < s_room2 - 1.5
 
 
 def test_grid_stays_bounded_on_a_large_place():
@@ -243,3 +253,51 @@ def test_the_figures_say_the_eye_height():
     # A figure sitting or cut by the frame says nothing; nor does one whose feet are hidden (twice a person's size).
     shot["figures"][0]["pose"] = "sit"
     assert figure_heights(shot, 0.0) == [] or all(n != "人" for n, _ in figure_heights(shot, 0.0))
+
+
+def test_a_places_note_sets_down_a_thing_it_does_not_model():
+    """「…にバンを停める（中心 (13.2, -17.45)）」: the van, where and at what angle; 素材.json `things` first."""
+    from types import SimpleNamespace
+
+    from name_blockout.locate import things_of
+
+    note = "下の段（z=-1.4）へ下り、斜め 38° の車路にバンを停める（中心 (13.2, -17.45)）。居間 x -7..5 / y -4.5..4.5"
+    assert things_of(SimpleNamespace(note=note, things=())) == [
+        {"name": "バン", "kind": "van", "positionM": [13.2, -17.45], "turnDeg": 38.0}
+    ]
+    given = SimpleNamespace(note=note, things=({"name": "軽トラ", "positionM": [1.0, 2.0, 0.5]},))
+    assert things_of(given)[0]["kind"] == "truck" and things_of(given)[0]["positionM"] == [1.0, 2.0, 0.5]
+    # A centre with nothing the tool can shape before it is not a thing.
+    assert things_of(SimpleNamespace(note="池がある（中心 (1, 2)）", things=())) == []
+
+
+@needs_blender
+def test_the_thing_the_lines_name_is_set_down_and_the_camera_shows_it(tmp_path):
+    """The lines ask for the van; the place's note parks it east of the room: the tool puts it there (on the lawn,
+    at the note's angle), and the spot it finds has the van in the picture, not hidden behind the room. Said not to
+    be in the picture: nothing is set down."""
+    from name_blockout.blender.locate import fill_spot
+    from name_blockout.camera import fit_camera
+    from name_blockout.requirement import set_path
+
+    _room_blend(tmp_path / "素材")
+    listing = json.loads((tmp_path / "素材" / "素材.json").read_text(encoding="utf-8"))
+    listing["assets"][0]["note"] += "。東の庭に、斜め 30° にバンを停める（中心 (14, 3)）"
+    (tmp_path / "素材" / "素材.json").write_text(json.dumps(listing, ensure_ascii=False), encoding="utf-8")
+    data, shot = _shot(tmp_path)
+    shot = {**shot, "camera": {"spot": "外"}, "intent": {"dialogue": ["ニイ「早く乗ってください」"]}}
+    data["work"]["worldBrief"] = "逃亡用バン：EV。黒。"
+
+    out, found = fill_spot(data, shot, tmp_path / "指示.json")
+    van = next(o for o in out["objects"] if o["id"] == "named-van")
+    assert van["positionM"][:2] == [14.0, 3.0] and abs(van["positionM"][2]) < 0.01 and van["turnDeg"] == 30.0
+    assert "バン" in found["words"]
+    cam = fit_camera(out)
+    cam.position = tuple(out["camera"]["positionM"])
+    q = cam.project((14.0, 3.0, 0.95))
+    assert q is not None and 0 <= q[0] <= cam.width and 0 <= q[1] <= cam.height, (out["camera"], q)
+
+    declined = json.loads(json.dumps(shot))
+    set_path(declined, "objects/+van", False)
+    out, _ = fill_spot(data, declined, tmp_path / "指示.json")
+    assert not any(o["id"] == "named-van" for o in out.get("objects") or [])

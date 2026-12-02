@@ -66,7 +66,14 @@ def set_path(shot: dict, path: str, value) -> bool:
     keys = _split(path)
     if len(keys) == 2 and keys[0] == "objects" and keys[1].startswith("+"):
         # objects/+<kind>: a thing the words name, added where the rough draws it (False: not in the picture).
-        if value is False or value is None:
+        if value is False:
+            # Kept on the shot (not the instruction): the tool then neither asks again nor sets it down from the
+            # place's note.
+            unseen = shot.setdefault("unseen", [])
+            if keys[1][1:] not in unseen:
+                unseen.append(keys[1][1:])
+            return True
+        if value is None:
             return True
         objects = shot.setdefault("objects", [])
         oid = f"named-{keys[1][1:]}"

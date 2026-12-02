@@ -143,7 +143,7 @@ def named_things(data: dict, shot: dict) -> list[tuple[str, str]]:
         kind = next((k for k in VEHICLE_KINDS if k in brief), "car")
         found.pop("car", None)
         found[kind] = brief.get(kind, KINDS[kind][0])
-    held = {kind_of(o) for o in shot.get("objects") or []}
+    held = {kind_of(o) for o in shot.get("objects") or []} | set(shot.get("unseen") or [])
     return [(k, w) for k, w in found.items() if k not in held]
 
 

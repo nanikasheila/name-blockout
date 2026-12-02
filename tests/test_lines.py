@@ -353,3 +353,14 @@ def test_a_texture_line_behind_a_nearer_surface_is_hidden():
     hidden = hidden_strokes(rgba, z, np.ones((h, w)), np.ones((h, w), dtype=bool))
     assert hidden[:, 15].all() and not hidden[:, (5, 18, 20)].any() and hidden.sum() == h
     assert abs(float(distance_of(np.array([math.log1p(7.0) / math.log1p(DIST_CODE_M)]))[0]) - 7.0) < 0.1
+
+
+def test_the_finest_line_is_two_pixels_at_print_resolution():
+    """At 300 dpi the finest line is 2 pixels (0.17 mm), not 1.8 that a slant cuts to 1 or a row of dots; a coarser
+    picture keeps W_MIN_MM. Drawn 3 times as large, 6."""
+    from name_blockout.lines import finest_px
+
+    print_px = 300 / 25.4
+    depth = np.array([[FOLD_DEPTH]], dtype=np.float32)
+    assert widths(depth, print_px)[0, 0] == 2.0 and widths(depth, print_px, by=3)[0, 0] == 6.0
+    assert abs(finest_px(60 / 25.4) - W_MIN_MM * 60 / 25.4) < 1e-6

@@ -144,9 +144,24 @@ def picture_rays(camera: Camera, across: int, down: int) -> tuple[np.ndarray, np
     return np.array(dirs, dtype=float), np.array(rows, dtype=float), np.array(below, dtype=bool)
 
 
-def score_view(dist: np.ndarray, things: np.ndarray, normal_z: np.ndarray, rows: np.ndarray, below: np.ndarray) -> tuple[float, dict]:
+#: A picture more than this share floor (or ground) shows where people stand and little of the place (r6: three of
+#: seven panels of a house "mostly floor, the place does not come across"); the place's standing faces (walls,
+#: furniture, a building's front) farther than CLOSE_M are what it shows, STANDING_ENOUGH of the picture at least.
+FLOOR_MOST = 0.5
+STANDING_ENOUGH = 0.35
+
+
+def score_view(
+    dist: np.ndarray,
+    things: np.ndarray,
+    normal_z: np.ndarray,
+    rows: np.ndarray,
+    below: np.ndarray,
+    floors: frozenset = frozenset(),
+) -> tuple[float, dict]:
     """How well a spot fills the panel: `dist` each ray's distance to what it meets (inf for nothing), `things` the
-    index of the thing met (-1 for nothing), `normal_z` the surface's facing (its normal's z, 0 for nothing).
+    index of the thing met (-1 for nothing), `normal_z` the surface's facing (its normal's z, 0 for nothing);
+    `floors`: the things that are floors or grounds (a thing's top seen near is a screen too: a bush's crown).
     Higher is better; the parts are returned with it (for the record and the tests)."""
     hit = np.isfinite(dist) & (dist < NOTHING_M)
     n = max(1, dist.size)
@@ -159,7 +174,14 @@ def score_view(dist: np.ndarray, things: np.ndarray, normal_z: np.ndarray, rows:
     good = float((hit & (dist >= GOOD_NEAR_M) & (dist <= GOOD_FAR_M)).sum()) / max(1, int(hit.sum()))
     spread = float(np.std(np.log(dist[hit]))) if hit.sum() >= 3 else 0.0
     variety = len(set(int(t) for t in things[hit] if t >= 0))
-    upright = hit & (dist < SCREEN_M) & (normal_z < STAND_NZ) & (things >= 0)
+    upright = (
+        hit
+        & (dist < SCREEN_M)
+        & (things >= 0)
+        & ((normal_z < STAND_NZ) | ~np.isin(things, list(floors)) if floors else (normal_z < STAND_NZ))
+    )
+    floor_share = float((hit & (normal_z >= STAND_NZ)).sum()) / n
+    standing = float((hit & (normal_z < STAND_NZ) & (dist >= CLOSE_M)).sum()) / n
     screen = max((float((upright & (things == t)).sum()) / n for t in set(things[upright].tolist())), default=0.0)
     parts = {
         "fillGround": fill_ground,
@@ -170,9 +192,12 @@ def score_view(dist: np.ndarray, things: np.ndarray, normal_z: np.ndarray, rows:
         "spread": min(spread, 1.0),
         "variety": min(variety, 12) / 12,
         "screen": screen,
+        "floor": floor_share,
+        "standing": standing,
     }
     score = 2.0 * fill_ground - 6.0 * blocked - 2.0 * close + 1.2 * footing + 1.0 * good + 0.8 * parts["spread"] + 0.8 * parts["variety"]
     score -= 6.0 * max(0.0, screen - SCREEN_SHARE)
+    score += 1.5 * min(standing / STANDING_ENOUGH, 1.0) - 3.0 * max(0.0, floor_share - FLOOR_MOST)
     return score, parts
 
 
@@ -216,6 +241,49 @@ def areas_of(asset) -> list[dict]:
         x0, x1, y0, y1 = (float(m.group(i)) for i in (2, 3, 4, 5))
         if name and not any(a["name"] == name for a in out):
             out.append({"name": name, "boxM": [min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1)]})
+    return out
+
+
+#: A thing a place's note sets down with its centre (「斜め 38° の車路にバンを停める（中心 (13.2, -17.45)）」).
+_THING_AT = re.compile(
+    r"([^。\n]*?)[（(]\s*中心\s*[（(]\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*(?:,\s*(-?\d+(?:\.\d+)?)\s*)?[)）]\s*[)）]"
+)
+_DEGREES = re.compile(r"(-?\d+(?:\.\d+)?)\s*(?:°|度)")
+
+
+def things_of(asset) -> list[dict]:
+    """The things a place stands without having them in its model ({name, kind, positionM, turnDeg?}): its
+    素材.json `things`, else those its note sets down with a centre (「…にバンを停める（中心 (13.2, -17.45)）」, the
+    words before it naming the thing and its angle). Only things the tool has a shape for (shapes.KINDS)."""
+    from .shapes import KINDS, NOT_KINDS
+
+    def kind_in(text: str) -> tuple[str, str] | None:
+        for word in NOT_KINDS:
+            text = text.replace(word, " " * len(word))
+        # The thing named nearest the centre (the last in the words before it).
+        best = None
+        for kind, words in KINDS.items():
+            for w in words:
+                at = text.rfind(w)
+                if at >= 0 and (best is None or at + len(w) > best[0] or (at + len(w) == best[0] and len(w) > len(best[2]))):
+                    best = (at + len(w), kind, w)
+        return (best[1], best[2]) if best else None
+
+    out = []
+    for t in getattr(asset, "things", None) or ():
+        found = kind_in(t["name"])
+        if found:
+            out.append({**t, "kind": found[0]})
+    if out:
+        return out
+    for m in _THING_AT.finditer(getattr(asset, "note", None) or ""):
+        before = m.group(1)
+        found = kind_in(before)
+        if not found:
+            continue
+        position = [float(m.group(2)), float(m.group(3))] + ([float(m.group(4))] if m.group(4) else [])
+        angle = _DEGREES.findall(before)
+        out.append({"name": found[1], "kind": found[0], "positionM": position, **({"turnDeg": float(angle[-1])} if angle else {})})
     return out
 
 

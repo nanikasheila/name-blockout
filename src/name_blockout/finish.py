@@ -200,6 +200,50 @@ def lighten(index: np.ndarray, shown: np.ndarray, n: int) -> tuple[np.ndarray, i
     return out, k
 
 
+#: One screen tone over more than this share of the picture reads as a grey sheet, not a place (r6: one 30 % tone
+#: over 92 %, 70 % and 62 % of three panels, "a grey page", the sunlit ground as grey as the walls in shade).
+ONE_TONE_MOST = 0.4
+
+
+def spread_tones(
+    out: np.ndarray, shown: np.ndarray, lit_flat: np.ndarray, distance: np.ndarray, steps=TONE_STEPS
+) -> tuple[np.ndarray, float]:
+    """A picture whose one grey covers more than ONE_TONE_MOST of it (`shown`) told apart: that grey's lit floors and
+    grounds (`lit_flat`) a step lighter (white from the lightest grey: the paper is a sunlit ground's tone), then,
+    if it still covers too much, its farther part (by `distance`, the part over the limit) a step lighter too, the
+    air between; the darker greys first, so what they give the lighter is told apart in turn. Black stays black. Returns the densities and the largest grey's share after."""
+    n = len(steps)
+    total = float(shown.sum())
+    if n < 3 or total == 0:
+        return out, 0.0
+    s = np.asarray(steps, dtype=np.float32)
+    index = to_steps(out, steps).astype(np.int64)
+    res = out.copy()
+    # Darkest grey first: what is lightened from it is told against the lighter greys in turn (the lightest's excess
+    # goes to the paper).
+    # (A pixel goes one step at most: a lawn lightened is still a lawn, not paper.)
+    moved = np.zeros(index.shape, dtype=bool)
+    for k in range(n - 2, 0, -1):
+        on = shown & (index == k)
+        if float(on.sum()) <= ONE_TONE_MOST * total:
+            continue
+        free = on & ~moved
+        move = free & lit_flat
+        index[move] = k - 1
+        moved |= move
+        free &= ~move
+        over = int((on & ~move).sum() - ONE_TONE_MOST * total)
+        if over > 0:
+            at = np.flatnonzero(free)
+            far = at[np.argsort(-distance.ravel()[at], kind="stable")[:over]]
+            index.ravel()[far] = k - 1
+            moved.ravel()[far] = True
+    changed = shown & (to_steps(out, steps).astype(np.int64) != index)
+    res[changed] = s[index[changed]]
+    shares = [float((shown & (index == k)).sum()) / total for k in range(1, n - 1)]
+    return res, max(shares, default=0.0)
+
+
 #: A picture more than this share in shadow has no sunlit side to tell its shadows against (an overcast street, a
 #: room in the shade): its shadows are not set apart.
 SHADOW_APART_MOST = 0.8

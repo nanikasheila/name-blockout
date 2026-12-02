@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import heapq
 import math
 
@@ -56,6 +57,7 @@ class Place:
             box = [(o.matrix_world @ Vector(c)) for c in o.bound_box]
             wide = (max(v.x for v in box) - min(v.x for v in box)) * (max(v.y for v in box) - min(v.y for v in box))
             self.floorlike.append(bool(o.get("nb_ground")) or wide >= FLOOR_AREA_M2)
+        self.floor_things = frozenset(i for i, f in enumerate(self.floorlike) if f)
         self.tree = BVHTree.FromPolygons(verts, polys, all_triangles=False) if polys else None
         xyz = np.array(verts, dtype=float) if verts else np.zeros((1, 3))
         self.low = xyz.min(axis=0)
@@ -186,7 +188,7 @@ def _score(place: Place, at: Vector, rays, feet=()) -> tuple[float, dict]:
     nz = np.empty(len(dirs))
     for i, d in enumerate(dirs):
         dist[i], things[i], nz[i] = place.cast(at, Vector(d))
-    score, parts = L.score_view(dist, things, nz, rows, below)
+    score, parts = L.score_view(dist, things, nz, rows, below, place.floor_things)
     # The rough's people: their feet on a floor, not on a thing.
     on_floor = on_thing = 0
     for d in feet:
@@ -213,6 +215,14 @@ def locate(shot: dict, meshes, areas: list[dict] | None = None) -> tuple[L.Spot,
         return None
     coarse = [(axes, L.picture_rays(cam, *L.COARSE_RAYS)) for axes, cam in cams]
     fine = {tuple(axes): L.picture_rays(cam, *L.FINE_RAYS) for axes, cam in cams}
+    held = {tuple(axes): cam for axes, cam in cams}
+    subjects = subjects_of(shot, meshes)
+
+    def scored(at, axes, rays):
+        s, parts = _score(place, at, rays, feet[axes])
+        extra, said = subject_score(held[axes], place, at, subjects)
+        return s + extra, {**parts, **said}
+
     # The rough's people's feet, as rays of each camera.
     walkers = [p.feet for p in people_of(shot, frame_of(shot["frame"])) if p.feet is not None] if shot.get("frame") else []
     feet = {tuple(axes): [cam.ray(q) for q in walkers] for axes, cam in cams}
@@ -237,7 +247,7 @@ def locate(shot: dict, meshes, areas: list[dict] | None = None) -> tuple[L.Spot,
             if not place.clear(at):
                 continue
             for axes, rays in coarse:
-                s, _ = _score(place, at, rays, feet[tuple(axes)])
+                s, _ = scored(at, tuple(axes), rays)
                 item = (s, xy, fz, tuple(axes))
                 if len(best) < L.REFINE:
                     heapq.heappush(best, item)
@@ -254,7 +264,7 @@ def locate(shot: dict, meshes, areas: list[dict] | None = None) -> tuple[L.Spot,
                 at = Vector((q[0], q[1], fz + height))
                 if not place.clear(at):
                     continue
-                s, parts = _score(place, at, fine[axes], feet[axes])
+                s, parts = scored(at, axes, fine[axes])
                 if winner is None or s > winner[0].score:
                     winner = (L.Spot((q[0], q[1], fz + height), list(axes), s, parts), fz)
     if winner is None:
@@ -350,6 +360,125 @@ def figure_spot(shot: dict, place: Place) -> str | None:
     return words
 
 
+def stage_things(data: dict, shot: dict, asset, meshes, place: Place) -> tuple[dict, list[str]]:
+    """The things a place's note sets down (locate.things_of: a van parked on its drive) that the shot's words name,
+    or its objects hold with no spot: put where the note says (on the ground under it, at its angle), as the tool's
+    assumption. The place's model holding one already, or the author saying it is not in the picture: as it was
+    (r6: the van the lines ask for, absent from four panels: the note gives its spot, the model has no van)."""
+    import copy
+
+    from ..checks import named_things, thing_box
+    from ..instruction import frame_of
+    from ..shapes import kind_of
+    from ..sizes import usual_size
+
+    noted = L.things_of(asset)
+    if not noted:
+        return shot, []
+    named = {k: w for k, w in named_things(data, shot)}
+    loose = {kind_of(o): o for o in shot.get("objects") or [] if not o.get("positionM")}
+    modelled = {kind_of({"label": o.name}) for o in meshes}
+    unseen = set(shot.get("unseen") or [])
+    out, words = None, []
+    for t in noted:
+        kind = t["kind"]
+        if kind in unseen or kind in modelled or (kind not in named and kind not in loose):
+            continue
+        x, y = t["positionM"][:2]
+        if len(t["positionM"]) > 2:
+            z = float(t["positionM"][2])
+        else:
+            under = place.floors(x, y, 0.0, 12)
+            open_sky = [z for z, covered in under if not covered]
+            z = max(open_sky) if open_sky else (min(z for z, _ in under) if under else 0.0)
+        at = [round(float(x), 3), round(float(y), 3), round(float(z), 3)]
+        out = out or copy.deepcopy(shot)
+        objects = out.setdefault("objects", [])
+        held = next((o for o in objects if not o.get("positionM") and kind_of(o) == kind), None)
+        if held is None:
+            frame = frame_of(out["frame"])
+            x0, y0, x1, y1 = thing_box(out, frame) or out["frame"]["boxMm"]
+            shape = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
+            held = {"id": f"named-{kind}", "label": named.get(kind) or t["name"], "shapeMm": shape}
+            size = usual_size(held["label"]) or usual_size(t["name"])
+            if size:
+                held["sizeM"] = list(size)
+            objects.append(held)
+        held["positionM"] = at
+        if t.get("turnDeg") is not None:
+            held["turnDeg"] = float(t["turnDeg"])
+        said = (
+            f"場所のメモにある「{t['name']}」を ({at[0]:.1f}, {at[1]:.1f}) m、地面 {at[2]:.2f} m"
+            + (f"、向き {t['turnDeg']:.0f}°" if t.get("turnDeg") is not None else "")
+            + " に置いた（ネームの言葉が名前を出している。写らないなら点検で「写らない」）"
+        )
+        out.setdefault("requirement", {}).setdefault("assumptions", []).append(
+            {"path": f"objects/{held['id']}/positionM", "value": at, "by": "tool", "note": said}
+        )
+        words.append(said)
+    return (out or shot), words
+
+
+def subjects_of(shot: dict, meshes) -> list[tuple[tuple[float, float, float], tuple[float, float] | None, float]]:
+    """What the picture is of, for choosing the spot: (a world point, where on the picture the rough puts it or None,
+    its weight). The shot's things set down on the top view (positionM), at the middle of their height, where its
+    rough draws them; outside the place's buildings (camera.spot 外), the place itself, anywhere in the picture
+    (r6: a camera over a house turned to its garden, a van out of four panels that name it)."""
+    from ..instruction import frame_of
+
+    out = []
+    frame = frame_of(shot["frame"]) if shot.get("frame") else None
+    for o in shot.get("objects") or []:
+        if not o.get("positionM"):
+            continue
+        p = [float(v) for v in o["positionM"]] + [0.0] * (3 - len(o["positionM"]))
+        h = float((o.get("sizeM") or [0, 0, 1.5])[2])
+        target = None
+        if frame is not None and o.get("shapeMm"):
+            a, b, c, d = frame.px_box(o["shapeMm"])
+            target = ((a + c) / 2, (b + d) / 2)
+        out.append(((p[0], p[1], p[2] + h / 2), target, 1.0))
+    if not out and (shot.get("camera") or {}).get("spot") == L.OUTSIDE:
+        out.append((things_middle(meshes), None, 0.6))
+    return out
+
+
+def subject_score(cam, place: Place, at: Vector, subjects) -> tuple[float, dict]:
+    """How well a spot shows the picture's subjects (subjects_of): each in the picture (+1), near where the rough puts
+    it, not behind something nearer; out of the picture or hidden, much worse. 0 with no subjects."""
+    if not subjects:
+        return 0.0, {}
+    seen = hidden = 0
+    score = 0.0
+    held = dataclasses.replace(cam, position=(at.x, at.y, at.z))
+    w, h = cam.width, cam.height
+    for p, target, weight in subjects:
+        q = held.project(p)
+        if q is None or not (-0.02 * w <= q[0] <= 1.02 * w and -0.02 * h <= q[1] <= 1.02 * h):
+            score -= SUBJECT_OUT * weight
+            continue
+        seen += 1
+        score += weight
+        if target is not None:
+            score -= SUBJECT_OFF * weight * math.dist(q, target) / cam.longer
+        way = Vector(p) - at
+        far = way.length
+        if far > 1e-6:
+            dist, _thing, _nz = place.cast(at, way.normalized(), far)
+            if dist < far - SUBJECT_REACH_M:
+                hidden += 1
+                score -= SUBJECT_HIDDEN * weight
+    return score, {"subjectsSeen": seen, "subjectsHidden": hidden, "subjects": len(subjects)}
+
+
+#: A subject out of the picture, hidden behind something nearer than it (by more than its reach), off where the rough
+#: puts it (per the picture's longer side).
+SUBJECT_OUT = 3.0
+SUBJECT_HIDDEN = 1.5
+SUBJECT_REACH_M = 2.5
+SUBJECT_OFF = 2.0
+
+
 #: The second vanishing point's axis for the first's (90° left of it, as camera.py turns the world).
 SECOND = {"+X": "+Y", "+Y": "-X", "-X": "-Y", "-Y": "+X"}
 
@@ -357,7 +486,6 @@ SECOND = {"+X": "+Y", "+Y": "-X", "-X": "-Y", "-Y": "+X"}
 def fill_spot(data: dict, shot: dict, instruction_path) -> tuple[dict, dict | None]:
     """A shot in a place whose camera has no position: the place loaded, a spot found (locate), and the shot with
     camera.positionM (and place.axes, the eye's height when not given) as the tool's assumptions. Others as they are."""
-    import copy
     from pathlib import Path
 
     from ..assets import read_assets
@@ -387,11 +515,23 @@ def fill_spot(data: dict, shot: dict, instruction_path) -> tuple[dict, dict | No
     bscene.reset()
     coll = bscene.add_place(_place_entry(asset, assets_dir, place))
     meshes = [o for o in coll.all_objects if o.type == "MESH"]
+    shot, staged = stage_things(data, shot, asset, meshes, Place(meshes))
+    said_staged = "。".join(staged)
+    found_spot = _fill(data, shot, asset, meshes, place, cam_cfg, look, no_ruler)
+    bscene.reset()
+    out, told = found_spot
+    if staged:
+        told = {**(told or {}), "words": "。".join(w for w in (said_staged, (told or {}).get("words")) if w)}
+    return out, told
+
+
+def _fill(data: dict, shot: dict, asset, meshes, place: dict, cam_cfg: dict, look: dict, no_ruler: bool):
+    import copy
+
     if no_ruler and not cam_cfg.get("positionM"):
         # No ruler, no spot, only a height: above the place's things, it looks down on the place; else as it was.
         middle, reach, top = things_extent(meshes)
         if float(cam_cfg["heightM"]) <= top:
-            bscene.reset()
             return shot, None
         eye, aimed, words = aim_down(frame_of(shot["frame"]), middle, reach, float(cam_cfg["heightM"]), cam_cfg.get("lensMm"))
         out = copy.deepcopy(shot)
@@ -402,7 +542,6 @@ def fill_spot(data: dict, shot: dict, instruction_path) -> tuple[dict, dict | No
         assumptions.append({"path": "ruler", "value": aimed["ruler"], "by": "tool", "note": words[0]})
         assumptions.append({"path": "camera.positionM", "value": eye, "by": "tool", "note": words[0]})
         _settle_setting(out, Place(meshes), Vector(eye))
-        bscene.reset()
         return out, {"words": words[0]}
     if no_ruler:
         # No ruler, a spot given: the camera looks at the place (its things' middle), as the tool's assumption.
@@ -414,7 +553,6 @@ def fill_spot(data: dict, shot: dict, instruction_path) -> tuple[dict, dict | No
             {"path": "ruler", "value": aimed["ruler"], "by": "tool", "note": words[0]}
         )
         _settle_setting(out, Place(meshes), Vector(cam_cfg["positionM"]))
-        bscene.reset()
         return out, {"words": words[0]}
     if cam_cfg.get("positionM"):
         # The author's spot: whether it is under a roof (indoors) is told by the place; a spot no one could stand
@@ -437,16 +575,13 @@ def fill_spot(data: dict, shot: dict, instruction_path) -> tuple[dict, dict | No
                 )
         if not look.get("setting"):
             _settle_setting(out, where, Vector(out["camera"]["positionM"]))
-        bscene.reset()
         return out, ({"spot": None, "words": said} if said else None)
     found = locate(shot, meshes, L.areas_of(asset))
     if found is None:
-        bscene.reset()
         return shot, None
     spot, floor_z, height, height_assumed = found
     out = copy.deepcopy(shot)
     _settle_setting(out, Place(meshes), Vector(spot.position))
-    bscene.reset()
     out.setdefault("camera", {})["positionM"] = [round(v, 3) for v in spot.position]
     assumptions = out.setdefault("requirement", {}).setdefault("assumptions", [])
     assumptions.append(
@@ -458,7 +593,12 @@ def fill_spot(data: dict, shot: dict, instruction_path) -> tuple[dict, dict | No
         assumptions.append(
             {"path": "place.axes", "value": axes, "by": "tool", "note": "消失点 1 の向きの軸（場所の中のカメラの位置と一緒に選んだ）"}
         )
-    if height_assumed:
+    # The eye's height nobody gave: what the rough's people say, when they come out no person's size at a standing
+    # eye (r6: three panels at 1.5 m drew their people 0.7 m tall, the eye level above the panel).
+    eyed = figure_spot(out, Place(meshes)) if height_assumed else None
+    if eyed:
+        height = round(out["camera"]["positionM"][2] - floor_z, 3)
+    elif height_assumed:
         assumptions.append(
             {
                 "path": "camera.heightM",
@@ -467,7 +607,8 @@ def fill_spot(data: dict, shot: dict, instruction_path) -> tuple[dict, dict | No
                 "note": "カメラの高さが決まっていないので、立った人の目の高さ（床から）",
             }
         )
-    return out, {"spot": spot.as_dict(), "floorM": round(floor_z, 3), "heightM": height, "words": L.spot_words(spot, floor_z, height)}
+    words = L.spot_words(spot, floor_z, height) + (f"。{eyed}" if eyed else "")
+    return out, {"spot": spot.as_dict(), "floorM": round(floor_z, 3), "heightM": height, "words": words}
 
 
 #: Indoors: something over the eye within this (m), and walls round it in this many of 8 ways within INDOOR_WALLS_M.

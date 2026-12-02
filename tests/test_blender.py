@@ -791,7 +791,7 @@ def test_develop_from_above_roof_white_windows_dark_lines_black(tmp_path):
     shot["look"]["materials"] = []
     (tmp_path / "指示.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
 
-    r = run_blockout(tmp_path / "指示.json", log=lambda *_: None, develop=True)[0]
+    r = run_blockout(tmp_path / "指示.json", log=lambda *_: None, develop=True, keep_ng=True)[0]
     plan = json.loads((tmp_path / "blockout" / "panel1" / r["take"] / "plan.json").read_text(encoding="utf-8"))
     assert plan["frame"]["dpi"] == 150 and plan["render"]["dpi"] == 300
     assert plan["render"]["sizePx"] == [frame_of({**shot["frame"], "dpi": 300}).width, frame_of({**shot["frame"], "dpi": 300}).height]
@@ -817,8 +817,10 @@ def test_develop_from_above_roof_white_windows_dark_lines_black(tmp_path):
     lot = bpy.data.objects["site_ground"]
     assert lot["nb_place_materials"] == ["芝", "敷石"] and sum(m.value for m in lot.data.attributes["freestyle_edge"].data) == 1
     lawn, paving = at((-3.0, -12.0, 0.0)), at((6.0, -12.0, 0.0))
-    # (A picture with little white: its lightest grey, the paving's 10 %, is left white; finish.lighten.)
-    assert abs(tone[lawn][0] - 0.7) < 0.01 and tone[paving][0] > 0.99, (tone[lawn], tone[paving])
+    # (A picture with little white: its lightest grey, the paving's 10 %, is left white; finish.lighten. The lawn's
+    # 30 % then covers most of the picture, a grey sheet: in the sun, it goes a step lighter, to 10 %, still a lawn
+    # beside the white paving; finish.spread_tones.)
+    assert abs(tone[lawn][0] - 0.9) < 0.01 and tone[paving][0] > 0.99, (tone[lawn], tone[paving])
     lines = load(tmp_path / "案" / "panel1" / r["take"] / "線画.png")
     y, x = at((0.0, -12.0, 0.0))  # on the lawn's edge against the paving, before the house
     assert lines[y - 3 : y + 4, x - 3 : x + 4, 3].max() > 0.9
@@ -869,7 +871,12 @@ def test_develop_with_the_shadows_hatched(tmp_path):
     shot["look"]["touch"] = {"shade": "hatch", "toneStep": 10, "lines": "bold"}
     shot["look"]["timeOfDay"] = "morning"  # the house's shadow falls to the west, on the lawn the camera sees
     (tmp_path / "指示.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    # The house is a sliver of this picture (the lawn is most of it): its check fails, and a picture that fails is
+    # not handed over as a take; it stays in the work folder.
     r = run_blockout(tmp_path / "指示.json", log=lambda *_: None, develop=True)[0]
+    assert not r["pass"] and r["files"] == {} and (Path(r["withheld"]) / "完成.png").is_file()
+    assert not (tmp_path / "案" / "panel1" / r["take"]).exists()
+    r = run_blockout(tmp_path / "指示.json", log=lambda *_: None, develop=True, keep_ng=True)[0]
     check = json.loads((tmp_path / "blockout" / "panel1" / r["take"] / "check.json").read_text(encoding="utf-8"))
     said = next(c["touch"] for c in check["checks"] if "touch" in c)
     assert (said["shade"], said["toneStep"], said["lines"], said["hatchDeg"]) == ("hatch", 10, "bold", 45.0)
@@ -923,7 +930,7 @@ def test_develop_a_town_round_the_place_and_a_tree_by_its_shade(tmp_path):
     shot["look"]["north"] = "-X"  # the afternoon sun from the picture's right: the tree's shade side shows
     (tmp_path / "指示.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
 
-    r = run_blockout(tmp_path / "指示.json", log=lambda *_: None, develop=True)[0]
+    r = run_blockout(tmp_path / "指示.json", log=lambda *_: None, develop=True, keep_ng=True)[0]
     work = tmp_path / "blockout" / "panel1" / r["take"]
     plan = json.loads((work / "plan.json").read_text(encoding="utf-8"))
     around = plan["surroundings"]
@@ -1255,7 +1262,7 @@ def test_develop_a_street_of_the_town_laid_over_the_places_lawn(tmp_path):
     shot["surroundings"] = {"kind": "town", "seed": 4, "street": {"axis": "X", "atM": -10.0}}
     shot["look"]["materials"] = []
     (tmp_path / "指示.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-    r = run_blockout(tmp_path / "指示.json", log=lambda *_: None, develop=True)[0]
+    r = run_blockout(tmp_path / "指示.json", log=lambda *_: None, develop=True, keep_ng=True)[0]
     camera = fit_camera(shot)
 
     def at(point):
