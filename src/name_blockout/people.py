@@ -171,10 +171,12 @@ def people_words(found: list[dict]) -> str:
     """The note for the take: what was moved for whom, and what stands in front of a head."""
     words = []
     for p in found:
-        if p.get("moved"):
+        if p.get("moved") and p.get("feetM"):
             words.append(
                 f"ラフの人物 {p['id']} の立つ所（{p['feetM'][0]:.1f}, {p['feetM'][1]:.1f}）m から {'・'.join(p['moved'])} を外した"
             )
+        elif p.get("moved"):
+            words.append(f"ラフの人物 {p['id']} の頭のまわりから {'・'.join(p['moved'])} を外した")
         if p.get("heightM") is not None and not p.get("feetM"):
             words.append(
                 f"ラフの人物 {p['id']} の大きさが場所と合わない（足元に見える床に立つと身長 {p['heightM']:.1f} m。カメラの高さか向き、またはラフの大きさを確かめる）"

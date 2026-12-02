@@ -38,19 +38,20 @@ from mathutils import Vector
 
 from ..far import FAR_M
 from ..finish import (
+    LEAF_BLACK_MOST,
     blur,
     by_surface,
     clear_of,
-    deepest_shade,
     finish_tones,
     lamp_shade,
     near_lines,
+    picture_beta,
+    room_floor,
     shade_masses,
     shadow_apart,
     spread_tones,
     surface_keys,
     to_steps,
-    whole_beta,
 )
 from ..groundmarks import KIND_CODES, laid_streets
 from ..groundmarks import counts as mark_counts
@@ -1127,6 +1128,7 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
     small_normals = normals[::by, ::by][:h, :w]
     square_on = (small_normals @ -forward) > WALL_SQUARE
     turned_right = (small_normals @ rightward) > 0.0
+    facing_up = small_normals[..., 2] > UP_NORMAL
     del small_normals
     seen_px = seen[::by, ::by][:h, :w].copy()
     del depths, normals, seen, backdrop, lot, standing
@@ -1325,7 +1327,7 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
             # in the lamps' shade, and the gaps' black of a tree outdoors would make it one black lump.
             # The side turned to the lamps white, the rest one tone (LEAF_MASS_TONE), black under the clumps.
             facing = lit[..., 0] > _srgb(LEAF_MASS_LIT)
-            masses = shade_masses(massed & facing, massed & faces_down & ~facing, massed)
+            masses = shade_masses(massed & facing, massed & faces_down & ~facing, massed, depth=open_sky, black_most=LEAF_BLACK_MOST)
             tone[massed, :3] = np.where(masses[massed] == 0, 1.0, np.where(masses[massed] == 2, 0.0, 1.0 - LEAF_MASS_TONE))[:, None]
             leaf_info["massed"] = round(float(massed.mean()), 4)
     if sun is not None:
@@ -1413,6 +1415,10 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
         lit_flat = ~upright & ~toned_shadow
         finished, finish_info["oneToneShare"] = spread_tones(finished, spread_where, lit_flat, distance, tones_of(touch), faces=surfaces)
         finish_info["oneToneShare"] = round(finish_info["oneToneShare"], 3)
+        if light.get("key") == "interior":
+            # (Its floor not white under walls toned: finish.room_floor.)
+            floor_where = facing_up & ~leaves & ~tufted & ~massed
+            finished = room_floor(finished, floor_where, surfaces, tone[..., 3] > 0.5, tones_of(touch))
     tone[..., :3] = (1.0 - finished)[..., None]
     if tone_keys is not None and contact_steps.any():
         # A foot's contact band is the next screen tone over its face's (CONTACT_DEEPER would fall on the same one).
@@ -1422,16 +1428,19 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
         tone[band, :3] = (1.0 - np.asarray(palette, dtype=np.float32)[step])[:, None]
     # ベタ where a thing all but closes over a surface in its shade (under a sofa, inside a shelf): the picture's black.
     beta_where = toned_shadow & ~leaves & ~tufted & ~far_band & (tone[..., 3] > 0.5)
-    beta = deepest_shade(open_wide, beta_where)
-    beta = whole_beta(beta, open_wide, surfaces, upright, beta_where, plan["render"]["dpi"] / 25.4)
+    beta, finish_info["betaUnder"] = picture_beta(open_wide, surfaces, upright, beta_where, plan["render"]["dpi"] / 25.4)
     beta &= ~clear_of(beta.shape, plan["develop"].get("clear"))
     tone[beta, :3] = 0.0
     finish_info["betaShare"] = round(float(beta.mean()), 4)
     files["トーン"] = _save(out_dir / "トーン.png", tone)
     shade = np.zeros((h, w, 4), dtype=np.float32)
     # The 影 layer is where the light does not reach on the place's own things: never the sky or the far band (r2:
-    # "the band of sky and far trees 99.6 % in shadow: a shade with no sun in it").
-    shade[shadow & ~far_band] = SHADOW_RGBA
+    # "the band of sky and far trees 99.6 % in shadow: a shade with no sun in it"), nor where the finish leaves it
+    # white (r9: a room's wall square on, white under its lamps, was 影 on half of it: 48–55 % of the shadow blocks of
+    # two panels with no ink in the finish; the layer says what the finish draws as shade).
+    # (A touch that hatches its shadows alone leaves them white under the hatching: all of them, then.)
+    inked = tone[..., 0] < 1.0 - 1e-3 if touch["shade"] != "hatch" else True
+    shade[shadow & ~far_band & inked] = SHADOW_RGBA
     files["影"] = _save(out_dir / "影.png", shade)
     white = np.ones((h, w, 4), dtype=np.float32)
     lines = _load(files["線画"]) if "線画" in files else np.zeros((h, w, 4), dtype=np.float32)
@@ -1461,6 +1470,9 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
                 where &= ~ceiling & ~room_walls
                 if sun is not None:
                     where &= faces_sun
+            # (In masses a millimetre across at least: r9 "V-shaped broken hatching at a box's corners", a cast
+            # shadow's sliver on a face hatched into a few short strokes.)
+            where &= ~fragments(where, round((dpi / 25.4 * SHADOW_LEAST_MM) ** 2))
             hatch = hatching((h, w), dpi / 25.4, touch["hatchDeg"], touch["hatchMm"])
             hatch *= where * hatch_reach(distance, line_info["foregroundM"], touch["shade"])
             black[..., 3] = np.maximum(black[..., 3], hatch)

@@ -255,6 +255,11 @@ def test_a_room_under_its_lamps_is_toned_by_how_its_faces_turn(tmp_path):
     walls = density[h // 4 : h // 2]
     assert len({v for v in np.unique(walls) if v <= 0.5 and (walls == v).mean() > 0.03}) >= 2, np.unique(walls, return_counts=True)
     assert (walls == 0.0).mean() > 0.3 and (walls >= 0.3).mean() < 0.3, np.unique(walls, return_counts=True)
+    # The 影 layer is shade the finish draws: none on the white wall square on (r9: half the shadow blocks white).
+    shade_image = bpy.data.images.load(str(tmp_path / "案" / "panel1" / "1" / "影.png"))
+    shade = np.array(shade_image.pixels[:], dtype=np.float32).reshape(h, w, 4)[::-1]
+    shown = tone[..., 3] > 0.5
+    assert not (shown & (shade[..., 3] > 0.1) & (density == 0.0)).any()
 
 
 def _chair_blend(folder: Path) -> None:

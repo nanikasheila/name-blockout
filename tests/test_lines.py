@@ -251,6 +251,24 @@ def test_a_fold_is_a_thin_line_that_fades_with_distance():
     assert boundary_depths(z, thing, normal, soft, d_ref=4.0, deepest=4.0)[0][44, 55] == 0
 
 
+def test_a_floor_s_joint_is_a_fold_not_an_outline():
+    """A floor of two slabs 3 m off, the far one 6 cm behind (a joint): the joint gets a fold's line, not the outline
+    a box standing on the floor gets."""
+    h, w = 60, 60
+    z = np.full((h, w), 3.0, dtype=np.float32)
+    thing = np.ones((h, w), dtype=bool)
+    normal = np.zeros((h, w, 3), dtype=np.float32)
+    normal[..., 2] = 1.0
+    z[:30] = 3.06  # the far slab, just behind
+    depth, *_ = boundary_depths(z, thing, normal, None, d_ref=2.0, deepest=2.0)
+    assert abs(depth[30, 30] - FOLD_DEPTH * (2.0 / 3.0) ** 2) < 1e-4
+    # A box 0.5 m before it, facing the eye: its outline is held as a thing's.
+    z[10:20, 10:20] = 2.5
+    normal[10:20, 10:20] = (0.0, -1.0, 0.0)
+    depth, *_ = boundary_depths(z, thing, normal, None, d_ref=2.0, deepest=2.0)
+    assert depth[15, 10] > 2 * depth[30, 30]
+
+
 def test_stroke_widths_round_and_smooth():
     width = np.zeros((41, 41), dtype=np.float32)
     width[20, 5:36] = 7.0  # a line 7 px wide

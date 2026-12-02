@@ -100,6 +100,16 @@ def _hits(origin: Vector, direction: Vector, most: int = 8):
     return out
 
 
+#: Words in a mesh's or its materials' names that make it a plant (a pot plant, a bush).
+PLANT_WORDS = ("plant", "leaf", "leaves", "foliage", "bush", "shrub", "fern", "ivy", "植", "葉", "観葉")
+
+
+def plantlike(obj) -> bool:
+    """Whether a place's mesh is a plant, by its name or its materials' names."""
+    names = [obj.name] + [s.material.name for s in obj.material_slots if s.material]
+    return any(w in n.lower() for n in names for w in PLANT_WORDS)
+
+
 def _name(obj) -> str:
     head, dot, tail = obj.name.rpartition(".")
     return head if dot and tail.isdigit() else obj.name
@@ -168,30 +178,33 @@ def make_room(plan: dict, built: dict, shot: dict) -> list[dict]:
                 if moved:
                     entry["moved"] = moved
         # A movable thing between the eye and a head (a chair's back over a face, r7: three classroom panels) goes
-        # too; the rest that stands before it is told.
-        if feet_d is not None:
-            before: dict[str, list[dict]] = {}
-            for q in person.head_points():
-                hits = _hits(eye, Vector(cam.ray(q)).normalized(), 1)
-                if not hits or hits[0][0] >= feet_d - P.IN_FRONT_M or floorlike(hits[0][1]):
-                    continue
-                obj, at = hits[0][1], hits[0][3]
-                if obj not in place:
-                    continue
-                if obj.name not in cache:
-                    cache[obj.name] = pieces(obj)
-                for piece in cache[obj.name]:
-                    lo, hi = piece["min"], piece["max"]
-                    if all(lo[k] - TOUCH_M <= at[k] <= hi[k] + TOUCH_M for k in range(3)) and P.movable(lo, hi):
-                        if all(piece is not g for g in before.setdefault(obj.name, [])):
-                            before[obj.name].append(piece)
-                        break
-            for name, gone in before.items():
-                obj = bpy.data.objects[name]
-                _delete(obj, [i for p in gone for i in p["verts"]])
-                cache.pop(name)
-                bpy.context.view_layer.update()
-                entry.setdefault("moved", []).append(f"{_name(obj)}（{len(gone)} 個、顔の前）")
+        # too, and a plant seen where the head is, before or behind it (r9: a pot plant's dark leaves behind a face
+        # in four panels, none of them in the rough); the rest that stands before it is told.
+        before: dict[str, list[dict]] = {}
+        for q in person.head_points():
+            hits = _hits(eye, Vector(cam.ray(q)).normalized(), 1)
+            if not hits or floorlike(hits[0][1]):
+                continue
+            obj, at = hits[0][1], hits[0][3]
+            in_front = feet_d is not None and hits[0][0] < feet_d - P.IN_FRONT_M
+            if not (in_front or plantlike(obj)):
+                continue
+            if obj not in place:
+                continue
+            if obj.name not in cache:
+                cache[obj.name] = pieces(obj)
+            for piece in cache[obj.name]:
+                lo, hi = piece["min"], piece["max"]
+                if all(lo[k] - TOUCH_M <= at[k] <= hi[k] + TOUCH_M for k in range(3)) and P.movable(lo, hi):
+                    if all(piece is not g for g in before.setdefault(obj.name, [])):
+                        before[obj.name].append(piece)
+                    break
+        for name, gone in before.items():
+            obj = bpy.data.objects[name]
+            _delete(obj, [i for p in gone for i in p["verts"]])
+            cache.pop(name)
+            bpy.context.view_layer.update()
+            entry.setdefault("moved", []).append(f"{_name(obj)}（{len(gone)} 個、顔の{'後ろ' if plantlike(obj) else '前'}）")
         # A head behind things nearer than the feet.
         if feet_d is not None:
             covered, names = 0, set()

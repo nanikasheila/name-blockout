@@ -92,6 +92,12 @@ FADE_POWER = 3.0
 #: the edge of a soft thing (a bush on the ground: no fold, hardly a gap) against what is not soft.
 OUTLINE_GAP = 0.01
 OUTLINE_REACH = 4.0
+#: A joint is no outline: where a surface's neighbour one pixel on lies in the same plane (normals within
+#: JOINT_DEG) and less than JOINT_M behind it (a floor's tiles or boards, a wall's panels, a crack between them), the
+#: boundary is drawn as a fold (the finest, fading as a fold does), not held as a thing's outline. (r9: the floor's
+#: joints were drawn as thick as the outlines of the tables and shelves standing on it, 0.17–0.25 mm.)
+JOINT_DEG = 10.0
+JOINT_M = 0.1
 #: The tones take over from the lines (tone_floor) from this many foregrounds off, evenly with distance.
 TONE_FROM = 2.0
 #: Width = W_MAX × depth^GAMMA (the square root: a boundary a quarter as deep gets half the width, so the middle
@@ -184,6 +190,8 @@ def boundary_depths(
     q = np.where(thing, 1.0 / np.maximum(z, 1e-3), 0.0).astype(np.float32)
     gap = np.zeros_like(q)
     solid = np.zeros_like(q)  # the same, before things only (not before the sky)
+    apart = np.zeros_like(q)  # the same, but for joints (a neighbour in the same plane just behind)
+    joint_cos = math.cos(math.radians(JOINT_DEG))
     for dy, dx in _SHIFTS:
         behind = _shift(q, dy, dx)
         before = _shift(q, -dy, -dx)
@@ -192,6 +200,11 @@ def boundary_depths(
         jump = np.where(thing, np.maximum(np.minimum(q - behind, 2 * q - before - behind), 0.0), 0.0)
         gap = np.maximum(gap, jump)
         solid = np.maximum(solid, np.where(_shift(thing, dy, dx), jump, 0.0))
+        if normal is not None:
+            flush = _shift(thing, dy, dx) & ((normal * _shift(normal, dy, dx)).sum(axis=-1) > joint_cos) & (_shift(z, dy, dx) - z < JOINT_M)
+            apart = np.maximum(apart, np.where(flush, 0.0, jump))
+        else:
+            apart = gap
     # At the picture's edge there is no pixel before to tell a surface's slope by: no boundary is marked there.
     gap[0, :] = gap[-1, :] = 0.0
     gap[:, 0] = gap[:, -1] = 0.0
@@ -204,9 +217,10 @@ def boundary_depths(
         # by the white ground under the sky or the backdrop's tones, with no line.
         horizon = thing & ground & (z > TONE_FROM * d_ref)
         gap = np.where(horizon, solid, gap)
+        apart = np.where(horizon, np.minimum(apart, solid), apart)
     depth = np.minimum(1.0, gap * deepest) * line_fade(z, thing, d_ref)
     # A thing's outline, however shallow: at least the finest line, up to OUTLINE_REACH foregrounds off.
-    outline = thing & (gap * np.maximum(z, 1e-3) > OUTLINE_GAP)
+    outline = thing & (apart * np.maximum(z, 1e-3) > OUTLINE_GAP)
     if soft is not None:
         # A soft thing (a crown, a bush) has no folds to end it: where it meets what is not soft (the ground it
         # sits on, the wall behind it, the sky) is its outline, unless that other surface stands before it.
@@ -214,6 +228,7 @@ def boundary_depths(
         for dy, dx in _SHIFTS:
             other = _shift(q, dy, dx)
             outline |= bush & ~_shift(bush, dy, dx) & ((other - q) * np.maximum(z, 1e-3) <= OUTLINE_GAP)
+    joint = thing & ~outline & (gap * np.maximum(z, 1e-3) > OUTLINE_GAP)
     # A thing's outline is a pen size over a fold's in the foreground (OUTLINE_MM), down to the finest with distance.
     near = np.minimum(1.0, q * d_ref)
     held = np.maximum(OUTLINE_DEPTH * near**2, FOLD_DEPTH * np.minimum(1.0, q * d_ref * OUTLINE_REACH))
@@ -231,6 +246,8 @@ def boundary_depths(
             nearest = np.maximum(nearest, np.where(bent, np.maximum(q, _shift(q, dy, dx)), 0.0))
         # (A fold fades by the square beyond the foreground: in the middle distance a thing is its outline only.)
         depth = np.maximum(depth, np.where(fold, FOLD_DEPTH * np.minimum(1.0, nearest * d_ref) ** 2, 0.0))
+        # A joint is drawn as a fold: never more (its own gap counts nothing), less with distance.
+        depth = np.where(joint, FOLD_DEPTH * np.minimum(1.0, q * d_ref) ** 2, depth)
     if natural is not None:
         # A natural thing is told by its shade, not by a line round it: its own boundaries get none, but in the
         # near band the finest (there a line may tell a thing by its silhouette).

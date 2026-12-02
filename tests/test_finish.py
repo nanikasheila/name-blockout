@@ -100,6 +100,11 @@ def test_a_plant_in_three_values_as_clean_masses():
     masses = shade_masses(white, black, region)
     assert set(np.unique(masses[region])) <= {0, 1, 2} and (masses[~region] == 3).all()
     assert (masses[8:17, 8:32] == 0).all() and (masses[28:33, 8:32] == 2).all()
+    # Its black kept to its deepest tenth (r9: low-poly pot plants 14–44 % black, "rocks"): the rest its tone.
+    depth = np.tile(np.linspace(1.0, 0.0, 40, dtype=np.float32)[:, None], (1, 40))  # deeper toward the bottom
+    capped = shade_masses(white, black, region, depth=depth, black_most=0.1)
+    share = (capped[region] == 2).mean()
+    assert 0.03 < share <= 0.11 and (capped[32:35, 5:35] == 2).mean() > 0.7 and (capped[5:31] != 2).all(), share
 
 
 def test_screen_tones_keep_a_deep_shadow_grey():
@@ -139,6 +144,38 @@ def test_a_floors_beta_is_only_under_a_thing_and_no_sliver():
     sliver = np.zeros((h, w), dtype=bool)
     sliver[5, 2:28] = True
     assert not F.whole_beta(sliver, np.zeros((h, w), dtype=np.float32), keys, upright, where, 4.0).any()
+
+
+def test_a_picture_with_no_deep_dark_eases_its_beta_to_its_deepest():
+    """A room with nothing closing over its floor (r9: 0 % black): the shade under a low shelf (0.25 of the sky)
+    becomes its ベタ, eased a step; a picture with ベタ enough keeps it as it is."""
+    h, w = 40, 40
+    keys = np.zeros((h, w), dtype=np.int64)
+    upright = np.zeros((h, w), dtype=bool)
+    where = np.ones((h, w), dtype=bool)
+    sky = np.full((h, w), 0.8, dtype=np.float32)
+    sky[24:30, 10:30] = 0.25  # under a low shelf
+    beta, under = F.picture_beta(sky, keys, upright, where, 4.0)
+    assert beta[24:30, 10:30].all() and beta.sum() == 120 and under == 0.4
+    sky[24:30, 10:30] = 0.1  # under a sofa: the first step
+    beta, under = F.picture_beta(sky, keys, upright, where, 4.0)
+    assert beta[24:30, 10:30].all() and under == F.BETA_GAP
+    sky[:] = 0.9  # nothing dark: none
+    assert not F.picture_beta(sky, keys, upright, where, 4.0)[0].any()
+
+
+def test_a_room_s_floor_takes_the_lightest_tone_but_a_table_top_stays_white():
+    h, w = 40, 40
+    out = np.zeros((h, w), dtype=np.float32)
+    out[:10] = 0.3  # a wall turned
+    keys = np.zeros((h, w), dtype=np.int64)
+    keys[20:] = 1  # the floor
+    keys[24:27, 10:20] = 2  # a table's top
+    up = keys > 0
+    shown = np.ones((h, w), dtype=bool)
+    res = F.room_floor(out, up, keys, shown, (0.0, 0.1, 0.3, 0.5, 1.0))
+    assert (res[20:24] == 0.1).all() and (res[24:27, 10:20] == 0.0).all() and (res[:10] == 0.3).all()
+    assert (res[10:20] == 0.0).all()  # not upward: as it was
 
 
 def test_no_beta_in_a_head_or_a_balloon():

@@ -139,6 +139,7 @@ GUESSES = {
     "カーテン": "布",
     "冷蔵庫": "金属",
     "テレビ": "黒い塗装",
+    "黒板": "黒い塗装",
 }
 GROUND = "ground"
 #: A room's walls and ceiling (room.py).
@@ -179,6 +180,10 @@ PLACE_WORDS = {
     "tyre": "黒い塗装",
     "wheel": "黒い塗装",
     "rubber": "黒い塗装",
+    # (A blackboard is the classroom's ベタ: r9 "no black in the classroom: not even the blackboard".)
+    "blackboard": "黒い塗装",
+    "chalkboard": "黒い塗装",
+    "黒板": "黒い塗装",
     "leaf": "草",
     "leaves": "草",
     "foliage": "草",

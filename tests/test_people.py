@@ -157,3 +157,16 @@ def test_a_movable_thing_before_a_face_is_taken_out(tmp_path):
     assert "partition（1 個、顔の前）" in found[0]["moved"], found
     assert len(bpy.data.objects["partition"].data.vertices) == 0
     assert found[0]["headCovered"] == 0.0 and len(bpy.data.objects["wall_n"].data.vertices) == 8
+    # A pot plant behind the head (r9: dark leaves behind a face, not in the rough): taken out too; a table there
+    # would stay.
+    away = (1.5 - 5.6, 4.5 - 5.6)
+    n = math.hypot(*away)
+    at = (1.5 + away[0] / n * 0.9, 4.5 + away[1] / n * 0.9)
+    mesh = bpy.data.meshes.new("pot_plant")
+    verts = [(at[0] + sx * 0.3, at[1] + sy * 0.3, 0.1 + sz * 2.0) for sx in (-1, 1) for sy in (-1, 1) for sz in (0, 1)]
+    mesh.from_pydata(verts, [], [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)])
+    bpy.context.scene.collection.objects.link(bpy.data.objects.new("pot_plant", mesh))
+    bpy.context.view_layer.update()
+    found = make_room({}, {"place": [o for o in bpy.data.objects if o.type == "MESH"]}, shot)
+    assert "pot_plant（1 個、顔の後ろ）" in found[0]["moved"], found
+    assert "頭のまわり" in P.people_words([{"id": "r1", "moved": ["pot_plant（1 個、顔の後ろ）"]}])

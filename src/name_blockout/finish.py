@@ -327,6 +327,31 @@ def by_surface(values: np.ndarray, keys: np.ndarray, where: np.ndarray) -> np.nd
     return out
 
 
+#: A room's floor (an upward face at least this share of the picture) is not left the paper's white under its lamps:
+#: it takes the lightest tone, as the walls square on are white and those turned a tone or two (r9: four rooms of
+#: seven with a white floor of 1–5 % ink under walls in 30 %, "the floor the lightest thing in the picture, the
+#: balance upside down"; the critics asked for 5–10 %).
+FLOOR_SHARE = 0.08
+
+
+def room_floor(out: np.ndarray, up: np.ndarray, keys: np.ndarray, shown: np.ndarray, steps=TONE_STEPS) -> np.ndarray:
+    """`out` (densities) with the white of each upward face (`up`, by its surface `keys`) covering at least
+    FLOOR_SHARE of the picture (`shown`) given the lightest tone; a top smaller than that (a table's, a shelf's) and
+    what is toned already as they were."""
+    total = float(shown.sum())
+    where = up & shown
+    if total == 0 or not where.any():
+        return out
+    ids, inverse, counts = np.unique(keys[where], return_inverse=True, return_counts=True)
+    big = np.zeros(where.shape, dtype=bool)
+    big[where] = (counts / total >= FLOOR_SHARE)[inverse]
+    s = np.asarray(steps, dtype=np.float32)
+    res = out.copy()
+    white = big & (to_steps(out, steps) == 0)
+    res[white] = s[1]
+    return res
+
+
 #: The deepest shade (where a thing all but closes over a surface: under a sofa, inside a shelf, behind a door left
 #: ajar) is ベタ: what a surface keeps of the sky over it, within the contact pass's reach, under this.
 BETA_GAP = 0.3
@@ -361,18 +386,48 @@ BETA_LEAST_MM = 1.0
 
 
 def whole_beta(
-    beta: np.ndarray, open_sky: np.ndarray, keys: np.ndarray, upright: np.ndarray, where: np.ndarray, px_per_mm: float
+    beta: np.ndarray,
+    open_sky: np.ndarray,
+    keys: np.ndarray,
+    upright: np.ndarray,
+    where: np.ndarray,
+    px_per_mm: float,
+    flat_under: float = BETA_GAP_FLAT,
 ) -> np.ndarray:
     """ベタ in the shapes a pen fills: on a standing surface (`upright`) all of the surface's shade (`where`) or none
-    of it (BETA_SURFACE); on a floor or a top where a thing closes over it (BETA_GAP_FLAT), in masses at least
-    BETA_LEAST_MM wide."""
+    of it (BETA_SURFACE); on a floor or a top where a thing closes over it (`flat_under`: BETA_GAP_FLAT), in masses
+    at least BETA_LEAST_MM wide."""
     walls = where & upright
     share = by_surface(beta.astype(np.float32), keys, walls)
     standing = walls & (share >= BETA_SURFACE)
-    flat = beta & ~upright & (open_sky < BETA_GAP_FLAT)
+    flat = beta & ~upright & (open_sky < flat_under)
     r = max(1, round(BETA_LEAST_MM * px_per_mm / 2))
     flat = _grow(_erode(flat, r), r) & flat
     return standing | flat
+
+
+#: A picture's black at least this share, where it has shade deep enough for it: with less, the depth asked of a
+#: shade for ベタ is eased by steps (BETA_EASED) until it is reached. (r9: four rooms of seven 0–0.5 % black, "white
+#: and tones alone, flat and greyish: no black to hold the page"; the critics asked for 3–10 %, in the deepest dark.)
+BETA_LEAST_SHARE = 0.03
+#: The steps (what a surface keeps of the sky over it: standing, flat) tried, deepest first.
+BETA_EASED = ((BETA_GAP, BETA_GAP_FLAT), (0.4, 0.3), (0.5, 0.4))
+
+
+def picture_beta(
+    open_sky: np.ndarray, keys: np.ndarray, upright: np.ndarray, where: np.ndarray, px_per_mm: float, least: float = BETA_LEAST_SHARE
+) -> tuple[np.ndarray, float]:
+    """The picture's ベタ (deepest_shade, in whole_beta's shapes), eased step by step (BETA_EASED) while it covers
+    less than `least` of the picture; and how much of the sky a surface kept that got it (the step used)."""
+    beta = np.zeros_like(where)
+    used = BETA_EASED[0][0]
+    for under, flat_under in BETA_EASED:
+        found = whole_beta(deepest_shade(open_sky, where, under), open_sky, keys, upright, where, px_per_mm, flat_under)
+        if found.sum() > beta.sum():
+            beta, used = found, under
+        if beta.mean() >= least:
+            break
+    return beta, used
 
 
 def _erode(mask: np.ndarray, r: int) -> np.ndarray:
@@ -402,10 +457,27 @@ def near_lines(ink: np.ndarray, r: int) -> np.ndarray:
     return box_count(ink > 0.0, r) > 0
 
 
-def shade_masses(white: np.ndarray, black: np.ndarray, region: np.ndarray, rs=(3, 2)) -> np.ndarray:
+#: A plant's black at most this share of it: its deepest shade (the core under its clumps), not every face turned
+#: down (r9: the low-poly pot plants of a room 14–44 % black, "rocks, crystals", behind the people's faces).
+LEAF_BLACK_MOST = 0.1
+
+
+def shade_masses(
+    white: np.ndarray, black: np.ndarray, region: np.ndarray, rs=(3, 2), depth: np.ndarray | None = None, black_most: float = 1.0
+) -> np.ndarray:
     """A plant told by its shade in three values (0 white, 1 its shade's tone, 2 black) as clean masses: each pixel
     of `region` takes the value most of those round it have (a mosaic of leaves the size of a few pixels, which r1's
-    critics read as "a render's noise cut into steps", made into the clumps a pen would draw)."""
+    critics read as "a render's noise cut into steps", made into the clumps a pen would draw). With `depth` (lower:
+    deeper in shade, as the contact pass gives it), the black is kept to `black_most` of the region, its deepest."""
+    if depth is not None and region.any():
+        candidates = black & region
+        most = int(black_most * region.sum())
+        if candidates.sum() > most:
+            kept = np.zeros_like(candidates)
+            if most > 0:
+                at = np.flatnonzero(candidates)
+                kept.ravel()[at[np.argsort(depth.ravel()[at], kind="stable")[:most]]] = True
+            black = kept
     index = np.where(black, 2, np.where(white, 0, 1)).astype(np.uint8)
     index[~region] = 3
     for r in rs:
