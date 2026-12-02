@@ -122,6 +122,21 @@ def test_asset_license_not_allowed_is_told(tmp_path):
     assert found["asset.license-unknown"]["path"] == "objects/1/asset"
 
 
+def test_a_shot_in_a_car_with_no_place_is_not_given_the_house(tmp_path):
+    # r7: the page's last panel (場面は車中の二人へ) had no place, and the house of the panel before it was recommended.
+    data = example()
+    with_assets(tmp_path, data, [{"name": "叔母の家", "kind": "place", "file": "h.blend", "license": "CC0-1.0"}])
+    shot = data["shots"][0]
+    shot.pop("place", None)
+    shot["intent"] = {"pageMemo": "場面は車中の二人へ"}
+    found = next(f for f in check_instruction(data) if f["code"] == "place.none")
+    q = found["question"]
+    assert q["options"][q["recommended"]]["set"] is None and "車の中" in found["message"]
+    shot["intent"] = {"pageMemo": "叔母がエイコに結果を告げる"}
+    q = next(f for f in check_instruction(data) if f["code"] == "place.none")["question"]
+    assert q["options"][q["recommended"]]["set"] == {"place.asset": "叔母の家"}
+
+
 def test_panorama_checks(tmp_path):
     data = example()
     folder = with_assets(tmp_path, data, [{"name": "空", "kind": "panorama", "file": "sky.hdr", "license": "CC0-1.0"}])
@@ -263,6 +278,11 @@ def test_a_thing_the_lines_name_is_asked_and_added_where_the_rough_draws_it():
     shot["intent"]["pageMemo"] = "場面は車中のエイコとストラへ。"
     found = [f for f in check_instruction(data) if f["code"] == "object.named"]
     assert [f["path"] for f in found] == ["objects/+van"] and found[0]["question"]["recommended"] == 1
+    # r7 (p16): a scene of setting off (叔母の家から出発, 「早く行きますよ」) names the work's van too.
+    del shot["intent"]["pageMemo"]
+    shot["intent"]["dialogue"] = ["「早く行きますよ！」"]
+    shot["intent"]["scene"] = {"title": "叔母の家から出発"}
+    assert [f["path"] for f in check_instruction(data) if f["code"] == "object.named"] == ["objects/+van"]
     # …but a panel with no lines of its own (the van driving off): nothing says otherwise.
     shot["intent"]["dialogue"], shot["intent"]["brief"] = [], ""
     found = [f for f in check_instruction(data) if f["code"] == "object.named"]

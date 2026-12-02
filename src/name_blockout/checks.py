@@ -108,7 +108,8 @@ def guess_area(shot: dict, areas: list[dict]) -> int:
 PROP_KINDS = ("van", "car", "truck", "bus", "sofa", "chair", "table", "bed", "shelf", "cabinet", "tv", "bench", "counter", "stairs")
 VEHICLE_KINDS = ("van", "truck", "bus", "car")
 #: Words that put someone in or at a vehicle without naming it: the work's own vehicle (its brief), else a car.
-RIDE_WORDS = ("乗っ", "乗る", "乗り", "乗れ", "乗せ", "車中", "車内", "運転", "発車")
+IN_VEHICLE_WORDS = ("車中", "車内", "運転席", "助手席", "後部座席")
+RIDE_WORDS = ("乗っ", "乗る", "乗り", "乗れ", "乗せ", "車中", "車内", "運転", "発車", "出発", "発進")
 
 
 def _kinds_in(text: str) -> dict[str, str]:
@@ -505,14 +506,22 @@ def check_shot(data: dict, shot: dict, base: Path | None = None) -> list[dict]:
             )
     elif not (intent.get("brief") or "").strip():
         ranked = guess_places(data, shot, [a for a in assets if a.kind == "place"])
+        # In a car (車中) with no place of a car: not the house the page was in (r7: the page's last panel, in the
+        # van, drawn in 叔母の家's garden).
+        aboard = any(w in _shot_words(shot) for w in IN_VEHICLE_WORDS) and not any("車" in n for n in ranked)
         out.append(
             finding(
                 "place.none",
                 "info",
                 shot,
                 "place",
-                "場所が決まっていません（素材も言葉もない）",
-                question("このコマの場所は？", [(name, {"place.asset": name}) for name in ranked] + [("新しい場所（言葉で書く）", None)], 0)
+                "場所が決まっていません（素材も言葉もない）" + ("。言葉は車の中で、車の中の場所の素材はありません" if aboard else ""),
+                question(
+                    "このコマの場所は？",
+                    [(name, {"place.asset": name}) for name in ranked] + [("新しい場所（言葉で書く）", None)],
+                    len(ranked) if aboard else 0,
+                    "車の中の絵は、家などの場所の素材からは作れません" if aboard else "",
+                )
                 if ranked
                 else None,
             )
