@@ -419,10 +419,11 @@ def stage_things(data: dict, shot: dict, asset, meshes, place: Place) -> tuple[d
     return (out or shot), words
 
 
-def subjects_of(shot: dict, meshes) -> list[tuple[tuple[float, float, float], tuple[float, float] | None, float]]:
-    """What the picture is of, for choosing the spot: (a world point, where on the picture the rough puts it or None,
-    its weight). The shot's things set down on the top view (positionM), at the middle of their height, where its
-    rough draws them; outside the place's buildings (camera.spot 外), the place itself, anywhere in the picture
+def subjects_of(shot: dict, meshes) -> list[dict]:
+    """What the picture is of, for choosing the spot: {"at": a world point, "half": how far it reaches across and up
+    from it (m), "target": where on the picture the rough puts it or None, "tall": how tall the rough draws it (px)
+    or None, "weight"}. The shot's things set down on the top view (positionM), at the middle of their height, where
+    its rough draws them; outside the place's buildings (camera.spot 外), the place itself, anywhere in the picture
     (r6: a camera over a house turned to its garden, a van out of four panels that name it)."""
     from ..instruction import frame_of
 
@@ -432,51 +433,74 @@ def subjects_of(shot: dict, meshes) -> list[tuple[tuple[float, float, float], tu
         if not o.get("positionM"):
             continue
         p = [float(v) for v in o["positionM"]] + [0.0] * (3 - len(o["positionM"]))
-        h = float((o.get("sizeM") or [0, 0, 1.5])[2])
-        target = None
+        w, _d, h = (float(v) for v in (o.get("sizeM") or [1.0, 1.0, 1.5]))
+        target = tall = None
         if frame is not None and o.get("shapeMm"):
             a, b, c, d = frame.px_box(o["shapeMm"])
-            target = ((a + c) / 2, (b + d) / 2)
-        out.append(((p[0], p[1], p[2] + h / 2), target, 1.0))
+            target, tall = ((a + c) / 2, (b + d) / 2), d - b
+        out.append({"at": (p[0], p[1], p[2] + h / 2), "half": (w / 2, h / 2), "target": target, "tall": tall, "weight": 1.0})
     if not out and (shot.get("camera") or {}).get("spot") == L.OUTSIDE:
-        out.append((things_middle(meshes), None, 0.6))
+        middle, reach, top = things_extent(meshes)
+        half_up = max(0.5, (top - (middle[2] - (top - middle[2]))) / 2)
+        out.append({"at": middle, "half": (min(reach, 15.0) / 2, half_up), "target": None, "tall": None, "weight": 0.6})
     return out
 
 
 def subject_score(cam, place: Place, at: Vector, subjects) -> tuple[float, dict]:
     """How well a spot shows the picture's subjects (subjects_of): each in the picture (+1), near where the rough puts
-    it, not behind something nearer; out of the picture or hidden, much worse. 0 with no subjects."""
+    it and as tall as the rough draws it, not behind something nearer (its middle and four points round it: a house
+    behind a hedge's crowns is hidden though a gap shows its middle); out of the picture or hidden, much worse.
+    0 with no subjects."""
     if not subjects:
         return 0.0, {}
-    seen = hidden = 0
+    seen = 0
+    hidden_share = 0.0
     score = 0.0
     held = dataclasses.replace(cam, position=(at.x, at.y, at.z))
     w, h = cam.width, cam.height
-    for p, target, weight in subjects:
+    for sub in subjects:
+        p, weight = sub["at"], sub["weight"]
         q = held.project(p)
         if q is None or not (-0.02 * w <= q[0] <= 1.02 * w and -0.02 * h <= q[1] <= 1.02 * h):
             score -= SUBJECT_OUT * weight
             continue
         seen += 1
         score += weight
-        if target is not None:
-            score -= SUBJECT_OFF * weight * math.dist(q, target) / cam.longer
+        if sub.get("target") is not None:
+            score -= SUBJECT_OFF * weight * math.dist(q, sub["target"]) / cam.longer
+        across, up = sub["half"]
+        if sub.get("tall"):
+            top, foot = held.project((p[0], p[1], p[2] + up)), held.project((p[0], p[1], p[2] - up))
+            if top is not None and foot is not None and abs(foot[1] - top[1]) > 1.0:
+                # As tall as the rough draws it (r7: a van drawn twice the rough's size, from 6.5 m off).
+                score -= SUBJECT_SIZE * weight * min(abs(math.log(abs(foot[1] - top[1]) / sub["tall"])), 2.0)
+        # Its middle, and four points round it across and up (toward the camera's sides and up and down).
         way = Vector(p) - at
-        far = way.length
-        if far > 1e-6:
-            dist, _thing, _nz = place.cast(at, way.normalized(), far)
-            if dist < far - SUBJECT_REACH_M:
-                hidden += 1
-                score -= SUBJECT_HIDDEN * weight
-    return score, {"subjectsSeen": seen, "subjectsHidden": hidden, "subjects": len(subjects)}
+        side = way.cross(UP)
+        side = side.normalized() if side.length > 1e-6 else Vector((1.0, 0.0, 0.0))
+        points = [Vector(p)] + [Vector(p) + side * across * k * 0.6 for k in (-1, 1)] + [Vector(p) + UP * up * k * 0.6 for k in (-1, 1)]
+        blocked = 0
+        for point in points:
+            ray = point - at
+            far = ray.length
+            if far > 1e-6:
+                dist, _thing, _nz = place.cast(at, ray.normalized(), far)
+                blocked += dist < far - SUBJECT_REACH_M
+        share = blocked / len(points)
+        hidden_share += share
+        score -= SUBJECT_HIDDEN * weight * share
+    return score, {"subjectsSeen": seen, "subjectsHidden": round(hidden_share, 2), "subjects": len(subjects)}
 
 
 #: A subject out of the picture, hidden behind something nearer than it (by more than its reach), off where the rough
 #: puts it (per the picture's longer side).
 SUBJECT_OUT = 3.0
-SUBJECT_HIDDEN = 1.5
+#: (Hidden all over; each of its five points hidden, a fifth of it.)
+SUBJECT_HIDDEN = 2.5
 SUBJECT_REACH_M = 2.5
 SUBJECT_OFF = 2.0
+#: …and drawn a different size from the rough's (× the log of the ratio, at most twice that).
+SUBJECT_SIZE = 1.0
 
 
 #: The second vanishing point's axis for the first's (90° left of it, as camera.py turns the world).

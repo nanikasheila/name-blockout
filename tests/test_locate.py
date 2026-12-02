@@ -322,3 +322,39 @@ def test_a_room_open_on_three_sides_is_still_indoors(tmp_path):
     # Out from under it, on the lawn: outdoor.
     out, _ = fill_spot(data, {**shot, "camera": {"positionM": [-10, 3, 1.5], "keep": True}}, tmp_path / "指示.json")
     assert out["look"]["setting"] == "outdoor"
+
+
+@needs_blender
+def test_a_subject_is_shown_as_tall_as_the_rough_draws_it_and_not_behind_a_wall(tmp_path):
+    """subject_score: of two spots that both show the shed, the one that draws it as tall as the rough does scores
+    better (r7: a van twice the rough's size); a spot whose sight of it is blocked (four of its five points behind
+    the room) worse than one in the open."""
+    import bpy
+    from mathutils import Vector
+
+    from name_blockout.blender.locate import Place, subject_score
+    from name_blockout.camera import fit_camera
+
+    _room_blend(tmp_path / "素材")
+    bpy.ops.wm.open_mainfile(filepath=str(tmp_path / "素材" / "room.blend"))
+    place = Place([o for o in bpy.data.objects if o.type == "MESH"])
+    _data, shot = _shot(tmp_path)
+    cam = fit_camera({**shot, "place": {"asset": "離れ", "axes": ["+X"]}})
+    shed = (-8.0, -6.0, 1.0)
+
+    def tall_at(at):
+        held = __import__("dataclasses").replace(cam, position=at)
+        top, foot = held.project((shed[0], shed[1], 2.0)), held.project((shed[0], shed[1], 0.0))
+        return foot[1] - top[1], held.project(shed)
+
+    far_at = Vector((-20.0, -6.0, 1.5))
+    near_at = Vector((-14.0, -6.0, 1.5))
+    tall, at_px = tall_at(far_at[:])
+    sub = [{"at": shed, "half": (1.5, 1.0), "target": None, "tall": tall, "weight": 1.0}]
+    far, said = subject_score(cam, place, far_at, sub)
+    near, _ = subject_score(cam, place, near_at, sub)
+    assert said["subjectsSeen"] == 1 and said["subjectsHidden"] == 0 and far > near + 0.3, (far, near)
+    # Behind the room (its walls between the camera and the shed): hidden.
+    behind_cam = fit_camera({**shot, "place": {"asset": "離れ", "axes": ["-X"]}})
+    blocked, said = subject_score(behind_cam, place, Vector((12.0, 4.0, 1.5)), [{**sub[0], "tall": None}])
+    assert said["subjectsHidden"] >= 0.6 or said["subjectsSeen"] == 0, said
