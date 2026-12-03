@@ -9,8 +9,12 @@ folders.kit (else the NAME_BLOCKOUT_KIT environment variable).
 
 Each model was measured once (sizeM: across, deep, up, m, as turned) to choose the one whose shape best fills a
 thing's box; `turnDeg` turns it to stand as the tool's shapes do (its first side across, a car's length along X;
-its front −Y). Models whose leaves are cut out of flat cards by a picture's alpha (Poly Haven's potted_plant_01/02,
-shrub_01/02) are left out until the tones keep that alpha: they would come out as solid sheets.
+its front −Y). A file of many models (a pack's variants, each at levels of detail) is one entry a model: `objects`
+the objects that are it, `objectsFar` the lighter ones that stand for it far off. Leaves cut out of flat cards by
+a picture's alpha are cut into the leaves' shapes when set down (blender/cards.py).
+
+Besides the kinds of shapes.KINDS, "houseplant" is a plant's leaves without a pot, set into a place's own pot in
+place of its ball of leaves (blender/plants.py), as "tree" and "bush" are for its trees and bushes.
 """
 
 from __future__ import annotations
@@ -32,32 +36,93 @@ def _ph(ident: str, author: str, kinds: list[str], size: list[float], **extra) -
     return f"{ident}_1k.blend", {
         **POLY_HAVEN,
         "name": f"kit:{ident}",
+        **extra,
         "kinds": kinds,
         "sizeM": size,
         "author": author,
         "source": f"https://polyhaven.com/a/{ident}",
-        **extra,
     }
+
+
+def _pv(ident: str, variant: str, author: str, kinds: list[str], size: list[float], objects: list[str], far: list[str] | None = None):
+    """One model of a Poly Haven pack (its variant `variant`)."""
+    return _ph(ident, author, kinds, size, name=f"kit:{ident}_{variant}", objects=objects, objectsFar=far or objects)
 
 
 def _kf(ident: str, kinds: list[str], size: list[float], **extra) -> tuple[str, dict]:
     return f"{ident}.glb", {**KENNEY_FURNITURE, "name": f"kit:{ident}", "kinds": kinds, "sizeM": size, **extra}
 
 
+RICO = "Rico Cilliers"
+ROB_RICO = "Rob Tuytel, Rico Cilliers"
+JAMES_JENELLE = "James Ray Cock, Jenelle van Heerden"
+
+
 def _kc(ident: str, kinds: list[str], size: list[float]) -> tuple[str, dict]:
     return f"{ident}.glb", {**KENNEY_CARS, "name": f"kit:{ident}", "kinds": kinds, "sizeM": size}
 
 
-#: By file name: what each model of the kit is (measured 2026-12-02 from the files of that day; Poly Haven's
-#: files_hash and Kenney's versions are in docs/assets.md).
-KIT: dict[str, dict] = dict(
-    [
+#: Each model of the kit, by its name: its file's name and what it is (measured 2026-12-02 from the files of that
+#: day; Poly Haven's files_hash and Kenney's versions are in docs/assets.md).
+KIT: dict[str, dict] = {
+    record["name"]: {"fileName": file, **record}
+    for file, record in [
         _ph("metal_office_desk", "Ulan Cabanilla", ["table"], [2.0, 0.947, 0.788]),
         _ph("SchoolDesk_01", "Ethan Place", ["table"], [0.712, 0.546, 0.883]),
         _ph("WoodenTable_01", "Ethan Place", ["table"], [1.8, 0.657, 0.549]),
         _ph("SchoolChair_01", "Ethan Place", ["chair"], [0.566, 0.675, 1.006]),
         _ph("steel_frame_shelves_01", "James Ray Cock", ["shelf"], [1.097, 0.502, 2.141]),
         _ph("potted_plant_04", "James Ray Cock", ["plant"], [0.17, 0.186, 0.268]),
+        _ph("potted_plant_01", RICO, ["plant"], [0.587, 0.634, 1.35]),
+        _ph("potted_plant_02", RICO, ["plant"], [0.701, 0.657, 0.841]),
+        # Trees: a crown on a trunk (a garden's tree, made taller as it is set down); far off, a lighter one.
+        _pv("searsia_lucida", "a", JAMES_JENELLE, ["tree"], [1.806, 1.966, 2.339], ["searsia_lucida_a_LOD0"], ["searsia_lucida_a_LOD2"]),
+        _pv("searsia_lucida", "b", JAMES_JENELLE, ["tree"], [1.464, 1.524, 1.994], ["searsia_lucida_b_LOD0"], ["searsia_lucida_b_LOD2"]),
+        _pv(
+            "searsia_burchellii",
+            "medium",
+            JAMES_JENELLE,
+            ["tree"],
+            [3.585, 2.622, 2.595],
+            ["searsia_burchellii_medium_LOD1"],
+            ["searsia_burchellii_medium_LOD2"],
+        ),
+        _pv(
+            "searsia_burchellii",
+            "large",
+            JAMES_JENELLE,
+            ["tree"],
+            [4.158, 5.062, 3.219],
+            ["searsia_burchellii_large_LOD1"],
+            ["searsia_burchellii_large_LOD2"],
+        ),
+        # Bushes: leaves from the ground.
+        _pv("searsia_lucida", "c", JAMES_JENELLE, ["bush"], [1.509, 1.249, 1.68], ["searsia_lucida_c_LOD0"], ["searsia_lucida_c_LOD2"]),
+        _pv("searsia_lucida", "d", JAMES_JENELLE, ["bush"], [1.095, 0.954, 1.424], ["searsia_lucida_d_LOD0"], ["searsia_lucida_d_LOD2"]),
+        _pv("searsia_lucida", "e", JAMES_JENELLE, ["bush"], [1.034, 0.716, 1.025], ["searsia_lucida_e_LOD0"], ["searsia_lucida_e_LOD2"]),
+        _pv(
+            "wild_rooibos_bush", "a", JAMES_JENELLE, ["bush"], [0.697, 0.843, 0.539], ["wild_rooibos_bush_a"], ["wild_rooibos_bush_a_LOD2"]
+        ),
+        # A houseplant's leaves (and stems) without a pot.
+        _pv(
+            "pachira_aquatica_01",
+            "d",
+            ROB_RICO,
+            ["houseplant"],
+            [1.054, 0.997, 1.902],
+            ["pachira_aquatica_01_leaves_d", "pachira_aquatica_01_bark_d"],
+        ),
+        _pv(
+            "pachira_aquatica_01",
+            "c",
+            ROB_RICO,
+            ["houseplant"],
+            [0.975, 0.924, 1.149],
+            ["pachira_aquatica_01_leaves_c", "pachira_aquatica_01_bark_c"],
+        ),
+        _pv("calathea_orbifolia_01", "a", ROB_RICO, ["houseplant"], [0.601, 0.526, 0.424], ["calathea_orbifolia_01_a"]),
+        _pv("anthurium_botany_01", "a", ROB_RICO, ["houseplant"], [0.893, 1.134, 0.489], ["anthurium_botany_01_a"]),
+        _pv("fern_02", "b", ROB_RICO, ["houseplant"], [0.99, 0.894, 0.428], ["fern_02_b"]),
         _kf("chair", ["chair"], [0.2, 0.2, 0.47]),
         _kf("chairCushion", ["chair"], [0.2, 0.2, 0.46]),
         _kf("chairDesk", ["chair"], [0.335, 0.314, 0.608]),
@@ -99,7 +164,7 @@ KIT: dict[str, dict] = dict(
         _kc("truck", ["truck"], [2.95, 1.5, 1.3]),
         _kc("truck-flat", ["truck"], [2.745, 1.5, 1.3]),
     ]
-)
+}
 
 
 def index_kit(folder: str | Path) -> tuple[list[dict], list[str]]:
@@ -107,13 +172,16 @@ def index_kit(folder: str | Path) -> tuple[list[dict], list[str]]:
     preferred to its others). Returns the entries written and the kinds of the tool no model was found for."""
     root = Path(folder)
     found: dict[str, Path] = {}
+    files = {record["fileName"] for record in KIT.values()}
     for path in sorted(root.rglob("*")):
-        if path.name in KIT and path.is_file() and path.name not in found:
+        if path.name in files and path.is_file() and path.name not in found:
             found[path.name] = path
     entries = []
-    for name, record in KIT.items():
-        if name in found:
-            entries.append({"kind": "thing", "file": found[name].relative_to(root).as_posix(), **record})
+    for record in KIT.values():
+        record = dict(record)
+        file = record.pop("fileName")
+        if file in found:
+            entries.append({"kind": "thing", "file": found[file].relative_to(root).as_posix(), **record})
     (root / ASSETS_FILE).write_text(json.dumps({"assets": entries}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     from .shapes import KINDS
 

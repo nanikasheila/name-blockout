@@ -132,7 +132,8 @@ def build_plan(
 
     t = targets(shot, frame)
     vp_axes = vanishing_axes(camera, t.get("vanishingPx", []))
-    used: list[Asset] = [place_asset] if use_place else []
+    # (A place's plants may be the kit's: those offered are credited with it.)
+    used: list[Asset] = [place_asset, *place_plants(kit)] if use_place else []
 
     objects = []
     for obj in shot.get("objects") or []:
@@ -256,7 +257,7 @@ def build_plan(
             "vanishingAxes": vp_axes,
         },
         "ground": None if use_place else (_floor(room) if room else _ground(camera, render_frame.dpi / frame.dpi, objects + figures)),
-        "place": _place_entry(place_asset, assets_dir, place) if use_place else None,
+        "place": _place_entry(place_asset, assets_dir, place, kit) if use_place else None,
         "room": room,
         "references": _references(camera) if (camera.points >= 3 and not objects and not use_place and not room) else [],
         "objects": objects,
@@ -286,6 +287,9 @@ def _asset_entry(asset: Asset, folder: Path | None) -> dict:
     out = {"name": asset.name, "kind": asset.kind, "file": str(path), "collection": asset.collection or asset.name}
     if asset.turnDeg:
         out["turnDeg"] = asset.turnDeg
+    if asset.objects:
+        out["objects"] = list(asset.objects)
+        out["objectsFar"] = list(asset.objectsFar or asset.objects)
     return out
 
 
@@ -413,12 +417,25 @@ DEVELOP_DPI = 300
 TOWN_KINDS = {"house", "building", "shed", "van", "car", "truck", "bus", "pole", "fence", "wall"}
 
 
-def _place_entry(asset, assets_dir, place: dict) -> dict:
-    """The place's file, with what the author moves or hides in it (by the objects' names in the .blend)."""
+#: The kit's kinds that stand in for a place's own balls of leaves (plants.py).
+PLACE_PLANT_KINDS = ("tree", "bush", "houseplant")
+
+
+def place_plants(kit: list[Asset]) -> list[Asset]:
+    """The kit's models a place's trees, bushes and pot plants are replaced by (none: the place's own are kept)."""
+    return [a for a in kit if a.kind == "thing" and any(k in PLACE_PLANT_KINDS for k in a.kinds) and len(a.sizeM) == 3]
+
+
+def _place_entry(asset, assets_dir, place: dict, kit: list[Asset] = ()) -> dict:
+    """The place's file, with what the author moves or hides in it (by the objects' names in the .blend), and the
+    kit's plants for its own (blender/plants.py)."""
     entry = _asset_entry(asset, assets_dir)
     for key in ("moves", "hide"):
         if place.get(key):
             entry[key] = place[key]
+    plants = place_plants(list(kit))
+    if plants:
+        entry["plants"] = [{**_asset_entry(a, None), "kinds": list(a.kinds), "sizeM": list(a.sizeM)} for a in plants]
     return entry
 
 

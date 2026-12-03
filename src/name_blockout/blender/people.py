@@ -106,6 +106,8 @@ PLANT_WORDS = ("plant", "leaf", "leaves", "foliage", "bush", "shrub", "fern", "i
 
 def plantlike(obj) -> bool:
     """Whether a place's mesh is a plant, by its name or its materials' names."""
+    if obj.get("nb_kit_plant"):
+        return True
     names = [obj.name] + [s.material.name for s in obj.material_slots if s.material]
     return any(w in n.lower() for n in names for w in PLANT_WORDS)
 

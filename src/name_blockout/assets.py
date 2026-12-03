@@ -73,6 +73,10 @@ class Asset:
     #: A kit's thing's size as turned (m: across, deep, up), and whether it is a detailed model (kit.py).
     sizeM: tuple = ()
     detailed: bool = False
+    #: In a file of many models (a pack's variants and levels of detail), the objects that are this one, and the
+    #: lighter ones that stand for it far off (kit.py).
+    objects: tuple = ()
+    objectsFar: tuple = ()
 
     @property
     def needs_credit(self) -> bool:
@@ -171,6 +175,8 @@ def read_assets(folder: str | Path, usable_only: bool = True) -> tuple[list[Asse
             folder=str(folder),
             sizeM=tuple(float(v) for v in item["sizeM"]) if isinstance(item.get("sizeM"), list) and len(item["sizeM"]) == 3 else (),
             detailed=bool(item.get("detailed")),
+            objects=tuple(str(n) for n in item.get("objects") or [] if isinstance(n, str)),
+            objectsFar=tuple(str(n) for n in item.get("objectsFar") or [] if isinstance(n, str)),
             things=tuple(
                 {
                     "name": str(t["name"]),

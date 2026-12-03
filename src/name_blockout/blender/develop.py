@@ -1138,8 +1138,16 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
     # 線画: the texture lines (marked edges, the ground's grid) by Freestyle, fading with distance, without the
     # light's ground; 遠景: the far band alone, its tones.
     collection("light_ground").hide_render = True
+    # The kit's plants (their leaves cut out, a garden's hundreds of thousands of faces) have no texture lines, and
+    # Freestyle would hold every face of them: left out of its pass, the strokes they stand in front of are taken
+    # out below by their distance (hidden_strokes).
+    leafy = [o for o in scene.objects if o.get("nb_kit_plant") and not o.hide_render]
+    for obj in leafy:
+        obj.hide_render = True
     passes = [p for p in ("線画", "遠景") if p in plan["render"]["passes"]]
     files = render_passes(plan, out_dir, passes=passes, texture_from=line_info["foregroundM"])
+    for obj in leafy:
+        obj.hide_render = False
     collection("light_ground").hide_render = False
     for obj in hairlines:
         obj.hide_render = False

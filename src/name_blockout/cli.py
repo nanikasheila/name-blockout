@@ -536,7 +536,8 @@ def cmd_kit(a) -> int:
     for e in entries:
         for kind in e["kinds"]:
             by_kind[kind] = by_kind.get(kind, 0) + 1
-    print(f"素材.json に {len(entries)} 件: " + "・".join(f"{KIND_LABELS.get(k, k)} {n}" for k, n in by_kind.items()))
+    labels = {**KIND_LABELS, "houseplant": "観葉植物（鉢なし）"}
+    print(f"素材.json に {len(entries)} 件: " + "・".join(f"{labels.get(k, k)} {n}" for k, n in by_kind.items()))
     if missing:
         print("キットのない物（道具の形のまま）: " + "・".join(KIND_LABELS.get(k, k) for k in missing))
     return 0 if entries else 1

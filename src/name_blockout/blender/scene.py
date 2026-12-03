@@ -8,6 +8,7 @@ for things, posts, and simple figures. Nothing is decided here.
 
 from __future__ import annotations
 
+import json
 import math
 import random
 from pathlib import Path
@@ -30,6 +31,7 @@ from ..materials import (
     guess_part,
     natural_parts,
 )
+from ..plants import FAR_M as PLANT_FAR_M
 from ..town import FOOTING_M as TOWN_FOOTING_M
 from ..town import HEDGE_THICK_M, WALL_THICK_M, beyond, rect, street_lines
 from ..town import STOREY_M as TOWN_STOREY_M
@@ -1108,13 +1110,16 @@ def add_surroundings(made: dict, points, camera_at, grounds=(), level: float = 0
     return out, kept
 
 
-def _append(path: Path, wanted: str):
-    """A .blend's collection `wanted` (else its object `wanted` and what hangs from it, else all its objects), or a
-    glTF/FBX/OBJ file's objects, appended: the objects, cameras and lights left out."""
+def _append(path: Path, wanted: str, objects=()):
+    """A .blend's collection `wanted` (else its object `wanted` and what hangs from it, else all its objects; or, in
+    a file of many models, the `objects` named), or a glTF/FBX/OBJ file's objects, appended: the cameras and lights
+    left out."""
     if path.suffix.lower() != ".blend":
         return _imported(path)
     with bpy.data.libraries.load(str(path), link=False) as (src, dst):
-        if wanted in src.collections:
+        if objects:
+            dst.objects = [n for n in src.objects if n in objects]
+        elif wanted in src.collections:
             dst.collections = [wanted]
         else:
             dst.objects = list(src.objects)
@@ -1162,10 +1167,16 @@ def add_thing(obj: dict, camera_at, coll):
     the 素材's −Y, toward the camera), scaled alike on all sides to fit in the box, standing on the box's bottom.
     Returns its mesh parts (each named as in the 素材)."""
     asset = obj["asset"]
-    parts = _append(Path(asset["file"]), asset.get("collection") or asset["name"])
+    p = obj["placed"]
+    far = math.dist(camera_at[:2], p["centreM"][:2]) > PLANT_FAR_M if camera_at is not None else False
+    parts = _append(Path(asset["file"]), asset.get("collection") or asset["name"], asset.get("objectsFar" if far else "objects") or ())
     meshes = [o for o in parts if o.type == "MESH"]
     if not meshes:
         return []
+    # A plant's leaves cut out of their cards (a solid sheet in every pass otherwise).
+    from .cards import cut_all
+
+    cut_all(meshes)
     for o in parts:
         coll.objects.link(o)
     bpy.context.view_layer.update()
@@ -1181,7 +1192,6 @@ def add_thing(obj: dict, camera_at, coll):
     hi = Vector((max(p.x for p in points), max(p.y for p in points), max(p.z for p in points)))
     size = hi - lo
     base = Vector(((lo.x + hi.x) / 2, (lo.y + hi.y) / 2, lo.z))
-    p = obj["placed"]
     w, d, h = p["sizeM"]
     turn = 0.0 if p["along"] == "X" else math.pi / 2
     centre = Vector(p["centreM"])
@@ -1208,7 +1218,13 @@ def add_thing(obj: dict, camera_at, coll):
         o["nb_part"] = o.name
         # Each material slot as the library material its names say (金属, ガラス, 葉…; none said: the thing's own).
         names = [m.name if m else "" for m in o.data.materials]
-        o["nb_thing_materials"] = [guess_part(o.name, n) for n in names] or [guess_part(o.name)]
+        cut = set(o.get("nb_cut_slots") or [])
+        o["nb_thing_materials"] = [("草" if i in cut else guess_part(o.name, n)) for i, n in enumerate(names)] or [guess_part(o.name)]
+        if cut:
+            # (Its leaves: lit in clumps, no lines inside them.)
+            leafy = [i in cut for i in [poly.material_index for poly in o.data.polygons]]
+            mark_leaves(o, leafy, dapple=False)
+            mark_foliage(o, leafy)
         if any(g in FOLIAGE for g in o["nb_thing_materials"]):
             o["nb_natural"] = True
             o["nb_natural_slots"] = natural_parts(names or [o.name])
@@ -1713,7 +1729,7 @@ def largest_patch(boxes, bounds) -> float:
     return best * cell * cell
 
 
-def add_place(place: dict):
+def add_place(place: dict, detail: bool = False):
     """The place's collection from its .blend (appended, so the scene is whole on its own), without its cameras, its
     lights (the development lights the scene) and the mannequins left in it; what the author moves is moved, what
     the author hides is left out. Each mesh's materials get a library material by their names (materials.py)."""
@@ -1756,9 +1772,18 @@ def add_place(place: dict):
         if o.hide_render:
             for c in list(o.users_collection):
                 c.objects.unlink(o)
+    if place.get("plants") and detail:
+        # (In a development.) The place's balls of leaves and its trees' trunks: the kit's plants in their stead (blender/plants.py).
+        from .plants import replace_plants
+
+        cam = bpy.context.scene.camera
+        done = replace_plants(coll, place["plants"], tuple(cam.matrix_world.translation) if cam else None)
+        coll["nb_kit_plants"] = json.dumps(done, ensure_ascii=False)
     meshes = [o for o in coll.all_objects if o.type == "MESH"]
     lowest = min((min((o.matrix_world @ Vector(c)).z for c in o.bound_box) for o in meshes), default=0.0)
     for o in meshes:
+        if o.get("nb_kit_plant"):
+            continue
         slots = [s.material for s in o.material_slots] or [None]
         # The object's own name and its material's first, then its collections' (H_plants, 植栽…) as a fallback; a
         # paint the modeller made very dark is ベタ whatever its name (a black van's body).
@@ -1795,9 +1820,9 @@ def add_place(place: dict):
             o["nb_natural"] = True
             # …but not a pot it stands in (a slot whose own name says a made material).
             o["nb_natural_slots"] = natural_parts([m.name if m else "" for m in slots])
-            if any(leafy):
+            leafy_faces = [leafy[min(poly.material_index, len(leafy) - 1)] for poly in o.data.polygons]
+            if any(leafy_faces):
                 # Clumps of leaves over its leaves (a pot stays as it is).
-                leafy_faces = [leafy[min(poly.material_index, len(leafy) - 1)] for poly in o.data.polygons]
                 leafy_clumps(o, sum(ord(c) for c in o.name), leafy_faces, leafy.index(True))
                 mark_leaves(o, [leafy[min(poly.material_index, len(leafy) - 1)] for poly in o.data.polygons])
         # Too fine for the pen: the whole object if its name says so, else the slots whose material's name does (a
@@ -1827,7 +1852,7 @@ def build(plan: dict) -> dict:
     if plan.get("ground"):
         measured["edges"].append(add_ground(plan["ground"]))
     if plan.get("place"):
-        coll = add_place(plan["place"])
+        coll = add_place(plan["place"], detail=bool(plan.get("detail")))
         measured["place"] = [o for o in coll.all_objects if o.type == "MESH"]
         measured["edges"] += measured["place"]
     if plan.get("room"):
