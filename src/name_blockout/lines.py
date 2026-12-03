@@ -188,6 +188,44 @@ def _count(mask: np.ndarray, r: int) -> np.ndarray:
     return total[n : n + h, n : n + w] - total[0:h, n : n + w] - total[n : n + h, 0:w] + total[0:h, 0:w]
 
 
+#: The texture lines (joints, boards) end where they cover this share of what lies at their distance: closer, they
+#: are a net, not a floor's joints (a 1 m floor at 0.17 mm: tiles 4 mm across on the paper).
+TEXTURE_CROWDED = 0.08
+#: …measured in steps of distance this much farther each (a share), each holding at least TEXTURE_CROWD_LEAST of the
+#: picture, two steps running.
+TEXTURE_CROWD_STEP = 0.15
+TEXTURE_CROWD_LEAST = 0.01
+
+
+#: A floor (its normal's z at least this) counts its joints' crowding apart from the walls'.
+JOINT_FLOOR_NZ = 0.9
+
+
+def crowded_from(textured: np.ndarray, distance: np.ndarray, seen: np.ndarray, width: float = 1.0) -> float:
+    """The nearest distance (m) from which the texture lines (`textured`, each pixel `width` pixels of ink across)
+    cover more than TEXTURE_CROWDED of what is seen (`seen`) at that distance, step by step outward; inf when they
+    never do."""
+    d = distance[seen & np.isfinite(distance) & (distance > 0)]
+    if d.size == 0:
+        return math.inf
+    lo, hi = float(d.min()), float(d.max())
+    edges = [lo]
+    while edges[-1] < hi:
+        edges.append(edges[-1] * (1.0 + TEXTURE_CROWD_STEP))
+    edges = np.asarray(edges)
+    where = seen & np.isfinite(distance)
+    step = np.digitize(distance[where], edges)
+    counts = np.bincount(step, minlength=len(edges) + 1)
+    inked = np.bincount(step, weights=textured[where].astype(np.float64) * width, minlength=len(edges) + 1)
+    least = TEXTURE_CROWD_LEAST * seen.size
+    steps = [k for k in range(1, len(edges) + 1) if counts[k] >= least]
+    # (Two steps running: one line across a thin step at the picture's edge is no net.)
+    for a, b in zip(steps, steps[1:], strict=False):
+        if inked[a] / counts[a] > TEXTURE_CROWDED and inked[b] / counts[b] > TEXTURE_CROWDED:
+            return float(edges[a - 1])
+    return math.inf
+
+
 def boundary_depths(
     z: np.ndarray,
     thing: np.ndarray,
@@ -198,6 +236,7 @@ def boundary_depths(
     ground: np.ndarray | None = None,
     natural: np.ndarray | None = None,
     least: float = FOREGROUND_MIN_M,
+    joints: dict | None = None,
 ) -> tuple[np.ndarray, float, float]:
     """How deep the boundary at each pixel is (0: none … 1: the deepest), marked on the boundary's near side; the
     foreground distance (`d_ref`) and the deepest boundaries' distance (`deepest`) used.
@@ -248,6 +287,8 @@ def boundary_depths(
             other = _shift(q, dy, dx)
             outline |= bush & ~_shift(bush, dy, dx) & ((other - q) * np.maximum(z, 1e-3) <= OUTLINE_GAP)
     joint = thing & ~outline & (gap * np.maximum(z, 1e-3) > OUTLINE_GAP)
+    if joints is not None:
+        joints["mask"] = joint
     # A thing's outline is a pen size over a fold's in the foreground (OUTLINE_MM), down to the finest with distance.
     near = np.minimum(1.0, q * d_ref)
     held = np.maximum(OUTLINE_DEPTH * near**2, FINEST_DEPTH * np.minimum(1.0, q * d_ref * OUTLINE_REACH))
@@ -414,16 +455,29 @@ def boundary_lines(
         found = boundary_depths(z, lined, ground=ground, least=least)[1:]
         d_ref = found[0] if d_ref is None else d_ref
         deepest = found[1] if deepest is None else deepest
-    depth, d_ref, deepest = boundary_depths(z, thing, normal, soft, d_ref, deepest, ground, natural, least)
+    joints: dict = {}
+    depth, d_ref, deepest = boundary_depths(z, thing, normal, soft, d_ref, deepest, ground, natural, least, joints)
     if flat is not None:
         depth[flat] = 0.0
     depth[z > no_line_m(d_ref)] = 0.0
+    # A floor's joints end where they close up into a net (crowded_from): each marked pixel a finest line's width.
+    joint = joints.get("mask")
+    crowd = math.inf
+    if joint is not None and normal is not None:
+        marked = joint & (depth > 0)
+        up = normal[..., 2] > JOINT_FLOOR_NZ
+        for part in (up, ~up):
+            found = crowded_from(marked, z, thing & part, finest_px(px_per_mm, by))
+            if math.isfinite(found):
+                depth[marked & part & (z >= found)] = 0.0
+                crowd = min(crowd, found)
     width = widths(depth, px_per_mm, weight, by)
     width = no_wider_than_the_thing(width, z, thing, finest_px(px_per_mm, by))
     width[fragments(width > 0, int(round(FRAGMENT_MM * px_per_mm * by)))] = 0.0
     drawn = stroke(width)
     info = {
         "foregroundM": round(d_ref, 2),
+        "jointsCrowdedM": round(crowd, 2) if math.isfinite(crowd) else None,
         "deepestM": round(deepest, 2),
         "inkShare": round(float(drawn.mean()), 4),
         "bands": bands_report(width, z, thing),

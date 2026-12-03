@@ -60,7 +60,16 @@ from ..groundmarks import draw as draw_marks
 from ..groundmarks import spots as mark_spots
 from ..leafmarks import draw as draw_tufts
 from ..leafmarks import tufts as leaf_tufts
-from ..lines import FOREGROUND_MIN_INDOOR_M, FOREGROUND_MIN_M, W_MIN_MM, boundary_lines, fragments, hidden_strokes, tone_floor
+from ..lines import (
+    FOREGROUND_MIN_INDOOR_M,
+    FOREGROUND_MIN_M,
+    W_MIN_MM,
+    boundary_lines,
+    crowded_from,
+    fragments,
+    hidden_strokes,
+    tone_floor,
+)
 from ..materials import CAST_MOST, DEFAULT, GLASS_MIRROR, GLASS_MIRROR_BASE, LIBRARY, cast_deeper, mirrors, seen
 from ..touch import hatching, screen_dots, tones_of, touch_of
 from ..town import street_lines
@@ -1465,6 +1474,18 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
         lines[hidden, 3] = 0.0
         lines[..., :3] = 0.0
         lines[..., 3] *= texture_reach(distance, line_info["foregroundM"])
+        # …and no farther than where they close up into a net (r12: "the 1 m joints of the floor, one width from
+        # the front to 10 m off: far off a net denser than the furniture's lines", three rooms).
+        # (The floors and the rest apart: a floor's net is thinned by the walls' bare faces at its distance.)
+        textured = lines[..., 3] >= LINE_SOLID
+        crowds = []
+        for part in (facing_up, ~facing_up):
+            crowd = crowded_from(textured, distance, (alpha > 0.5) & part)
+            crowds.append(round(crowd, 2) if math.isfinite(crowd) else None)
+            if math.isfinite(crowd):
+                kept = np.clip((crowd * (1.0 + TEXTURE_END) - distance) / (crowd * TEXTURE_END), 0.0, 1.0)
+                lines[..., 3] *= np.where(part, kept, 1.0)
+        line_info["texturesCrowdedM"] = crowds
         black = np.zeros((h, w, 4), dtype=np.float32)
         black[..., 3] = ink[:h, :w] if marks is None else np.maximum(ink[:h, :w], marks)
         # No line through a tuft of leaves (where it reaches over what stands behind its crown).

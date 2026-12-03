@@ -1528,3 +1528,28 @@ def test_a_bushs_leaves_are_clumps_over_its_clusters():
     assert [p.material_index for p in potted.data.polygons[:n]] == [1 if top else 0 for top in up]
     assert {p.material_index for p in potted.data.polygons[n:]} == {1}
     assert abs(min(v.co.z for v in potted.data.vertices) - low) < 1e-4  # nothing hangs under the pot
+
+
+@needs_blender
+def test_texture_lines_end_where_they_close_up_into_a_net():
+    import numpy as np
+
+    from name_blockout.lines import TEXTURE_CROWDED, crowded_from
+
+    # A floor running away: rows 2 m off at the bottom to 40 m off at the top, joints every 1 m as rows of ink,
+    # closer together on the picture the farther off.
+    h, w = 400, 300
+    distance = np.repeat(np.geomspace(40.0, 2.0, h)[:, None], w, axis=1)
+    textured = np.zeros((h, w), dtype=bool)
+    for m in np.arange(2.0, 40.0, 1.0):
+        textured[int(np.argmin(np.abs(distance[:, 0] - m))), :] = True
+    seen = np.ones((h, w), dtype=bool)
+    crowd = crowded_from(textured, distance, seen)
+    assert 5.0 < crowd < 40.0
+    # Nearer than that the joints are apart, farther they cover more than the share.
+    near = distance < crowd
+    assert textured[near].mean() < TEXTURE_CROWDED
+    # Joints far apart everywhere: no end.
+    sparse = np.zeros((h, w), dtype=bool)
+    sparse[::80, :] = True
+    assert crowded_from(sparse, distance, seen) == float("inf")
