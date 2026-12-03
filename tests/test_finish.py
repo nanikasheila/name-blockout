@@ -284,3 +284,12 @@ def test_under_a_rooms_lamps_a_face_in_shade_is_a_step_over_its_own_tone():
     assert lamp_shade(lit, screen, screen=True).tolist() == pytest.approx([0.1, 0.3, 0.3, 0.5, 1.0])
     assert len(set(lamp_shade(lit, screen, screen=True).tolist())) == 4  # not one grey
     assert lamp_shade(lit).tolist() == pytest.approx([LAMP_SHADE, 0.2, 0.25, 0.4, 1.0])
+
+
+def test_a_leafs_black_specks_go_its_masses_stay():
+    """At 10 px a mm: a 2 × 2 mm black under a clump stays, a 0.4 mm fleck goes."""
+    black = np.zeros((60, 60), dtype=bool)
+    black[5:25, 5:25] = True
+    black[40:44, 40:44] = True
+    kept = F.leaf_black_masses(black, 10.0)
+    assert kept[5:25, 5:25].all() and not kept[40:44, 40:44].any()

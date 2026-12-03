@@ -15,7 +15,7 @@ import bpy
 from mathutils import Matrix, Vector
 
 from ..materials import DEFAULT, FOLIAGE, guess_part
-from ..plants import Piece, choose, gather, indoor
+from ..plants import Piece, choose, gather, in_the_way, indoor
 from . import cards
 
 #: A kit plant's slot that is not its leaves (cut out of cards) and whose name says no material: its wood.
@@ -79,7 +79,8 @@ def mark_kit_plant(obj, dapple: bool) -> None:
 
 def replace_plants(coll, models: list[dict], camera_at=None) -> list[dict]:
     """In the place's collection, each mesh's balls of leaves (and its trees' trunks) gathered into plants and
-    each replaced by the kit model chosen for it. Returns what was set down where ({model, kind, boxM})."""
+    each replaced by the kit model chosen for it. Returns what was set down where ({model, kind, boxM}); a plant the camera stands in is taken out (model None,
+    out "camera")."""
     if not models:
         return []
     cache: dict = {}
@@ -105,6 +106,11 @@ def replace_plants(coll, models: list[dict], camera_at=None) -> list[dict]:
         plants = gather(pieces, indoor=indoor([o.name, *groups]))
         gone = []
         for plant in plants:
+            if in_the_way(plant, camera_at):
+                # (The camera stands in it: taken out, nothing set down in its stead.)
+                gone += [f for i in plant.pieces for f in islands[i]]
+                done.append({"model": None, "kind": plant.kind, "in": o.name, "boxM": [list(plant.lo), list(plant.hi)], "out": "camera"})
+                continue
             choice = choose(plant, models, camera_at)
             if choice is None:
                 continue

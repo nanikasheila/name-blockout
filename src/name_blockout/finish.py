@@ -465,6 +465,15 @@ def near_lines(ink: np.ndarray, r: int) -> np.ndarray:
 #: A plant's black at most this share of it: its deepest shade (the core under its clumps), not every face turned
 #: down (r9: the low-poly pot plants of a room 14–44 % black, "rocks, crystals", behind the people's faces).
 LEAF_BLACK_MOST = 0.1
+#: A leaf's black in pieces smaller than this square (mm on the paper) is a speck of the render, not a shade: it
+#: takes its shade's tone (r11: a crown 25–50 m off "a render cut at a threshold", black flecks of 1–5 mm all over
+#: it, 17 % of its tone; one black under a clump, not a scatter).
+LEAF_BLACK_LEAST_MM = 1.0
+
+
+def leaf_black_masses(black: np.ndarray, px_per_mm: float, least_mm: float = LEAF_BLACK_LEAST_MM) -> np.ndarray:
+    """The leaves' black with its specks taken out: the pieces at least `least_mm` square on the paper."""
+    return black & ~fragments(black, round((least_mm * px_per_mm) ** 2))
 
 
 def shade_masses(

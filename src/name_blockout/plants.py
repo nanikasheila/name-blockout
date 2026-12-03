@@ -34,6 +34,10 @@ WIDEST_M = 12.0
 STRETCH = 1.3
 #: A plant farther than this (m) from the camera takes the model's lighter objects (objectsFar).
 FAR_M = 30.0
+#: A plant whose box, grown by this (m), holds the camera is taken out, not replaced: the camera is in it, and its
+#: trunk and branches would cover the picture (r11: p14 コマ1's camera 0.1 m up in a tree, its trunks 70 % of it;
+#: the place's balls of leaves had let it see under their crown).
+CAMERA_CLEAR_M = 1.0
 #: Words of a place's piece or collection that put its plants indoors: a houseplant favoured over a bush.
 INDOOR_WORDS = ("indoor", "interior", "room", "室内", "屋内", "部屋")
 #: …by this much in the choice.
@@ -187,6 +191,18 @@ def choose(plant: Plant, models: list[dict], camera_at=None) -> Choice | None:
     far = camera_at is not None and math.dist(camera_at[:2], plant.centre[:2]) > FAR_M
     # (A quarter turn more by where it stands, half a turn each: the same model is not seen from one side only.)
     return Choice(model=model, quarter_turns=turns + 2 * (seed // max(len(good), 1) % 2), scale=scale, far=far)  # type: ignore[arg-type]
+
+
+def in_the_way(plant: Plant, camera_at) -> bool:
+    """Whether the camera stands in `plant` (within CAMERA_CLEAR_M of its box, below its top)."""
+    if camera_at is None:
+        return False
+    x, y, z = camera_at
+    return (
+        plant.lo[0] - CAMERA_CLEAR_M <= x <= plant.hi[0] + CAMERA_CLEAR_M
+        and plant.lo[1] - CAMERA_CLEAR_M <= y <= plant.hi[1] + CAMERA_CLEAR_M
+        and z <= plant.hi[2]
+    )
 
 
 def indoor(names) -> bool:

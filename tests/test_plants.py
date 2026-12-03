@@ -64,3 +64,14 @@ def test_a_row_of_like_trees_is_not_one_model_over_and_over():
     assert len({choose(t, models).model["name"] for t in trees}) > 1
     # …and the same tree the same model each time.
     assert choose(trees[3], models) == choose(trees[3], models)
+
+
+def test_a_plant_the_camera_stands_in_is_in_the_way():
+    from name_blockout.plants import CAMERA_CLEAR_M, in_the_way
+
+    tree = gather([_p(0, (-0.25, -0.25, 0.0), (0.25, 0.25, 4.0)), _p(1, (-2.0, -2.0, 3.0), (2.0, 2.0, 8.0))])[0]
+    assert in_the_way(tree, (0.5, 0.5, 0.1))  # under its crown
+    assert in_the_way(tree, (2.0 + CAMERA_CLEAR_M - 0.1, 0.0, 1.5))  # just by it
+    assert not in_the_way(tree, (2.0 + CAMERA_CLEAR_M + 0.1, 0.0, 1.5))
+    assert not in_the_way(tree, (0.0, 0.0, 9.0))  # over it
+    assert not in_the_way(tree, None)

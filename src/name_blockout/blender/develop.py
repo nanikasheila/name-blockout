@@ -44,6 +44,7 @@ from ..finish import (
     clear_of,
     finish_tones,
     lamp_shade,
+    leaf_black_masses,
     near_lines,
     picture_beta,
     room_floor,
@@ -1295,6 +1296,7 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
         softer = leaf_softer(distance, line_info["foregroundM"])[..., None]
         black = leaf_black(leaves, in_light, clumps[..., 0], faces_down)
         black |= leaves & (contact < LEAF_CREVICE)
+        black = leaf_black_masses(black, plan["render"]["dpi"] / 25.4)
         # One step more: a leaf deep in the shade side's clumps is denser than the shade's tone.
         white = in_light & ~black & (lit[..., 0] > _srgb(LEAF_HIGH))
         deep = leaves & ~in_light & ~black & (clumps[..., 0] < LEAF_DEEP)
