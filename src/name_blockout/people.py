@@ -196,3 +196,25 @@ def people_words(found: list[dict]) -> str:
         elif p.get("bodyCovered", 0) >= HIDDEN_SHARE:
             words.append(f"ラフの人物 {p['id']} の体の {p['bodyCovered'] * 100:.0f}% が手前の {'・'.join(p['bodyInFront'])} に隠れる")
     return "。".join(words)
+
+
+#: A pot under a plant: its top within this (m) of the plant's foot, below it by up to POT_DEEP_M, and its middle
+#: within the plant's spread (and this much round it).
+POT_TOP_M = 0.3
+POT_DEEP_M = 0.15
+POT_ROUND_M = 0.15
+POT_TALL_M = 1.2
+
+
+def pot_under(lo, hi, plant_lo, plant_hi) -> bool:
+    """Whether a piece (its box `lo`–`hi`) is the pot a plant (its box) stands in: small, its top at the plant's
+    foot, its middle under the plant."""
+    if (
+        hi[2] - lo[2] > POT_TALL_M
+        or max(hi[0] - lo[0], hi[1] - lo[1]) > max(plant_hi[0] - plant_lo[0], plant_hi[1] - plant_lo[1]) + 2 * POT_ROUND_M
+    ):
+        return False
+    if not plant_lo[2] - POT_DEEP_M <= hi[2] <= plant_lo[2] + POT_TOP_M:
+        return False
+    mx, my = (lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2
+    return plant_lo[0] - POT_ROUND_M <= mx <= plant_hi[0] + POT_ROUND_M and plant_lo[1] - POT_ROUND_M <= my <= plant_hi[1] + POT_ROUND_M

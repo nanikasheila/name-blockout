@@ -947,6 +947,7 @@ def _set_materials(built: dict, plan: dict, which: str, ground, foreground: floa
             return _tiles(f"dev_tiles_{which}", grey(m), joint, pen_per_m)
         if m.get("name") in WORN and not m["beta"] and foreground > 0.0 and not (screen and m.get("name") in SCREEN_FLAT):
             kind = m["name"]
+            m = seen(m, lighting.get("setting"), lighting.get("timeOfDay"))
             return _worn(
                 f"dev_worn_{kind}_{which}",
                 m[which],

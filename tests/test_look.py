@@ -3,6 +3,7 @@
 
 import math
 
+import numpy as np
 import pytest
 
 from name_blockout.look import (
@@ -130,6 +131,20 @@ def test_glass_is_dark_from_outside_by_day_and_light_from_inside():
     assert inside["shadowTone"] <= 0.2
     assert seen(glass, "outdoor", "night") == glass and seen(wall, "outdoor", "afternoon") == wall
     assert glass == LIBRARY["ガラス"].as_dict()  # the library's own entry is not changed
+
+
+def test_wood_in_a_room_is_light_and_a_screen_tone_deeper_in_the_lamps_shade():
+    from name_blockout.finish import lamp_shade
+    from name_blockout.materials import seen
+    from name_blockout.touch import SCREEN_TONES
+
+    wood, board = LIBRARY["木"].as_dict(), LIBRARY["黒い塗装"].as_dict()
+    inside = seen(wood, "indoor", "noon")
+    assert seen(wood, "outdoor", "noon") == wood  # a fence outdoors as before
+    shaded = lamp_shade(np.array([inside["tone"], 0.68], dtype=np.float32), SCREEN_TONES, screen=True)
+    # The chair's back out of the lamps' light 30 %, a painted blackboard 50 %: told apart (r16: both 50 %).
+    assert shaded[0] == pytest.approx(0.3) and shaded[1] == pytest.approx(0.5)
+    assert seen(board, "indoor", "noon") == board
 
 
 def test_a_ground_keeps_what_it_is_made_of_and_a_cast_shadow_is_deeper_under_a_clear_sky():

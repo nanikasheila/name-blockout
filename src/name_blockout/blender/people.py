@@ -151,6 +151,20 @@ def _delete(obj, verts: list[int]) -> None:
     obj.data.update()
 
 
+def _kit_siblings_gone(obj) -> list[tuple]:
+    """A kit's plant is several meshes under one holder: the rest of it goes too (hidden), and their boxes."""
+    if not obj.get("nb_kit_plant") or obj.parent is None:
+        return []
+    out = []
+    for sib in obj.parent.children:
+        if sib is obj or sib.type != "MESH" or sib.hide_render:
+            continue
+        lo, hi = _box([(sib.matrix_world @ Vector(c))[:] for c in sib.bound_box])
+        out.append((lo, hi))
+        sib.hide_render = True
+    return out
+
+
 def make_room(plan: dict, built: dict, shot: dict, named=()) -> list[dict]:
     """Take the place's movable things out of the rough's people's room; what was moved, what a head is behind, and
     where the feet are (the top view shows them). The author's own things stay, and the place's things of the kinds
@@ -240,12 +254,30 @@ def make_room(plan: dict, built: dict, shot: dict, named=()) -> list[dict]:
                     if all(piece is not g for g in before.setdefault(obj.name, [])):
                         before[obj.name].append(piece)
                     break
+        plants_gone = []
         for name, gone in before.items():
             obj = bpy.data.objects[name]
             _delete(obj, [i for p in gone for i in p["verts"]])
             cache.pop(name)
             bpy.context.view_layer.update()
             entry.setdefault("moved", []).append(f"{_name(obj)}（{len(gone)} 個、顔の{'後ろ' if plantlike(obj) else '前'}）")
+            if plantlike(obj):
+                plants_gone += [(p["min"], p["max"]) for p in gone]
+                plants_gone += _kit_siblings_gone(obj)
+        for lo, hi in plants_gone:
+            # Its pot goes with it (r16: "a white flat-topped cylinder where the next panel has a calathea": the
+            # plant taken from before a head, its pot left standing, in two panels of one room).
+            for obj in place:
+                if obj.name not in bpy.data.objects or plantlike(obj):
+                    continue
+                if obj.name not in cache:
+                    cache[obj.name] = pieces(obj)
+                pots = [q for q in cache[obj.name] if P.pot_under(q["min"], q["max"], lo, hi)]
+                if pots:
+                    _delete(obj, [i for q in pots for i in q["verts"]])
+                    cache.pop(obj.name)
+                    bpy.context.view_layer.update()
+                    entry.setdefault("moved", []).append(f"{_name(obj)}（鉢 {len(pots)} 個）")
         # A head behind things nearer than the feet.
         if feet_d is not None:
             covered, names = 0, set()

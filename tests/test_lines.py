@@ -7,7 +7,9 @@ from pytest import approx
 from name_blockout.lines import (
     FADE_FROM,
     FADE_POWER,
+    FADE_POWER_INDOOR,
     FINEST_DEPTH,
+    FOREGROUND_MIN_INDOOR_M,
     FOREGROUND_MIN_M,
     MID_TONE,
     OUTLINE_DEPTH,
@@ -84,6 +86,24 @@ def test_far_things_get_almost_no_line():
     assert ink[10, 20] == 0.0 and ink[10, 60] == 1.0
     assert info["bands"]["middle"] == 0.0 and info["bands"]["near"] > 0.1
     assert info["widthsMm"]["near"][0] == W_MAX_MM and info["widthsMm"]["middle"] is None
+
+
+def test_a_rooms_report_counts_its_bands_by_the_room_not_the_street():
+    # A desk 2 m off and another 6 m off against a wall 8.5 m off, in a room (the foreground counted from 2 m).
+    h, w = 60, 120
+    z = np.full((h, w), 8.5, dtype=np.float32)
+    thing = np.ones((h, w), dtype=bool)
+    z[20:50, 10:40] = 2.0
+    z[30:50, 70:100] = 6.0
+    _ink, info = boundary_lines(
+        z, thing, None, None, 300 / 25.4, d_ref=2.0, deepest=8.5, least=FOREGROUND_MIN_INDOOR_M, fade_power=FADE_POWER_INDOOR
+    )
+    assert info["bandsM"] == {"near": [0.0, 4.0], "middle": [4.0, 8.0], "far": [8.0, None]}
+    near, middle = info["widthsMm"]["near"], info["widthsMm"]["middle"]
+    assert near is not None and middle is not None and middle[1] < near[1]
+    # Outdoors the street's bands, as before: the same picture is all near.
+    _ink, out = boundary_lines(z, thing, None, None, 300 / 25.4, d_ref=2.0, deepest=8.5)
+    assert "bandsM" not in out and out["widthsMm"]["middle"] is None
 
 
 def test_beyond_the_foreground_a_boundary_counts_less_and_tones_take_over():

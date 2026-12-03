@@ -488,9 +488,11 @@ def boundary_lines(
         "jointsCrowdedM": round(crowd, 2) if math.isfinite(crowd) else None,
         "deepestM": round(deepest, 2),
         "inkShare": round(float(drawn.mean()), 4),
-        "bands": bands_report(width, z, thing),
-        "widthsMm": widths_report(width / (px_per_mm * by), z),
+        "bands": bands_report(width, z, thing, room_bands(d_ref) if least < FOREGROUND_MIN_M else None),
+        "widthsMm": widths_report(width / (px_per_mm * by), z, room_bands(d_ref) if least < FOREGROUND_MIN_M else None),
     }
+    if least < FOREGROUND_MIN_M:
+        info["bandsM"] = {k: [round(lo, 2), round(hi, 2) if math.isfinite(hi) else None] for k, (lo, hi) in room_bands(d_ref).items()}
     return shrink(drawn, by), info
 
 
@@ -498,28 +500,41 @@ def boundary_lines(
 BAND_MIN_SHARE = 0.002
 
 
+#: A room's bands, in foregrounds (r16: every room's report said "middle and far: none" since the street's bands
+#: are 25 and 250 m; the evaluators read it as "every line drawn as near" in rooms 4–9 m deep, though the desks at
+#: the back are drawn thinner): near up to ROOM_BANDS[0] foregrounds, middle up to ROOM_BANDS[1] (OUTLINE_REACH,
+#: as far as an outline keeps its weight), far beyond.
+ROOM_BANDS = (2.0, OUTLINE_REACH)
+
+
 def _bands() -> dict:
     return {"near": (0.0, NEAR_M), "middle": (NEAR_M, FAR_M), "far": (FAR_M, math.inf)}
 
 
-def widths_report(mm: np.ndarray, z: np.ndarray) -> dict:
-    """The lines' widths (mm: the median and the 95th percentile) in each distance band, for checking that near
-    and deep boundaries get the thick lines."""
+def room_bands(d_ref: float) -> dict:
+    """The distance bands of a room (m) for its foreground `d_ref`."""
+    a, b = (k * d_ref for k in ROOM_BANDS)
+    return {"near": (0.0, a), "middle": (a, b), "far": (b, math.inf)}
+
+
+def widths_report(mm: np.ndarray, z: np.ndarray, bands: dict | None = None) -> dict:
+    """The lines' widths (mm: the median and the 95th percentile) in each distance band (`bands`: a room's,
+    room_bands; else the street's), for checking that near and deep boundaries get the thick lines."""
     out = {}
-    for name, (lo, hi) in _bands().items():
+    for name, (lo, hi) in (bands or _bands()).items():
         band = (z >= lo) & (z < hi)
         got = mm[(mm > 0) & band]
         out[name] = [round(float(np.percentile(got, q)), 3) for q in (50, 95)] if got.size and band.mean() >= BAND_MIN_SHARE else None
     return out
 
 
-def bands_report(width: np.ndarray, z: np.ndarray, thing: np.ndarray) -> dict:
+def bands_report(width: np.ndarray, z: np.ndarray, thing: np.ndarray, bands: dict | None = None) -> dict:
     """How much of each distance band is inked by its own boundaries' lines (near: up to 25 m; middle: up to 250 m;
     far: beyond): the lines' area (each boundary pixel's width) over the band's, for checking that lines thin out
     with distance. (A near thing's line before a far backdrop is the near band's.)"""
     out = {}
     area = width
-    for name, (lo, hi) in _bands().items():
+    for name, (lo, hi) in (bands or _bands()).items():
         where = thing & (z >= lo) & (z < hi)
         # A band with next to nothing in it (a sliver at the picture's edge) tells nothing.
         out[name] = round(min(1.0, float(area[where].sum() / where.sum())), 4) if where.mean() >= BAND_MIN_SHARE else None

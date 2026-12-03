@@ -92,9 +92,19 @@ def mirrors(material: dict, setting: str | None, time_of_day: str | None) -> boo
     return material.get("name") == GLASS and not material.get("beta") and by_day and (setting or "outdoor") == "outdoor"
 
 
+#: Wood in a room, under its lamps: a light tone, and a screen tone deeper out of their light (finish.lamp_shade
+#: steps it). With the street's wood (0.3) the lamps' shade made the chairs' backs and the desks' sides 50 %, the
+#: blackboard's own tone (r16, four evaluators: "the chairs' backs, the legs, the desks' sides and the blackboard
+#: all one 50 % dot: no telling the materials apart"; "wood 20–30 %, the blackboard 50–60 %").
+WOOD = "木"
+WOOD_INDOOR = (0.1, 0.3)
+
+
 def seen(material: dict, setting: str | None, time_of_day: str | None) -> dict:
-    """A material's tones as they show in this light: glass by day by the side it is seen from; the rest as the
-    library has them."""
+    """A material's tones as they show in this light: glass by day by the side it is seen from; wood in a room
+    lighter (WOOD_INDOOR); the rest as the library has them."""
+    if material.get("name") == WOOD and not material.get("beta") and setting == "indoor":
+        return {**material, "tone": WOOD_INDOOR[0], "shadowTone": WOOD_INDOOR[1]}
     if material.get("name") != GLASS or material.get("beta") or time_of_day in NO_DAYLIGHT:
         return material
     tones = GLASS_BY_DAY.get(setting or "outdoor")

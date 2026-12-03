@@ -265,3 +265,13 @@ def test_a_wall_or_a_hidden_glass_wall_keeps_feet_on_its_own_side():
     assert not _walled(eye, Vector((6.0, 0.0, 0.0)), 0.0, None)
     place = Place([o for o in coll.all_objects if o.type == "MESH"])
     assert place.walled_off(eye, Vector((6.0, 0.5, 0.0))) and not place.walled_off(eye, Vector((3.2, 0.5, 0.0)))
+
+
+def test_a_plants_pot_is_the_small_thing_under_its_foot():
+    from name_blockout.people import pot_under
+
+    plant = ((2.8, -4.2, 0.45), (3.7, -3.3, 1.4))
+    assert pot_under((3.0, -4.0, 0.0), (3.5, -3.5, 0.45), *plant)  # the pot it stands in
+    assert not pot_under((1.0, -6.0, 0.0), (5.0, -2.0, 0.45), *plant)  # a low table far wider than it
+    assert not pot_under((3.0, -4.0, 0.0), (3.5, -3.5, 0.1), *plant)  # a mat on the floor, well under its foot
+    assert not pot_under((5.0, -4.0, 0.0), (5.4, -3.6, 0.45), *plant)  # another pot beside it
