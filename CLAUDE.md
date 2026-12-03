@@ -2,6 +2,15 @@
 
 ネームの指示から、Blender で漫画の背景（線・トーン・ベタ）を作る道具です。流れは [docs/phases.md](docs/phases.md)。
 
+## まず読む: 要求定義書
+
+- [docs/requirements.md](docs/requirements.md) — この道具の目的（「目的は、このツールの完成」）、上位要求（NBG）・制約（NBC）・進め方（NBW）・下位要求（NB）と要求仕様、合格の段階ゲート、置き換わった決定
+
+name-blockout は name-studio のサブモジュールですが、要求はこの文書だけで完結します（2026-12-03 作者「namestudio とは切り離してください」）。name-studio とつながるのは指示書と結果の約束（NB13）だけです。
+
+要求を変える・足すときは、先に要求定義書を直し、同じ PR に入れます（`pytest tests/test_requirements_doc.py` が書式を確かめます）。
+作者の絵への直しの言葉は、これまでどおり `criteria.py` か `基準.md` へ。道具の要求にかかわるなら要求定義書にも。
+
 ## 単位と向き
 
 - 長さは m、角度は度、紙面は mm（左上が原点、右が x、下が y）。
