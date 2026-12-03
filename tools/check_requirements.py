@@ -21,7 +21,7 @@ import re
 import sys
 from pathlib import Path
 
-ID = r"(?:NBG|NBC|NBW|NB)\d+"
+ID = r"(?:NBG|NBC|NBW|NBN|NB)\d+"
 UPPER = "NBG"
 HEADING = re.compile(rf"^###\s+({ID})\s+\S")
 FIELD = re.compile(r"^- \*\*(.+?)\*\*:\s*(.*)$")
