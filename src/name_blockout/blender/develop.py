@@ -61,6 +61,8 @@ from ..groundmarks import spots as mark_spots
 from ..leafmarks import draw as draw_tufts
 from ..leafmarks import tufts as leaf_tufts
 from ..lines import (
+    FADE_POWER,
+    FADE_POWER_INDOOR,
     FOREGROUND_MIN_INDOOR_M,
     FOREGROUND_MIN_M,
     W_MIN_MM,
@@ -1116,7 +1118,10 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
         natural=natural,
         weight=touch["lineWeight"],
         least=FOREGROUND_MIN_INDOOR_M if light.get("setting") == "indoor" else FOREGROUND_MIN_M,
+        fade_power=FADE_POWER_INDOOR if light.get("setting") == "indoor" else FADE_POWER,
     )
+    # (The plants at the picture's size: no texture stroke of another thing is drawn over them.)
+    natural_px = natural[::by, ::by][:h, :w].copy()
     del natural
     # Where the lines thin out with distance the tones take over: a standing thing there (not the ground or a
     # roof's top, not the backdrop) is given at least a light tone, so its shape reads without a line round it.
@@ -1481,7 +1486,7 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
     reach = max(2, round(line_px(dpi) * 1.2))
     if "線画" in files:
         # The lines Freestyle drew through a nearer surface out (their colour is their distance), then all black.
-        hidden = hidden_strokes(lines, distance, _ray_cosines(scene, w, h), seen_px)
+        hidden = hidden_strokes(lines, distance, _ray_cosines(scene, w, h), seen_px, natural_px)
         line_info["hiddenShare"] = round(float(hidden.mean()), 5)
         lines[hidden, 3] = 0.0
         lines[..., :3] = 0.0

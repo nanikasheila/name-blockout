@@ -43,7 +43,7 @@ from .far import FAR_M, NEAR_M
 #: The thickest line (the deepest boundary) and the thinnest (a pen's finest), in mm on the page. A boundary whose
 #: depth asks for less than W_DROP_MM gets no line (it is told by the tones on its two sides); from there up to
 #: W_MIN_MM it gets the finest. Every line is black.
-W_MAX_MM = 0.5
+W_MAX_MM = 0.6
 W_MIN_MM = 0.15
 W_DROP_MM = 0.1
 #: The finest line a print keeps whole once the picture is black and white: 2 pixels at 300 dpi (0.17 mm). A
@@ -95,6 +95,11 @@ DEEPEST_PERCENTILE = 95.0
 #: finest line from 2.2 foregrounds on.)
 FADE_FROM = 1.0
 FADE_POWER = 3.0
+#: …and indoors by the square (r15: "the middle and far bands null, every line near: the desks 5–6 m off as thick
+#: as the chair's inner lines", "the outline and the joints 0.17–0.25 mm, ratio 1.1" in rooms 2–8 m deep: with the
+#: cube a thing twice the foreground off was already the finest. A room's depth is a few foregrounds; by the square
+#: a thing there gets half the line of one in front: 0.4–0.5 mm near, 0.2–0.25 mm in the middle).
+FADE_POWER_INDOOR = 2.0
 #: Where one surface stands before another by more than this share of its distance, it is a thing's outline (not a
 #: curved surface's own turn): it counts at least as a fold in the foreground, up to OUTLINE_REACH foregrounds off
 #: (as far as a floor's joints are drawn: an outline matters more than a joint), then less with distance. So does
@@ -122,8 +127,8 @@ FOLD_MM = 0.22
 FOLD_DEPTH = (FOLD_MM / W_MAX_MM) ** (1.0 / GAMMA)
 #: A thing's outline in the foreground, however shallow (a desk before the floor it stands on): a pen size over a
 #: fold's (r4: "the outlines and a floor's joints all 2 px: 63–91 % of the lines' pixels 0.17–0.25 mm"; the outline
-#: 0.3–0.4 mm, a fold 0.15–0.2 mm).
-OUTLINE_MM = 0.3
+#: 0.3–0.4 mm, a fold 0.15–0.2 mm. r15: "the outline at least 3 × a joint's": a joint prints 0.17 mm).
+OUTLINE_MM = 0.35
 OUTLINE_DEPTH = (OUTLINE_MM / W_MAX_MM) ** (1.0 / GAMMA)
 #: A boundary pixel with fewer than this many boundary pixels in the 5 × 5 round it is a speck (a face smaller
 #: than a pixel), not a line.
@@ -163,11 +168,11 @@ def scales(z: np.ndarray, thing: np.ndarray, gap: np.ndarray, least: float = FOR
     return (float(min(D_REF_MAX, max(least, near))), float(min(D_REF_MAX, max(D_REF_MIN, deepest))))
 
 
-def line_fade(z: np.ndarray, thing: np.ndarray, d_ref: float) -> np.ndarray:
+def line_fade(z: np.ndarray, thing: np.ndarray, d_ref: float, power: float = FADE_POWER) -> np.ndarray:
     """How much a boundary's depth counts at each pixel's distance: 1 up to FADE_FROM foregrounds off, then less by
-    the distance's FADE_POWER (0 on the sky)."""
+    the distance's `power` (FADE_POWER; indoors FADE_POWER_INDOOR) (0 on the sky)."""
     near = np.minimum(1.0, FADE_FROM * d_ref / np.maximum(z, 1e-3))
-    return np.where(thing, near**FADE_POWER, 0.0).astype(np.float32)
+    return np.where(thing, near**power, 0.0).astype(np.float32)
 
 
 def tone_floor(z: np.ndarray, standing: np.ndarray, d_ref: float) -> np.ndarray:
@@ -237,6 +242,7 @@ def boundary_depths(
     natural: np.ndarray | None = None,
     least: float = FOREGROUND_MIN_M,
     joints: dict | None = None,
+    fade_power: float = FADE_POWER,
 ) -> tuple[np.ndarray, float, float]:
     """How deep the boundary at each pixel is (0: none … 1: the deepest), marked on the boundary's near side; the
     foreground distance (`d_ref`) and the deepest boundaries' distance (`deepest`) used.
@@ -276,7 +282,7 @@ def boundary_depths(
         horizon = thing & ground & (z > TONE_FROM * d_ref)
         gap = np.where(horizon, solid, gap)
         apart = np.where(horizon, np.minimum(apart, solid), apart)
-    depth = np.minimum(1.0, gap * deepest) * line_fade(z, thing, d_ref)
+    depth = np.minimum(1.0, gap * deepest) * line_fade(z, thing, d_ref, fade_power)
     # A thing's outline, however shallow: at least the finest line, up to OUTLINE_REACH foregrounds off.
     outline = thing & (apart * np.maximum(z, 1e-3) > OUTLINE_GAP)
     if soft is not None:
@@ -442,13 +448,15 @@ def boundary_lines(
     natural: np.ndarray | None = None,
     weight: float = 1.0,
     least: float = FOREGROUND_MIN_M,
+    fade_power: float = FADE_POWER,
 ) -> tuple[np.ndarray, dict]:
     """The lines' ink (0–1) at the picture's size, from passes drawn `by` times as large; and what was measured
     (the foreground distance, the deepest boundaries' distance, the share of the picture inked and the lines'
     widths, by band). `flat`: surfaces that get no lines of their own (the far band's layers: flat tones);
     `ground`: the ground's surfaces (no line where they end against the sky far off); `natural`: natural things
     (trees, bushes: no outline of their own beyond the near band); `least`: the nearest the foreground is counted
-    (FOREGROUND_MIN_M outdoors, FOREGROUND_MIN_INDOOR_M in a room)."""
+    (FOREGROUND_MIN_M outdoors, FOREGROUND_MIN_INDOOR_M in a room); `fade_power`: how lines thin beyond the
+    foreground (FADE_POWER outdoors, FADE_POWER_INDOOR in a room)."""
     lined = thing if flat is None else thing & ~flat
     if d_ref is None or deepest is None:
         # The picture's scales from the things that are lined (a backdrop's skyline is not its foreground).
@@ -456,7 +464,7 @@ def boundary_lines(
         d_ref = found[0] if d_ref is None else d_ref
         deepest = found[1] if deepest is None else deepest
     joints: dict = {}
-    depth, d_ref, deepest = boundary_depths(z, thing, normal, soft, d_ref, deepest, ground, natural, least, joints)
+    depth, d_ref, deepest = boundary_depths(z, thing, normal, soft, d_ref, deepest, ground, natural, least, joints, fade_power)
     if flat is not None:
         depth[flat] = 0.0
     depth[z > no_line_m(d_ref)] = 0.0
@@ -531,6 +539,11 @@ DIST_CODES = np.log1p(DIST_KNOTS_M) / math.log1p(DIST_CODE_M)
 #: a lot's joint 26 m off comes out up to 20 % farther (8-bit steps add 4 %).
 HIDDEN_SHARE = 0.25
 HIDDEN_M = 0.3
+#: …but over a plant left out of the texture lines' pass (it has no lines of its own: every stroke over it is
+#: another thing's) by only this share and these metres (r15: a window's frame 1 m behind a houseplant 4.5 m off
+#: was drawn across its leaves, within the wide margin).
+HIDDEN_TIGHT_SHARE = 0.06
+HIDDEN_TIGHT_M = 0.08
 
 
 def distance_of(code: np.ndarray) -> np.ndarray:
@@ -538,10 +551,11 @@ def distance_of(code: np.ndarray) -> np.ndarray:
     return np.interp(code, DIST_CODES, DIST_KNOTS_M)
 
 
-def hidden_strokes(rgba: np.ndarray, z: np.ndarray, cos: np.ndarray, seen: np.ndarray) -> np.ndarray:
+def hidden_strokes(rgba: np.ndarray, z: np.ndarray, cos: np.ndarray, seen: np.ndarray, tight: np.ndarray | None = None) -> np.ndarray:
     """Where a texture line (`rgba` as stored: sRGB, its colour its distance's code) lies behind the surface it is
     drawn over: `z` each pixel's surface depth (m along the view), `cos` each pixel's ray's cosine to the view
-    (distance × cos = depth), `seen` where there is a surface (elsewhere nothing is in front)."""
+    (distance × cos = depth), `seen` where there is a surface (elsewhere nothing is in front); `tight`: where the
+    surface is one with no strokes of its own (a plant left out of the pass): there by HIDDEN_TIGHT_*."""
     c = np.clip(rgba[..., 0].astype(np.float64), 0.0, 1.0)
     code = np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
     depth = distance_of(code) * cos
@@ -550,4 +564,13 @@ def hidden_strokes(rgba: np.ndarray, z: np.ndarray, cos: np.ndarray, seen: np.nd
     for dy in (-1, 0, 1):
         for dx in (-1, 0, 1):
             nearby = np.maximum(nearby, np.roll(np.roll(far, dy, axis=0), dx, axis=1))
-    return (rgba[..., 3] > 0.02) & (depth > nearby * (1.0 + HIDDEN_SHARE) + HIDDEN_M)
+    behind = depth > nearby * (1.0 + HIDDEN_SHARE) + HIDDEN_M
+    if tight is not None:
+        # (The nearest surface round the pixel, not the farthest: a stroke along a plant's edge is over the plant.)
+        own = np.where(seen & tight, z, np.inf).astype(np.float64)
+        close = own.copy()
+        for dy in (-1, 0, 1):
+            for dx in (-1, 0, 1):
+                close = np.minimum(close, np.roll(np.roll(own, dy, axis=0), dx, axis=1))
+        behind |= np.isfinite(close) & (depth > close * (1.0 + HIDDEN_TIGHT_SHARE) + HIDDEN_TIGHT_M)
+    return (rgba[..., 3] > 0.02) & behind

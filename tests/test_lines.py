@@ -97,16 +97,22 @@ def test_beyond_the_foreground_a_boundary_counts_less_and_tones_take_over():
     got = [float(depth[20, 10 + 40 * i]) for i in range(5)]
     # 1/distance, and beyond the foreground again by the distance's FADE_POWER: twice as far, a sixteenth as deep,
     # which is less than an outline counts (the finest line).
-    assert got[0] == 1.0 and 0.5 * 0.5**FADE_POWER < FINEST_DEPTH and abs(got[1] - FINEST_DEPTH) < 1e-4
+    assert got[0] == 1.0 and 0.5 * 0.5**FADE_POWER <= FINEST_DEPTH + 1e-9 and abs(got[1] - max(FINEST_DEPTH, OUTLINE_DEPTH * 0.25)) < 1e-4
     near, *_ = boundary_depths(z, thing, None, None, d_ref=8.0, deepest=5.0)
     assert abs(float(near[20, 50]) - 0.5 * 0.8**FADE_POWER) < 1e-3
     # Farther still it is its outline that counts: the finest line up to OUTLINE_REACH foregrounds, then less.
     assert abs(got[2] - FINEST_DEPTH) < 1e-4 and abs(got[4] - FINEST_DEPTH * OUTLINE_REACH * 5 / 80) < 1e-5
     mm = widths(depth, 1.0)
-    # 10 m, 20 m and 40 m: the finest (black, never a paler hair); 80 m: none. A little beyond the foreground (10 m
-    # with the foreground at 8 m): a thinner line.
+    # 10 m: its outline's hold (two foregrounds off: a quarter of OUTLINE_MM's depth); 20 m and 40 m: the finest
+    # (black, never a paler hair); 80 m: none. A little beyond the foreground (10 m with the foreground at 8 m): a
+    # thinner line.
     assert mm[20, 10] == W_MAX_MM and W_MIN_MM < widths(near, 1.0)[20, 50] < W_MAX_MM
-    assert mm[20, 50] == mm[20, 90] == mm[20, 130] == W_MIN_MM and W_MAX_MM * got[4] ** 0.5 < W_DROP_MM and mm[20, 170] == 0
+    assert (
+        mm[20, 50] == approx(max(W_MIN_MM, OUTLINE_MM / 2))
+        and mm[20, 90] == mm[20, 130] == W_MIN_MM
+        and W_MAX_MM * got[4] ** 0.5 < W_DROP_MM
+        and mm[20, 170] == 0
+    )
     # …and there the tone takes over: the far post is toned, the near one left as it is; the ground never.
     floor = tone_floor(z, thing, 5.0)
     assert floor[20, 20] == 0 and abs(floor[20, 180] - MID_TONE * (1 - TONE_FROM * 5 / 80)) < 1e-4 and floor[5, 180] == 0
@@ -372,6 +378,32 @@ def test_a_texture_line_behind_a_nearer_surface_is_hidden():
     hidden = hidden_strokes(rgba, z, np.ones((h, w)), np.ones((h, w), dtype=bool))
     assert hidden[:, 15].all() and not hidden[:, (5, 18, 20)].any() and hidden.sum() == h
     assert abs(float(distance_of(np.array([math.log1p(7.0) / math.log1p(DIST_CODE_M)]))[0]) - 7.0) < 0.1
+
+
+def test_a_window_frame_a_metre_behind_a_plant_is_not_drawn_over_its_leaves():
+    """A plant is left out of the texture lines' pass: a stroke over it is another thing's. A window's frame 1 m
+    behind a houseplant 4.5 m off lies within the wide margin (25 % and 0.3 m) but not the plant's (r15, 3807)."""
+    import math
+
+    from name_blockout.lines import DIST_CODE_M, hidden_strokes
+
+    def coded(d):
+        code = math.log1p(d) / math.log1p(DIST_CODE_M)
+        return 1.055 * code ** (1 / 2.4) - 0.055
+
+    h, w = 10, 30
+    z = np.full((h, w), 5.5, dtype=np.float32)
+    z[:, 10:20] = 4.5  # the plant's leaves before the window
+    plant = np.zeros((h, w), dtype=bool)
+    plant[:, 10:20] = True
+    rgba = np.zeros((h, w, 4), dtype=np.float32)
+    rgba[:, (5, 15), :3] = coded(5.5)  # the frame: beside the plant, and behind it
+    rgba[:, 25, :3] = coded(5.5)
+    rgba[:, (5, 15, 25), 3] = 1.0
+    cos, seen = np.ones((h, w)), np.ones((h, w), dtype=bool)
+    assert not hidden_strokes(rgba, z, cos, seen).any()  # the wide margin alone keeps it
+    hidden = hidden_strokes(rgba, z, cos, seen, plant)
+    assert hidden[:, 15].all() and not hidden[:, (5, 25)].any()
 
 
 def test_the_finest_line_is_two_pixels_at_print_resolution():
