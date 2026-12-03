@@ -170,6 +170,18 @@ def test_a_movable_thing_before_a_face_is_taken_out(tmp_path):
     found = make_room({}, {"place": [o for o in bpy.data.objects if o.type == "MESH"]}, shot)
     assert "pot_plant（1 個、顔の後ろ）" in found[0]["moved"], found
     assert "頭のまわり" in P.people_words([{"id": "r1", "moved": ["pot_plant（1 個、顔の後ろ）"]}])
+    # A low pot plant behind the body (under the head: r13, a big pot plant over a standing man's legs): taken out
+    # within PLANT_BEHIND_M of the feet, kept farther off.
+    for name, back in (("low_plant", 0.9), ("far_plant", 3.5)):
+        at = (1.5 + away[0] / n * back, 4.5 + away[1] / n * back)
+        mesh = bpy.data.meshes.new(name)
+        verts = [(at[0] + sx * 0.3, at[1] + sy * 0.3, 0.1 + sz * 0.9) for sx in (-1, 1) for sy in (-1, 1) for sz in (0, 1)]
+        mesh.from_pydata(verts, [], [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)])
+        bpy.context.scene.collection.objects.link(bpy.data.objects.new(name, mesh))
+    bpy.context.view_layer.update()
+    found = make_room({}, {"place": [o for o in bpy.data.objects if o.type == "MESH"]}, shot)
+    assert len(bpy.data.objects["low_plant"].data.vertices) == 0, found
+    assert len(bpy.data.objects["far_plant"].data.vertices) == 8, found
 
 
 @needs_blender

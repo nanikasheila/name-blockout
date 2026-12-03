@@ -215,15 +215,20 @@ def make_room(plan: dict, built: dict, shot: dict, named=()) -> list[dict]:
         # in four panels, none of them in the rough); the rest that stands before it is told.
         before: dict[str, list[dict]] = {}
         # (A figure with no feet, cut by the panel's edge: near the eye; what its head and body meet near it goes.)
-        rays = person.head_points() + (person.body_points() if feet_d is None and person.feet is None else [])
-        for q in rays:
+        # (A standing figure's body too: r13 "a plant stand and a big pot plant in the middle, over the standing
+        # man and the legs of the one in front", three panels of one room.)
+        heads = person.head_points()
+        rays = heads + person.body_points()
+        for n, q in enumerate(rays):
             hits = _hits(eye, Vector(cam.ray(q)).normalized(), 1)
             if not hits or floorlike(hits[0][1]):
                 continue
             obj, at = hits[0][1], hits[0][3]
             in_front = feet_d is not None and hits[0][0] < feet_d - P.IN_FRONT_M
             close = person.feet is None and hits[0][0] <= P.CUT_FIGURE_REACH_M
-            if not (in_front or close or plantlike(obj)):
+            # A plant where the head is, before or behind it; where the body is, before it or just behind.
+            plant = plantlike(obj) and (n < len(heads) or feet_d is None or hits[0][0] < feet_d + P.PLANT_BEHIND_M)
+            if not (in_front or close or plant):
                 continue
             if obj not in place:
                 continue

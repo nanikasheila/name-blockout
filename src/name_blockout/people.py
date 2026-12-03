@@ -59,6 +59,9 @@ HEAD_SHARE = 0.3
 HEAD_MOST = 0.35
 #: In front of a person: nearer than the feet by this (m).
 IN_FRONT_M = 0.6
+#: A plant this far (m) behind a standing figure's feet, seen where its body is, goes too (a pot plant at its back
+#: reads as part of it).
+PLANT_BEHIND_M = 1.5
 #: A head covered this much (share of its rays) by things in front is reported.
 COVERED_SHARE = 0.25
 #: Rays through a head, across × down; through a body.
