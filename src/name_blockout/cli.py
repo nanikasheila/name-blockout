@@ -264,6 +264,7 @@ def cmd_top(a) -> int:
             bscene.reset()
             meshes = [o for o in bscene.add_place(plan["place"]).all_objects if o.type == "MESH"]
             cut = bmeasure.indoor_cut(plan["camera"]["positionM"])
+            plan["cameraFloorM"] = bmeasure.floor_under(plan["camera"]["positionM"])
             outlines = bmeasure.footprints(meshes, cut["cutM"] if cut else None)
             if (plan.get("surroundings") or {}).get("kind") == "town":
                 # The town as it will be built: beyond what the place holds.

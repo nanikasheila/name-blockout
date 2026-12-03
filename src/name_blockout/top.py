@@ -189,6 +189,10 @@ def build_top(plan: dict, outlines: list[dict] | None = None, cut: dict | None =
         reach = min(reach, max(MIN_REACH, cut["roomReachM"] * BEYOND))
 
     ground_z = (plan.get("ground") or {}).get("z", 0.0)
+    # The floor the camera stands over (blender/measure.floor_under), when the place has one: its eye's height and
+    # where its view meets the ground are from there (a lower drive under a garden's level).
+    if plan.get("cameraFloorM") is not None and plan["cameraFloorM"] < pos[2]:
+        ground_z = float(plan["cameraFloorM"])
     seen_ground = []
     border = (
         [(w * i / BORDER_STEPS, 0.0) for i in range(BORDER_STEPS)]

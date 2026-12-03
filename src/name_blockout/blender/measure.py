@@ -212,6 +212,16 @@ FLOOR_SPOTS = ((0.5, 4), (1.2, 8))
 FLOOR_STEP = 0.05
 
 
+def floor_under(position) -> float | None:
+    """The z of what the camera stands over (the first surface straight under it): the height of its eye is from
+    there, not from the place's ground (r11: an eye 1.5 m over a lower drive was said to be "0.1 m" over the
+    garden's level)."""
+    scene = bpy.context.scene
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    found, where, *_ = scene.ray_cast(depsgraph, Vector(position), Vector((0.0, 0.0, -1.0)), distance=200.0)
+    return round(float(where.z), 3) if found else None
+
+
 def indoor_cut(position) -> dict | None:
     """Where to cut a floor plan for a camera that stands indoors: None when it stands in the open. Indoors is
     a floor below, something overhead and walls on at least three of four sides (a tree's crown or a carport over

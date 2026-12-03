@@ -120,6 +120,18 @@ class Place:
         under = [z for z, _ in self.floors(at.x, at.y, 0.0, 12) if z <= inside.z - L.ROOM_UNDER_M]
         return (inside.z, max(under)) if under else None
 
+    def ledge(self, at: Vector) -> bool:
+        """Whether a floor (the ground, a floor as wide as a room's) round the eye, within LEDGE_REACH_M, has its top less
+        than LEDGE_UNDER_M under it (not the floor it stands on: one LEDGE_UNDER_M or more under it)."""
+        for k in range(8):
+            a = k * math.pi / 4
+            origin = Vector((at.x + L.LEDGE_REACH_M * math.cos(a), at.y + L.LEDGE_REACH_M * math.sin(a), at.z))
+            loc, normal, index, _d = self.tree.ray_cast(origin, DOWN, L.LEDGE_UNDER_M)
+            # (The ground or a floor, not a thing's top: a counter beside the eye is no step.)
+            if loc is not None and abs(normal.z) >= L.STAND_NZ and index is not None and self.floorlike[self.owner[index]]:
+                return True
+        return False
+
     def clear(self, at: Vector) -> bool:
         """Nothing within reach of the eye round it."""
         for k in range(8):
@@ -203,7 +215,7 @@ def _score(place: Place, at: Vector, rays, feet=()) -> tuple[float, dict]:
     return score + extra, {**parts, **feet_parts}
 
 
-def locate(shot: dict, meshes, areas: list[dict] | None = None) -> tuple[L.Spot, float, float, bool] | None:
+def locate(shot: dict, meshes, areas: list[dict] | None = None, named=()) -> tuple[L.Spot, float, float, bool] | None:
     """The best spot for a shot's camera in a place: (spot, the floor's z, the eye's height, height assumed); within
     the named area the shot gives (camera.spot), when it gives one the place has."""
     place = Place(meshes)
@@ -216,7 +228,7 @@ def locate(shot: dict, meshes, areas: list[dict] | None = None) -> tuple[L.Spot,
     coarse = [(axes, L.picture_rays(cam, *L.COARSE_RAYS)) for axes, cam in cams]
     fine = {tuple(axes): L.picture_rays(cam, *L.FINE_RAYS) for axes, cam in cams}
     held = {tuple(axes): cam for axes, cam in cams}
-    subjects = subjects_of(shot, meshes)
+    subjects = subjects_of(shot, meshes, named)
 
     def scored(at, axes, rays):
         s, parts = _score(place, at, rays, feet[axes])
@@ -244,7 +256,7 @@ def locate(shot: dict, meshes, areas: list[dict] | None = None) -> tuple[L.Spot,
     for xy in spots:
         for fz in standing(floors_at[xy]):
             at = Vector((xy[0], xy[1], fz + height))
-            if not place.clear(at):
+            if not place.clear(at) or (height >= L.LEDGE_UNDER_M and place.ledge(at)):
                 continue
             for axes, rays in coarse:
                 s, _ = scored(at, tuple(axes), rays)
@@ -262,7 +274,7 @@ def locate(shot: dict, meshes, areas: list[dict] | None = None) -> tuple[L.Spot,
                 continue
             for fz in standing(place.floors(q[0], q[1], height)):
                 at = Vector((q[0], q[1], fz + height))
-                if not place.clear(at):
+                if not place.clear(at) or (height >= L.LEDGE_UNDER_M and place.ledge(at)):
                     continue
                 s, parts = scored(at, axes, fine[axes])
                 if winner is None or s > winner[0].score:
@@ -279,11 +291,19 @@ def spot_trouble(place: Place, at: Vector, rays, areas: list[dict]) -> list[str]
         why.append(L.ABOVE_CEILING)
     if not place.clear(at):
         why.append(L.IN_WALL)
+    elif place.ledge(at) and not _low_eye(place, at):
+        why.append(L.LEDGE)
     if areas and not any(L.inside(a["boxM"], (at.x, at.y)) for a in areas):
         _, parts = _score(place, at, rays)
         if parts["close"] > L.THROUGH_WALL_CLOSE:
             why.append(L.THROUGH_WALL)
     return why
+
+
+def _low_eye(place: Place, at: Vector) -> bool:
+    """An eye asked low over its own floor (under LEDGE_UNDER_M: a worm's eye), which a ledge does not trouble."""
+    under = [z for z, _ in place.floors(at.x, at.y, 0.0, 12) if z <= at.z]
+    return bool(under) and at.z - max(under) < L.LEDGE_UNDER_M
 
 
 def repair_spot(shot: dict, place: Place, areas: list[dict]) -> tuple[L.Spot, list[str]] | None:
@@ -423,7 +443,7 @@ def stage_things(data: dict, shot: dict, asset, meshes, place: Place) -> tuple[d
 WHOLE_SHARE = 0.6
 
 
-def subjects_of(shot: dict, meshes) -> list[dict]:
+def subjects_of(shot: dict, meshes, named=()) -> list[dict]:
     """What the picture is of, for choosing the spot: {"at": a world point, "half": how far it reaches across and up
     from it (m), "target": where on the picture the rough puts it or None, "tall": how tall the rough draws it (px)
     or None, "weight"}. The shot's things set down on the top view (positionM), at the middle of their height, where
@@ -446,6 +466,25 @@ def subjects_of(shot: dict, meshes) -> list[dict]:
             # (A range the whole picture: no rough of it, put at the place's note (stage_things): neither where nor
             # how tall. r9: a van "as tall as the picture" drew the spot 3 m off it, the house 0 % of the picture.)
         out.append({"at": (p[0], p[1], p[2] + h / 2), "half": (w / 2, h / 2), "target": target, "tall": tall, "weight": 1.0})
+    # The things the words name that the place's model holds (its screen, its stairs: locate.place_kind), the largest
+    # of each kind: in the picture (r11: the director on the living room's screen, a van and its stairs, out of the
+    # picture). A screen the words call in (checks.CALL_WORDS, no 画面 said) weighs less: a hint.
+    for kind, word in named:
+        held = [o for o in meshes if o.type == "MESH" and not o.hide_render and L.place_kind(o.name) == kind]
+        if not held:
+            continue
+        o = max(held, key=lambda o: _extent(o)[2])
+        lo, hi, _ = _extent(o)
+        w, d, h = (hi[i] - lo[i] for i in range(3))
+        out.append(
+            {
+                "at": ((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2),
+                "half": (max(w, d) / 2, h / 2),
+                "target": None,
+                "tall": None,
+                "weight": 0.5 if kind == "tv" and word == "画面" else 1.0,
+            }
+        )
     # Outside, the place itself too, beside the things set down at it (r9: a van parked on the drive, and a spot
     # 2.9 m off it that showed the van and none of the house: the place 0 % of the picture).
     if (shot.get("camera") or {}).get("spot") == L.OUTSIDE:
@@ -453,6 +492,15 @@ def subjects_of(shot: dict, meshes) -> list[dict]:
         half_up = max(0.5, (top - (middle[2] - (top - middle[2]))) / 2)
         out.append({"at": middle, "half": (min(reach, 15.0) / 2, half_up), "target": None, "tall": None, "weight": 0.6})
     return out
+
+
+def _extent(o) -> tuple[list[float], list[float], float]:
+    """An object's box in the world (low corner, high corner) and its volume's size (the largest side's area)."""
+    pts = [o.matrix_world @ Vector(c) for c in o.bound_box]
+    lo = [min(p[i] for p in pts) for i in range(3)]
+    hi = [max(p[i] for p in pts) for i in range(3)]
+    sides = sorted(hi[i] - lo[i] for i in range(3))
+    return lo, hi, sides[2] * sides[1]
 
 
 def subject_score(cam, place: Place, at: Vector, subjects) -> tuple[float, dict]:
@@ -478,6 +526,25 @@ def subject_score(cam, place: Place, at: Vector, subjects) -> tuple[float, dict]
         if sub.get("target") is not None:
             score -= SUBJECT_OFF * weight * math.dist(q, sub["target"]) / cam.longer
         across, up = sub["half"]
+        # Its sides and its top and foot in the picture: a subject cut by the frame (r11: a van's back half out of
+        # the picture's left edge) is only partly in it.
+        way0 = Vector(p) - at
+        side0 = way0.cross(UP)
+        side0 = side0.normalized() if side0.length > 1e-6 else Vector((1.0, 0.0, 0.0))
+        rim = [Vector(p) + side0 * across * k for k in (-1, 1)] + [Vector(p) + UP * up * k for k in (-1, 1)]
+        outside = 0
+        for point in rim:
+            r = held.project(tuple(point))
+            outside += r is None or not (0.0 <= r[0] <= w and 0.0 <= r[1] <= h)
+        score -= SUBJECT_CUT * weight * outside / len(rim)
+        if not sub.get("tall"):
+            # No size from the rough: at least SUBJECT_LEAST of the picture's height (r11: a van the words name 46 m
+            # off, 7 % of the picture's height).
+            top, foot = held.project((p[0], p[1], p[2] + up)), held.project((p[0], p[1], p[2] - up))
+            if top is not None and foot is not None:
+                tall = abs(foot[1] - top[1])
+                if tall < SUBJECT_LEAST * h:
+                    score -= SUBJECT_SIZE * weight * min(math.log(SUBJECT_LEAST * h / max(tall, 1.0)), 2.0)
         if sub.get("tall"):
             top, foot = held.project((p[0], p[1], p[2] + up)), held.project((p[0], p[1], p[2] - up))
             if top is not None and foot is not None and abs(foot[1] - top[1]) > 1.0:
@@ -510,6 +577,10 @@ SUBJECT_REACH_M = 2.5
 SUBJECT_OFF = 2.0
 #: …and drawn a different size from the rough's (× the log of the ratio, at most twice that).
 SUBJECT_SIZE = 1.0
+#: A subject's sides cut by the frame (all four out: this much).
+SUBJECT_CUT = 1.5
+#: A subject the rough gives no size: at least this share of the picture's height.
+SUBJECT_LEAST = 0.15
 
 
 #: The second vanishing point's axis for the first's (90° left of it, as camera.py turns the world).
@@ -609,7 +680,9 @@ def _fill(data: dict, shot: dict, asset, meshes, place: dict, cam_cfg: dict, loo
         if not look.get("setting"):
             _settle_setting(out, where, Vector(out["camera"]["positionM"]), L.areas_of(asset))
         return out, ({"spot": None, "words": said} if said else None)
-    found = locate(shot, meshes, L.areas_of(asset))
+    from ..checks import named_things
+
+    found = locate(shot, meshes, L.areas_of(asset), named_things(data, shot))
     if found is None:
         return shot, None
     spot, floor_z, height, height_assumed = found

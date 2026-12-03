@@ -233,7 +233,8 @@ def test_the_figures_say_the_eye_height():
     import json
     from pathlib import Path
 
-    from name_blockout.locate import figure_eye, figure_heights
+    from name_blockout.locate import STAND_LEAST_M, figure_eye, figure_heights
+    from name_blockout.people import PERSON_M
 
     data = json.loads((Path(__file__).parent.parent / "examples" / "two-point" / "指示.json").read_text(encoding="utf-8"))
     shot = data["shots"][0]
@@ -242,22 +243,22 @@ def test_the_figures_say_the_eye_height():
     assert name == "人" and 0.5 < h < 4.0
     # A person comes out as tall as the eye is high over the floor: the eye at the height that makes them 1.6 m
     # (too tall, or too small with no word seating them: they stand); none when they are a standing person's size.
-    for eye in (1.5 * 1.6 / h * 1.5, 1.5 * 1.6 / h * 0.5, 1.5 * 1.6 / h * 0.7):
+    for eye in (1.5 * 1.6 / h * 2.0, 1.5 * 1.6 / h * 1.5, 1.5 * 1.6 / h * 0.5, 1.5 * 1.6 / h * 0.7):
         shot["camera"]["positionM"][2] = eye
         got = figure_heights(shot, 0.0)[0][1]
         fixed = figure_eye(shot, 0.0)
-        if 1.3 <= got <= 2.1:
+        if STAND_LEAST_M <= got <= PERSON_M[1]:
             assert fixed is None
         else:
             assert fixed is not None and abs(fixed[0] - eye * 1.6 / got) < 1e-6 and "立った人" in fixed[1]
-    # The words seat them: a person 1.1 m tall is a sitting one; under 0.9 m the eye goes to a sitting one's 1.2 m.
+    # The words seat them: a person 1.1 m tall is a sitting one; under PERSON_M's least the eye goes to a sitting one's 1.2 m.
     shot.setdefault("intent", {})["brief"] = "ソファに座って話す"
     shot["camera"]["positionM"][2] = 1.5 * 1.1 / h
     assert figure_eye(shot, 0.0) is None
-    shot["camera"]["positionM"][2] = 1.5 * 0.7 / h
+    shot["camera"]["positionM"][2] = 1.5 * 0.5 / h
     got = figure_heights(shot, 0.0)[0][1]
     fixed = figure_eye(shot, 0.0)
-    assert fixed is not None and abs(fixed[0] - 1.5 * 0.7 / h * 1.2 / got) < 1e-6 and "座った人" in fixed[1]
+    assert fixed is not None and abs(fixed[0] - 1.5 * 0.5 / h * 1.2 / got) < 1e-6 and "座った人" in fixed[1]
     # A figure sitting or cut by the frame says nothing; nor does one whose feet are hidden (twice a person's size).
     shot["figures"][0]["pose"] = "sit"
     assert figure_heights(shot, 0.0) == [] or all(n != "人" for n, _ in figure_heights(shot, 0.0))
@@ -385,3 +386,45 @@ def test_a_subject_is_shown_as_tall_as_the_rough_draws_it_and_not_behind_a_wall(
     }
     first = subjects_of(whole, [o for o in bpy.data.objects if o.type == "MESH"])[0]
     assert first["target"] is None and first["tall"] is None
+
+
+@needs_blender
+def test_an_eye_at_the_foot_of_a_step_as_high_as_itself_is_a_ledge():
+    """r11: an eye 1.5 m over the lower drive was 0.1 m over the garden's top 0.5 m off: no one draws from there."""
+    import bmesh
+    import bpy
+    from mathutils import Matrix, Vector
+
+    from name_blockout.blender.locate import Place
+
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    meshes = []
+    for name, z, x0, x1 in (("drive", -1.4, -20.0, 20.0), ("garden", 0.0, 0.5, 20.0)):
+        bm = bmesh.new()
+        bmesh.ops.create_grid(
+            bm,
+            x_segments=1,
+            y_segments=1,
+            size=0.5,
+            matrix=Matrix.Translation(((x0 + x1) / 2, 0.0, z)) @ Matrix.Diagonal((x1 - x0, 40.0, 1.0, 1.0)),
+        )
+        mesh = bpy.data.meshes.new(name)
+        bm.to_mesh(mesh)
+        o = bpy.data.objects.new(name, mesh)
+        bpy.context.scene.collection.objects.link(o)
+        meshes.append(o)
+    place = Place(meshes)
+    assert place.ledge(Vector((0.0, 0.0, 0.1)))  # on the drive, by the garden's edge
+    assert not place.ledge(Vector((-5.0, 0.0, 0.1)))  # on the drive, away from it
+    assert not place.ledge(Vector((5.0, 0.0, 1.5)))  # on the garden
+
+
+def test_a_place_objects_english_name_says_its_kind():
+    from name_blockout.checks import named_things
+    from name_blockout.locate import place_kind
+
+    assert place_kind("screen2_on") == "tv" and place_kind("site2_stairs") == "stairs" and place_kind("glass_openable") is None
+    assert place_kind("テレビ台") == "tv"
+    shot = {"intent": {"scene": {"title": "局長の連絡"}, "dialogue": []}}
+    assert ("tv", "画面") in named_things({}, shot)
+    assert ("tv", "画面") not in named_things({}, {"intent": {"dialogue": ["叔母「こんにちは」"]}})

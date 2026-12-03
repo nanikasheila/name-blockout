@@ -110,6 +110,10 @@ VEHICLE_KINDS = ("van", "truck", "bus", "car")
 #: Words that put someone in or at a vehicle without naming it: the work's own vehicle (its brief), else a car.
 IN_VEHICLE_WORDS = ("車中", "車内", "運転席", "助手席", "後部座席")
 RIDE_WORDS = ("乗っ", "乗る", "乗り", "乗れ", "乗せ", "車中", "車内", "運転", "発車", "出発", "発進")
+#: Words that bring someone in from elsewhere over a screen (a call, a broadcast): the place's screen (tv), when its
+#: words name no other (r11: the director talking from a screen on the living room's wall, out of two panels: the
+#: scene's 「局長の連絡」 named no screen).
+CALL_WORDS = ("連絡", "通信", "通話", "中継", "テレビ電話", "ビデオ通話", "映っ", "映る", "映し")
 
 
 def _kinds_in(text: str) -> dict[str, str]:
@@ -144,6 +148,8 @@ def named_things(data: dict, shot: dict) -> list[tuple[str, str]]:
         kind = next((k for k in VEHICLE_KINDS if k in brief), "car")
         found.pop("car", None)
         found[kind] = brief.get(kind, KINDS[kind][0])
+    if "tv" not in found and any(w in words for w in CALL_WORDS):
+        found["tv"] = "画面"
     held = {kind_of(o) for o in shot.get("objects") or []} | set(shot.get("unseen") or [])
     return [(k, w) for k, w in found.items() if k not in held]
 

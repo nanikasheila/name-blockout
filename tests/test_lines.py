@@ -7,7 +7,7 @@ from pytest import approx
 from name_blockout.lines import (
     FADE_FROM,
     FADE_POWER,
-    FOLD_DEPTH,
+    FINEST_DEPTH,
     FOREGROUND_MIN_M,
     MID_TONE,
     OUTLINE_DEPTH,
@@ -52,7 +52,7 @@ def test_a_deeper_boundary_gets_a_thicker_line():
     # …and the farther box (3 foregrounds off) counts less again by its distance, squared; but as a thing's outline
     # it is never less than a fold there.
     faded = (1 / 12 - 1 / 20) * 4 * (FADE_FROM * 4 / 12) ** FADE_POWER
-    assert faded < FOLD_DEPTH and abs(near - (1 / 4 - 1 / 20) * 4) < 1e-3 and abs(mid - FOLD_DEPTH) < 1e-4
+    assert faded < FINEST_DEPTH and abs(near - (1 / 4 - 1 / 20) * 4) < 1e-3 and abs(mid - FINEST_DEPTH) < 1e-4
     assert depth[20, 9] == 0 and depth[20, 25] == 0  # the far side of the boundary, and inside the box
     w = widths(depth, 600 / 25.4)
     # The near box's outline is several times as thick as the farther one's (the pen's finest).
@@ -97,11 +97,11 @@ def test_beyond_the_foreground_a_boundary_counts_less_and_tones_take_over():
     got = [float(depth[20, 10 + 40 * i]) for i in range(5)]
     # 1/distance, and beyond the foreground again by the distance's FADE_POWER: twice as far, a sixteenth as deep,
     # which is less than an outline counts (the finest line).
-    assert got[0] == 1.0 and 0.5 * 0.5**FADE_POWER < FOLD_DEPTH and abs(got[1] - FOLD_DEPTH) < 1e-4
+    assert got[0] == 1.0 and 0.5 * 0.5**FADE_POWER < FINEST_DEPTH and abs(got[1] - FINEST_DEPTH) < 1e-4
     near, *_ = boundary_depths(z, thing, None, None, d_ref=8.0, deepest=5.0)
     assert abs(float(near[20, 50]) - 0.5 * 0.8**FADE_POWER) < 1e-3
     # Farther still it is its outline that counts: the finest line up to OUTLINE_REACH foregrounds, then less.
-    assert abs(got[2] - FOLD_DEPTH) < 1e-4 and abs(got[4] - FOLD_DEPTH * OUTLINE_REACH * 5 / 80) < 1e-5
+    assert abs(got[2] - FINEST_DEPTH) < 1e-4 and abs(got[4] - FINEST_DEPTH * OUTLINE_REACH * 5 / 80) < 1e-5
     mm = widths(depth, 1.0)
     # 10 m, 20 m and 40 m: the finest (black, never a paler hair); 80 m: none. A little beyond the foreground (10 m
     # with the foreground at 8 m): a thinner line.
@@ -123,11 +123,11 @@ def test_a_small_thing_s_outline_is_closed_however_shallow():
     depth, *_ = boundary_depths(z, thing, None, None, d_ref=35.0, deepest=100.0)
     rim = [depth[20, 30], depth[39, 30], depth[30, 20], depth[30, 39]]
     held = OUTLINE_DEPTH * (35.0 / 39.0) ** 2
-    assert all(abs(d - held) < 1e-4 for d in rim) and held > FOLD_DEPTH
+    assert all(abs(d - held) < 1e-4 for d in rim) and held > FINEST_DEPTH
     assert all(abs(v - OUTLINE_MM * 35.0 / 39.0) < 1e-3 for v in (widths(depth, 1.0)[20, 30], widths(depth, 1.0)[30, 39]))
     # A surface turning away a little (under 1 % of its distance from pixel to pixel) is no outline.
     z[20:40, 20:40] = 39.8
-    assert boundary_depths(z, thing, None, None, d_ref=35.0, deepest=100.0)[0].max() < FOLD_DEPTH / 2
+    assert boundary_depths(z, thing, None, None, d_ref=35.0, deepest=100.0)[0].max() < FINEST_DEPTH / 2
 
 
 def test_a_bush_on_the_ground_has_its_outline_though_nothing_is_behind_it():
@@ -153,7 +153,7 @@ def test_a_bush_on_the_ground_has_its_outline_though_nothing_is_behind_it():
     # Without the soft pass nothing tells the bush from the ground.
     z[:, 28:32] = 40.0
     z[20:40, 20:40] = 39.9
-    assert boundary_depths(z, thing, normal, None, d_ref=35.0, deepest=100.0)[0].max() < FOLD_DEPTH / 2
+    assert boundary_depths(z, thing, normal, None, d_ref=35.0, deepest=100.0)[0].max() < FINEST_DEPTH / 2
 
 
 def test_a_natural_thing_has_no_outline_of_its_own_beyond_the_near_band():
@@ -166,7 +166,7 @@ def test_a_natural_thing_has_no_outline_of_its_own_beyond_the_near_band():
     natural = np.zeros((h, w), dtype=bool)
     thing[10:50, 10:50] = natural[10:50, 10:50] = True  # the tree
     thing[10:50, 70:110] = True  # the house
-    for near, tree_depth in ((40.0, 0.0), (10.0, FOLD_DEPTH)):
+    for near, tree_depth in ((40.0, 0.0), (10.0, FINEST_DEPTH)):
         z[thing] = near
         depth, *_ = boundary_depths(z, thing, None, None, d_ref=near, deepest=near, natural=natural)
         assert depth[10, 30] == approx(tree_depth) and depth[30, 10] == approx(tree_depth)
@@ -261,7 +261,7 @@ def test_a_floor_s_joint_is_a_fold_not_an_outline():
     normal[..., 2] = 1.0
     z[:30] = 3.06  # the far slab, just behind
     depth, *_ = boundary_depths(z, thing, normal, None, d_ref=2.0, deepest=2.0)
-    assert abs(depth[30, 30] - FOLD_DEPTH * (2.0 / 3.0) ** 2) < 1e-4
+    assert abs(depth[30, 30] - FINEST_DEPTH * (2.0 / 3.0) ** 2) < 1e-4
     # A box 0.5 m before it, facing the eye: its outline is held as a thing's.
     z[10:20, 10:20] = 2.5
     normal[10:20, 10:20] = (0.0, -1.0, 0.0)
@@ -291,9 +291,9 @@ def test_a_line_is_black_and_no_thinner_than_the_finest_or_not_there():
     assert set(np.unique(mm[(mm > 0) & (mm < W_MIN_MM)])) == set()
     assert mm[0, 0] == 0 and mm[0, -1] == W_MAX_MM and (np.diff(mm[0]) >= 0).all()
     # A fold at the foreground is the finest line.
-    from name_blockout.lines import FOLD_DEPTH, fold_mm
+    from name_blockout.lines import FINEST_DEPTH, fold_mm
 
-    assert abs(fold_mm() - W_MIN_MM) < 1e-9 and widths(np.array([[FOLD_DEPTH]], dtype=np.float32), 1.0)[0, 0] == W_MIN_MM
+    assert abs(fold_mm() - W_MIN_MM) < 1e-9 and widths(np.array([[FINEST_DEPTH]], dtype=np.float32), 1.0)[0, 0] == W_MIN_MM
 
 
 def test_the_foreground_is_found_from_the_nearest_clear_boundaries():
@@ -310,12 +310,13 @@ def test_the_foreground_is_found_from_the_nearest_clear_boundaries():
     far[10:40, 70:100] = 30.0
     far[far == 20.0] = 60.0
     kept, _, _ = boundary_depths(far, thing, normal, None)
-    assert kept[10:40, 70].max() >= FOLD_DEPTH * 0.99
+    assert kept[10:40, 70].max() >= FINEST_DEPTH * 0.99
 
 
 def test_a_room_s_deepest_boundary_is_as_thick_as_a_lot_s():
     """Indoors nothing stands against the sky: the sofa before its wall is the picture's deepest boundary, and gets
-    the thick line; a far-off picture's deepest boundary does not (nothing is deep from the far band on)."""
+    the thick line; so does a far-off picture's with nothing nearer (its nearest things are its foreground: r11, a
+    headquarters 1.2 km off, the panel's subject, had no line when nothing was deep from the far band on)."""
     z = np.full((40, 80), 6.0, dtype=np.float32)
     thing = np.ones((40, 80), dtype=bool)
     z[10:30, 20:60] = 4.5
@@ -325,7 +326,7 @@ def test_a_room_s_deepest_boundary_is_as_thick_as_a_lot_s():
     depth, _, deepest = boundary_depths(z * 10, thing)
     assert depth[10, 40] > 0.9
     depth, _, deepest = boundary_depths(z * 1000, thing)
-    assert deepest == 250.0 and depth[10, 40] < 0.03 and widths(depth, 1.0)[10, 40] == 0  # too shallow for a line
+    assert deepest >= 4500.0 and depth[10, 40] > 0.9
 
 
 def test_a_far_horizon_is_no_line_but_a_thing_s_top_against_the_sky_is():
@@ -379,6 +380,35 @@ def test_the_finest_line_is_two_pixels_at_print_resolution():
     from name_blockout.lines import finest_px
 
     print_px = 300 / 25.4
-    depth = np.array([[FOLD_DEPTH]], dtype=np.float32)
+    depth = np.array([[FINEST_DEPTH]], dtype=np.float32)
     assert widths(depth, print_px)[0, 0] == 2.0 and widths(depth, print_px, by=3)[0, 0] == 6.0
     assert abs(finest_px(60 / 25.4) - W_MIN_MM * 60 / 25.4) < 1e-6
+
+
+def test_a_subject_a_kilometre_off_with_nothing_nearer_is_lined():
+    """r11: a headquarters 1.2 km off, the panel's subject, nothing nearer: its outline is drawn (it is the
+    foreground); beside a thing 5 m off it would be the far band, unlined."""
+    h, w = 60, 100
+    z = np.full((h, w), 1.0, dtype=np.float32)
+    thing = np.zeros((h, w), dtype=bool)
+    thing[10:50, 20:80] = True
+    z[10:50, 20:80] = 1200.0
+    ink, info = boundary_lines(z, thing, None, None, 300 / 25.4)
+    assert info["foregroundM"] == approx(1200.0) and ink[10, 50] > 0.0
+    z2, thing2 = z.copy(), thing.copy()
+    thing2[52:60, 0:100] = True
+    z2[52:60, 0:100] = 5.0
+    ink2, info2 = boundary_lines(z2, thing2, None, None, 300 / 25.4)
+    assert info2["foregroundM"] < 250.0 and ink2[10, 50] == 0.0
+
+
+def test_a_rooms_corner_is_drawn_over_its_floors_joints():
+    """r11: the floor's joints and the wall's corner with the floor were all 0.17 mm. A fold (the wall meeting the
+    floor) at the foreground gets FOLD_MM, a pen size over a joint's finest line."""
+    from name_blockout.lines import FINEST_DEPTH, FOLD_DEPTH, FOLD_MM
+
+    z, thing, normal = _scene()
+    depth, _, _ = boundary_depths(z, thing, normal, None, d_ref=20.0, deepest=20.0)
+    corner = depth[44:46, 45:65].max()
+    assert corner == approx(FOLD_DEPTH, rel=1e-3) and FOLD_DEPTH > FINEST_DEPTH
+    assert widths(np.array([[FOLD_DEPTH]], dtype=np.float32), 1.0)[0, 0] == approx(FOLD_MM)

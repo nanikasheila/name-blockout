@@ -75,6 +75,12 @@ MOVE_COST = 0.3
 THROUGH_WALL_CLOSE = 0.15
 IN_WALL = "目の 0.35 m 以内に壁や物がある"
 THROUGH_WALL = "部屋の外から壁ごしに見ている"
+LEDGE = "目のすぐ下に段の上の面がある（段の下から、上の段を地面すれすれに見る）"
+#: A floor round the eye (within LEDGE_REACH_M) whose top is less than LEDGE_UNDER_M under it: the eye is at the foot
+#: of a step as high as itself, looking along the step's top (r11: two panels' eyes 1.5 m over the lower drive, 0.1 m
+#: over the garden 0.3 m in front of them: "a camera 0.1 m off the ground").
+LEDGE_REACH_M = 1.0
+LEDGE_UNDER_M = 0.6
 ABOVE_CEILING = "目が天井（床板）より上にある"
 #: The eye is over a ceiling when the first surface under it, within EYE_OVER_SLAB_M, is the top of a slab at most
 #: SLAB_M thick with a room's height (ROOM_UNDER_M) under it (r4: p17 コマ2's eye at 3.9 m over a 3.37 m ceiling).
@@ -83,6 +89,36 @@ EYE_OVER_SLAB_M = 1.2
 SLAB_M = 0.8
 ROOM_UNDER_M = 2.0
 CEILING_CLEAR_M = 0.2
+
+
+#: A place's object named in English (a model's names) for the kinds the words name (shapes.KINDS).
+PLACE_KIND_NAMES = {
+    "tv": ("screen", "monitor", "display", "television"),
+    "stairs": ("stair", "steps"),
+    "door": ("door",),
+    "van": ("van",),
+    "car": ("car",),
+    "truck": ("truck",),
+    "bus": ("bus",),
+    "sofa": ("sofa", "couch"),
+    "table": ("table", "desk"),
+    "bed": ("bed",),
+    "shelf": ("shelf", "shelves"),
+    "bench": ("bench",),
+    "counter": ("counter",),
+}
+
+
+def place_kind(name: str) -> str | None:
+    """The kind a place's object's name says (its own words, Japanese or English), or None."""
+    from .shapes import kind_of
+
+    kind = kind_of({"label": name})
+    if kind:
+        return kind
+    low = (name or "").lower()
+    found = [(len(w), k) for k, ws in PLACE_KIND_NAMES.items() for w in ws if w in low]
+    return max(found)[1] if found else None
 
 
 def box_gap(box: list[float], xy) -> tuple[float, float]:

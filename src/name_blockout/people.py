@@ -39,8 +39,13 @@ LEAST_SHARE = 0.18
 #: A group wider than this (share of the panel's width) is the rough's whole picture (people and the background
 #: sketched together), not one person: it is left out.
 WIDE_SHARE = 0.5
-#: A person (standing or sitting, a child or a grown-up) is this tall (m), from the floor to the top of the head.
-PERSON_M = (0.9, 2.1)
+#: A person (standing or sitting, a child or a grown-up) is this tall (m), from the floor to the top of the head:
+#: widely, for a manga draws people larger or smaller than life (the author, 2026-12-03: figure-size-is-expression).
+PERSON_M = (0.6, 2.8)
+#: A person cut by the panel's lower edge (no feet: a bust, a close-up) is near the eye: the movable things the
+#: rays through its head and body meet this near (m) clutter it, before or behind it (r11: a chair's back and a box
+#: where two close figures' heads and shoulders are drawn).
+CUT_FIGURE_REACH_M = 4.0
 #: A group this many times as wide as it is tall is a line of words, not a person; one under THIN_MOST as wide as
 #: it is tall is a line.
 ASPECT_MOST = 1.6

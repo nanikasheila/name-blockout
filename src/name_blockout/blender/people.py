@@ -183,13 +183,16 @@ def make_room(plan: dict, built: dict, shot: dict) -> list[dict]:
         # too, and a plant seen where the head is, before or behind it (r9: a pot plant's dark leaves behind a face
         # in four panels, none of them in the rough); the rest that stands before it is told.
         before: dict[str, list[dict]] = {}
-        for q in person.head_points():
+        # (A figure with no feet, cut by the panel's edge: near the eye; what its head and body meet near it goes.)
+        rays = person.head_points() + (person.body_points() if feet_d is None and person.feet is None else [])
+        for q in rays:
             hits = _hits(eye, Vector(cam.ray(q)).normalized(), 1)
             if not hits or floorlike(hits[0][1]):
                 continue
             obj, at = hits[0][1], hits[0][3]
             in_front = feet_d is not None and hits[0][0] < feet_d - P.IN_FRONT_M
-            if not (in_front or plantlike(obj)):
+            close = person.feet is None and hits[0][0] <= P.CUT_FIGURE_REACH_M
+            if not (in_front or close or plantlike(obj)):
                 continue
             if obj not in place:
                 continue

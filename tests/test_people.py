@@ -170,3 +170,44 @@ def test_a_movable_thing_before_a_face_is_taken_out(tmp_path):
     found = make_room({}, {"place": [o for o in bpy.data.objects if o.type == "MESH"]}, shot)
     assert "pot_plant（1 個、顔の後ろ）" in found[0]["moved"], found
     assert "頭のまわり" in P.people_words([{"id": "r1", "moved": ["pot_plant（1 個、顔の後ろ）"]}])
+
+
+@needs_blender
+def test_a_figure_cut_by_the_panel_has_its_near_clutter_taken_out(tmp_path):
+    """r11: a chair's back and a box where two close figures (no feet: cut by the panel's lower edge) are drawn. A
+    movable thing the rays through such a figure's head meet within CUT_FIGURE_REACH_M goes."""
+    import bpy
+    from mathutils import Vector
+    from test_locate import _room_blend
+
+    from name_blockout.blender.people import make_room
+    from name_blockout.camera import fit_camera
+
+    _room_blend(tmp_path / "素材")
+    frame = frame_of(FRAME)
+    w, h = frame.width, frame.height
+    truth = true_camera(w, h, 520.0, 35.0, 0.0, 0.0, (w / 2, h / 2))
+    shot = shot_from_camera(truth, 2)
+    sofa = (1.5, 4.5, 0.1)
+    for axes in (["+X", "+Y"], ["+Y", "-X"], ["-X", "-Y"], ["-Y", "+X"]):
+        shot.update({"camera": {"positionM": [5.6, 5.6, 1.2]}, "place": {"asset": "離れ", "axes": axes}})
+        cam = fit_camera(shot)
+        q = cam.project(sofa)
+        if q and 0 < q[0] < w and 0 < q[1] < h * 0.9:
+            break
+    # A bust: from 40 % of the panel's height down to its lower edge, in its middle.
+    x0, y0 = frame.mm((w * 0.42, h * 0.4))
+    x1, y1 = frame.mm((w * 0.58, h))
+    shot["rough"] = {"groupsMm": [[x0, y0, x1, y1]]}
+    # A small screen 2.5 m along the ray through the head.
+    head = Vector(cam.ray((w * 0.5, h * 0.45))).normalized()
+    mid = Vector(cam.position) + head * 2.5
+    mesh = bpy.data.meshes.new("screen")
+    verts = [(mid.x + sx * 0.3, mid.y + sy * 0.3, mid.z - 0.8 + sz * 1.2) for sx in (-1, 1) for sy in (-1, 1) for sz in (0, 1)]
+    mesh.from_pydata(verts, [], [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)])
+    bpy.context.scene.collection.objects.link(bpy.data.objects.new("screen", mesh))
+    bpy.context.view_layer.update()
+    place = [o for o in bpy.data.objects if o.type == "MESH"]
+    found = make_room({}, {"place": place}, shot)
+    assert any(m.startswith("screen") for m in found[0].get("moved", [])), found
+    assert len(bpy.data.objects["screen"].data.vertices) == 0

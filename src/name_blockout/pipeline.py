@@ -190,6 +190,8 @@ def run_blockout(
         # The same layout from straight above (俯瞰図/<コマ>.svg, and beside the take's files), a place's contents in it.
         cut = bmeasure.indoor_cut(plan["camera"]["positionM"]) if built.get("place") else None
         if built.get("place"):
+            plan["cameraFloorM"] = bmeasure.floor_under(plan["camera"]["positionM"])
+        if built.get("place"):
             plan["seenFloorM"] = bmeasure.seen_floor(plan, cut["floorM"] if cut else None)
         outlines = bmeasure.footprints(built["place"], cut["cutM"] if cut else None) if built.get("place") else None
         write_top(folder, plan, outlines, also=work, cut=cut)

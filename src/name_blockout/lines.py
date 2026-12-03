@@ -60,6 +60,15 @@ FRAGMENT_MM = 1.0
 #: Beyond this (m) nothing gets a line, however deep its boundary or however far the foreground: the far band is
 #: told by tones alone (a city 2 km off seen from a tower is not a grid of outlined boxes).
 NO_LINE_M = 2.0 * FAR_M
+#: …or this many foregrounds, when the foreground itself is beyond the far band (scales: nothing nearer).
+NO_LINE_FOREGROUNDS = 2.0
+
+
+def no_line_m(d_ref: float) -> float:
+    """Beyond this (m) no line: NO_LINE_M, or NO_LINE_FOREGROUNDS foregrounds when the foreground is that far."""
+    return max(NO_LINE_M, NO_LINE_FOREGROUNDS * d_ref)
+
+
 #: Two faces fold if their normals differ by more than this.
 FOLD_MIN_DEG = 30.0
 #: The foreground's distance and the deepest boundaries' are kept within these (m): nearer, a boundary is as deep
@@ -103,9 +112,14 @@ TONE_FROM = 2.0
 #: Width = W_MAX × depth^GAMMA (the square root: a boundary a quarter as deep gets half the width, so the middle
 #: depths keep some weight, as a pen's three or four sizes).
 GAMMA = 0.5
-#: A fold between two faces (no depth between them), at the foreground's distance: how deep it counts (the finest
-#: line). Farther off it counts less, as its distance grows.
-FOLD_DEPTH = (W_MIN_MM / W_MAX_MM) ** (1.0 / GAMMA)
+#: The finest line's depth: a joint's (a floor's tiles, a wall's panels), a natural thing's in the near band, a
+#: thing's outline far off.
+FINEST_DEPTH = (W_MIN_MM / W_MAX_MM) ** (1.0 / GAMMA)
+#: A fold between two faces (no depth between them: a room's corner, a box's edge), at the foreground's distance: a
+#: pen size over a joint's (r11: "the floor's joints and the wall's corner with the floor all 0.17 mm"; a room's
+#: structure is drawn over its texture). Farther off it counts less, as its distance grows.
+FOLD_MM = 0.22
+FOLD_DEPTH = (FOLD_MM / W_MAX_MM) ** (1.0 / GAMMA)
 #: A thing's outline in the foreground, however shallow (a desk before the floor it stands on): a pen size over a
 #: fold's (r4: "the outlines and a floor's joints all 2 px: 63–91 % of the lines' pixels 0.17–0.25 mm"; the outline
 #: 0.3–0.4 mm, a fold 0.15–0.2 mm).
@@ -141,6 +155,11 @@ def scales(z: np.ndarray, thing: np.ndarray, gap: np.ndarray, least: float = FOR
         deepest = 1.0 / max(float(np.percentile(gap[clear], DEEPEST_PERCENTILE)), 1e-6)
     else:
         near = deepest = float(np.percentile(z[thing], D_REF_PERCENTILE)) if thing.any() else D_REF_MAX
+    if near > D_REF_MAX:
+        # Nothing nearer than the far band (a building seen from a kilometre off, the picture's subject): its
+        # nearest things are its foreground, and drawn as such (r11: a headquarters 1.2 km off, the panel's
+        # subject, without one line).
+        return float(near), float(max(near, deepest))
     return (float(min(D_REF_MAX, max(least, near))), float(min(D_REF_MAX, max(D_REF_MIN, deepest))))
 
 
@@ -231,7 +250,7 @@ def boundary_depths(
     joint = thing & ~outline & (gap * np.maximum(z, 1e-3) > OUTLINE_GAP)
     # A thing's outline is a pen size over a fold's in the foreground (OUTLINE_MM), down to the finest with distance.
     near = np.minimum(1.0, q * d_ref)
-    held = np.maximum(OUTLINE_DEPTH * near**2, FOLD_DEPTH * np.minimum(1.0, q * d_ref * OUTLINE_REACH))
+    held = np.maximum(OUTLINE_DEPTH * near**2, FINEST_DEPTH * np.minimum(1.0, q * d_ref * OUTLINE_REACH))
     depth = np.maximum(depth, np.where(outline, held, 0.0))
     if normal is not None:
         cos_min = math.cos(math.radians(FOLD_MIN_DEG))
@@ -246,20 +265,20 @@ def boundary_depths(
             nearest = np.maximum(nearest, np.where(bent, np.maximum(q, _shift(q, dy, dx)), 0.0))
         # (A fold fades by the square beyond the foreground: in the middle distance a thing is its outline only.)
         depth = np.maximum(depth, np.where(fold, FOLD_DEPTH * np.minimum(1.0, nearest * d_ref) ** 2, 0.0))
-        # A joint is drawn as a fold: never more (its own gap counts nothing), less with distance.
-        depth = np.where(joint, FOLD_DEPTH * np.minimum(1.0, q * d_ref) ** 2, depth)
+        # A joint is drawn with the finest line: never more (its own gap counts nothing), less with distance.
+        depth = np.where(joint, FINEST_DEPTH * np.minimum(1.0, q * d_ref) ** 2, depth)
     if natural is not None:
         # A natural thing is told by its shade, not by a line round it: its own boundaries get none, but in the
         # near band the finest (there a line may tell a thing by its silhouette).
-        depth = np.where(thing & natural, np.where(z <= NEAR_M, np.minimum(depth, FOLD_DEPTH), 0.0), depth)
+        depth = np.where(thing & natural, np.where(z <= NEAR_M, np.minimum(depth, FINEST_DEPTH), 0.0), depth)
     depth[depth < 1e-3] = 0.0  # rounding on an even plane
     depth[(depth > 0) & (_count(depth > 0, 2) < SPECK_UNDER)] = 0.0
     return depth.astype(np.float32), d_ref, deepest
 
 
 def fold_mm() -> float:
-    """A fold's line width at the foreground's distance (mm on the page)."""
-    return W_MAX_MM * FOLD_DEPTH**GAMMA
+    """The finest line's width (a joint's at the foreground's distance; mm on the page): Freestyle's lines'."""
+    return W_MAX_MM * FINEST_DEPTH**GAMMA
 
 
 def finest_px(px_per_mm: float, by: int = 1) -> float:
@@ -398,7 +417,7 @@ def boundary_lines(
     depth, d_ref, deepest = boundary_depths(z, thing, normal, soft, d_ref, deepest, ground, natural, least)
     if flat is not None:
         depth[flat] = 0.0
-    depth[z > NO_LINE_M] = 0.0
+    depth[z > no_line_m(d_ref)] = 0.0
     width = widths(depth, px_per_mm, weight, by)
     width = no_wider_than_the_thing(width, z, thing, finest_px(px_per_mm, by))
     width[fragments(width > 0, int(round(FRAGMENT_MM * px_per_mm * by)))] = 0.0
