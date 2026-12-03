@@ -457,12 +457,14 @@ BETA_FACE_MOST = 0.06
 
 
 def darkest_faces(open_sky: np.ndarray, keys: np.ndarray, where: np.ndarray, want: float, px_per_mm: float) -> np.ndarray:
-    """Whole faces (`keys`) in shade (`where`), the least open to the sky first, black until they cover `want` of the
-    picture: each no more than BETA_FACE_MOST of it, none narrower than BETA_LEAST_MM."""
+    """Each thing's (`keys`: surface_keys) shade (`where`) whole, the things least open to the sky first, black until
+    they cover `want` of the picture: each no more than BETA_FACE_MOST of it, none narrower than BETA_LEAST_MM. (A
+    thing's, not a face's: a round thing's shaded side is many faces, one black stripe each, r12.)"""
     out = np.zeros_like(where)
     if want <= 0 or not where.any():
         return out
     total = where.size
+    keys = keys // (SURFACE_BINS + 1) ** 3
     ids, inverse = np.unique(keys[where], return_inverse=True)
     counts = np.bincount(inverse)
     depth = np.bincount(inverse, weights=open_sky[where].astype(np.float64)) / counts

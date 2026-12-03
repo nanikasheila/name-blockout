@@ -49,7 +49,7 @@ SPOT = {
 #: What a desk gets, by the kind of room, in turn by where the desk stands (an empty one: a desk left bare).
 LAYOUTS = {
     "office": (("prop_screen", "prop_keyboard", "prop_books"), ("prop_laptop", "prop_books"), ("prop_screen", "prop_keyboard")),
-    "school": (("prop_books",), (), ("prop_books",), ("prop_box",), ()),
+    "school": (("prop_books",), (), ("prop_books",), (), ()),
     "home": (("prop_books",), ("prop_plant",), ("prop_lamp", "prop_books"), ()),
 }
 #: The words of a place (its name, its objects') that say its kind of room.

@@ -467,6 +467,46 @@ TOWN_LOWER_PITCH = 0.4
 TOWN_LOWER_RISE_M = 0.9
 
 
+#: The ground beyond a place reaches this far each way (m), this far under its lowest point.
+FAR_GROUND_M = 20000.0
+FAR_GROUND_UNDER_M = 0.05
+
+
+def add_far_ground(low: float):
+    """A level ground at height `low` beyond all that is built (the place, its town: their bounds from above), out to
+    FAR_GROUND_M, in the far band (its light tone, no lines): where the grounds end, the land goes on to the horizon.
+    (Laid only beyond them, a ring: under them it toned the place's white grounds and hid the town's streets.)"""
+    far = bpy.data.collections.get(PREFIX + "band_far")
+    shown = set(far.all_objects) if far is not None else set()
+    pts = [
+        o.matrix_world @ Vector(c)
+        for o in bpy.context.scene.objects
+        if o.type == "MESH" and o not in shown and not o.get("nb_far_ground")
+        for c in o.bound_box
+    ]
+    if not pts:
+        return None
+    x0, x1 = min(p.x for p in pts), max(p.x for p in pts)
+    y0, y1 = min(p.y for p in pts), max(p.y for p in pts)
+    r = FAR_GROUND_M
+    bm = bmesh.new()
+    inner = [bm.verts.new((x, y, low)) for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1))]
+    outer = [bm.verts.new((x, y, low)) for x, y in ((-r, -r), (r, -r), (r, r), (-r, r))]
+    for i in range(4):
+        j = (i + 1) % 4
+        bm.faces.new((outer[i], outer[j], inner[j], inner[i]))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    for f in bm.faces:
+        if f.normal.z < 0:
+            f.normal_flip()
+    material = tone_material("far_ground", lift=TONE_LIFT["far"])
+    obj = _mesh_object(PREFIX + "far_ground", bm, band_collection("far"), material)
+    # (It takes no part in the light's checks and casts nothing: a backdrop.)
+    obj.visible_shadow = False
+    obj["nb_far_ground"] = True
+    return obj
+
+
 def standing_points(objects, most: int = 3000) -> list[tuple[float, float]]:
     """Where a place's things stand, from above (x, y of their corners, thinned to `most` a mesh): all but its
     grounds (a lot, a lawn, a terrace)."""
@@ -1918,5 +1958,10 @@ def build(plan: dict) -> dict:
             ground_height(measured["place"]),
             hair=hair_width(plan),
         )
+    if plan.get("detail") and measured["place"] and (plan.get("develop") or {}).get("lighting", {}).get("setting") != "indoor":
+        # The ground on to the horizon beyond the place and its town, with the far band (r12: "a white band 12 mm
+        # high between the ground's end and the sky", three panels, the place's lot ending 50–450 m off).
+        bpy.context.view_layer.update()
+        add_far_ground(ground_level(measured["place"]) - FAR_GROUND_UNDER_M)
     bpy.context.view_layer.update()
     return measured

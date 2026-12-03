@@ -414,6 +414,50 @@ STAND_LEAST_M = 1.3
 SIT_WORDS = ("座", "腰掛", "腰か", "椅子に", "ソファ", "正座", "着席", "席に", "しゃが", "寝", "横に")
 
 
+#: A rough's people with no feet in the panel still bound the eye: a head seen over the eye level is over the eye,
+#: and no nearer than HEAD_NEAR_M, so the eye is at most a head's top (HEAD_TOP_M: standing, or sitting when the
+#: words seat them) less HEAD_NEAR_M × the tangent of the angle it is seen up at (r12: a classroom's eye at 1.5 m
+#: looking up 27°, two people's eyes 44° and 31° over it: "they would stand 0.05 m from the camera").
+HEAD_TOP_M = {"stand": 1.65, "sit": 1.25}
+HEAD_NEAR_M = 0.6
+HEAD_EYE_SLACK_M = 0.05
+
+
+def heads_eye(shot: dict, eye: float) -> tuple[float, str] | None:
+    """The eye's height (over its floor) the rough's people's heads seen over the eye level allow, with the words
+    saying so; None when the eye is under it already (or no head is over the eye level)."""
+    from .camera import CameraError, fit_camera
+    from .checks import _shot_words
+    from .instruction import frame_of
+    from .people import people_of
+
+    if not shot.get("frame"):
+        return None
+    try:
+        cam = fit_camera(shot)
+    except CameraError:
+        return None
+    if cam is None:
+        return None
+    seated = any(w in _shot_words(shot) for w in SIT_WORDS)
+    top_m = HEAD_TOP_M["sit" if seated else "stand"]
+    most = math.inf
+    for person in people_of(shot, frame_of(shot["frame"])):
+        x0, y0, x1, _y1 = person.box
+        r = cam.ray(((x0 + x1) / 2, y0))
+        up = math.atan2(r[2], math.hypot(r[0], r[1]))
+        if up > 0:
+            most = min(most, top_m - HEAD_NEAR_M * math.tan(up))
+    if not math.isfinite(most) or eye <= most + HEAD_EYE_SLACK_M:
+        return None
+    new = max(FIGURE_EYE_RANGE[0], most)
+    words = (
+        f"ラフの人物の頭がアイレベルより上に見える（{'座った人' if seated else '立った人'}の頭 {top_m}m、"
+        f"{HEAD_NEAR_M}m より近くには立てない）ので、カメラの高さを床から {eye:.2f}m → {new:.2f}m に"
+    )
+    return new, words
+
+
 def figure_heights(shot: dict, floor_z: float) -> list[tuple[str, float]]:
     """How tall the shot's people come out (m) standing on the level floor at `floor_z` under the camera
     (camera.positionM): the instruction's figures (not cut, not sitting or lying) and the rough's people whose feet
@@ -456,8 +500,10 @@ def figure_eye(shot: dict, floor_z: float) -> tuple[float, str] | None:
 
     eye = float(shot["camera"]["positionM"][2]) - floor_z
     got = figure_heights(shot, floor_z)
-    if not got or not 0.0 < eye <= FIGURE_EYE_FROM_MOST:
+    if not 0.0 < eye <= FIGURE_EYE_FROM_MOST:
         return None
+    if not got:
+        return heads_eye(shot, eye)
     # (A figure that comes out over twice a person's size or under half has its feet hidden, not on this floor: a
     # person behind a desk, its bottom at the desk's top. It says nothing.)
     got = [(n, h) for n, h in got if PERSON_M[0] / 2 <= h <= PERSON_M[1] * 2]

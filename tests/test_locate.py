@@ -467,3 +467,32 @@ def test_an_eye_over_the_beams_of_a_room_comes_down_under_them():
     # Away from the beam (over 3 m), or under it already: as it is.
     assert place.hanging_under(Vector((0.0, 4.0, 3.9))) is None
     assert place.eye(0.0, 1.0, 0.0, 1.5).z == 1.5
+
+
+def test_heads_seen_over_the_eye_level_put_the_eye_under_them(monkeypatch):
+    """r12: a classroom's eye at 1.5 m, its people's heads seen 31–44° up: they could stand nowhere."""
+    import json
+    import math
+    from pathlib import Path
+
+    import name_blockout.people as people_mod
+    from name_blockout.camera import fit_camera
+    from name_blockout.locate import HEAD_NEAR_M, HEAD_TOP_M, heads_eye
+
+    data = json.loads((Path(__file__).parent.parent / "examples" / "two-point" / "指示.json").read_text(encoding="utf-8"))
+    shot = data["shots"][0]
+    shot["camera"]["positionM"] = [0.0, -8.0, 1.5]
+    cam = fit_camera(shot)
+    w, h = cam.width, cam.height
+    # A head at the picture's top edge, cut at the bottom (no feet).
+    person = people_mod.Person(id="r1", box=(w * 0.4, 0.0, w * 0.6, h), feet=None, head=(w * 0.4, 0.0, w * 0.6, h * 0.2))
+    monkeypatch.setattr(people_mod, "people_of", lambda *_a, **_k: [person])
+    r = cam.ray((w * 0.5, 0.0))
+    up = math.atan2(r[2], math.hypot(r[0], r[1]))
+    assert up > 0
+    got = heads_eye(shot, 1.5)
+    most = HEAD_TOP_M["stand"] - HEAD_NEAR_M * math.tan(up)
+    assert most < 1.5 - 0.05
+    assert got is not None and abs(got[0] - max(0.3, most)) < 1e-6 and "アイレベルより上" in got[1]
+    # Under it already: nothing to say.
+    assert heads_eye(shot, max(0.3, most) - 0.1) is None

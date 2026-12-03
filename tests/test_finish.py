@@ -297,21 +297,22 @@ def test_a_leafs_black_specks_go_its_masses_stay():
 
 def test_a_room_with_nothing_closing_over_its_surfaces_gets_its_darkest_faces_black():
     """r11: an office with a high ceiling had 0 % black; its darkest faces in shade, whole, are its ベタ."""
-    from name_blockout.finish import BETA_LEAST_SHARE, picture_beta
+    from name_blockout.finish import BETA_LEAST_SHARE, SURFACE_BINS, picture_beta
 
     h, w = 200, 300
     keys = np.zeros((h, w), dtype=np.int64)
+    one = (SURFACE_BINS + 1) ** 3  # one thing's surfaces: its number times this, plus its faces' turns
     open_sky = np.full((h, w), 0.8, dtype=np.float32)
     upright = np.ones((h, w), dtype=bool)
     where = np.zeros((h, w), dtype=bool)
     # A desk's side in shade (5 % of the picture), a pillar's (2 %), a wall in shade (40 %): all open to the sky.
-    keys[20:80, 20:70] = 1
+    keys[20:80, 20:45] = one
+    keys[20:80, 45:70] = one + 5  # the desk's side turned another way: the same thing
     open_sky[20:80, 20:70] = 0.6
-    keys[100:160, 200:220] = 2
+    keys[100:160, 200:220] = 2 * one
     open_sky[100:160, 200:220] = 0.65
-    keys[:, 230:] = 3
-    for k in (1, 2, 3):
-        where |= keys == k
+    keys[:, 230:] = 3 * one
+    where |= keys > 0
     beta, under = picture_beta(open_sky, keys, upright, where, 4.0, faces=True)
     assert under == 1.0 and beta.mean() >= BETA_LEAST_SHARE
     assert beta[20:80, 20:70].all() and not beta[:, 230:].any()

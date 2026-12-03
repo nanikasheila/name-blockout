@@ -2132,7 +2132,7 @@ def shadow_check(plan: dict, built: dict, shadow: np.ndarray, lit: np.ndarray, s
             x, y = int(v.x * (w - 1)), int((1 - v.y) * (h - 1))
             if not (0 <= x < w and 0 <= y < h) or _edge(shadow, x, y, edge) or hit_obj.get("nb_leaves"):
                 continue  # (leaves: lit and shaded clump by clump)
-            if hit_obj.pass_index == BACKDROP_INDEX:
+            if hit_obj.pass_index == BACKDROP_INDEX or hit_obj.get("nb_far_ground"):
                 continue  # (the far band: a backdrop's faces, with no shadow of their own in the 影 layer)
             facing = normal.dot(toward)
             start = location + normal * (1e-3 + 1e-4 * (location - origin).length)
