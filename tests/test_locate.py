@@ -55,6 +55,19 @@ def test_a_wall_in_front_of_the_lens_scores_below_a_room_in_view():
     assert fparts["floor"] == 1.0 and fparts["standing"] == 0 and rparts["standing"] > 0.3 and s_floor < s_room2 - 1.5
 
 
+def test_a_picture_that_sees_into_the_room_scores_over_one_of_things_within_reach():
+    """r14 3811: from beside the sofa, everything 1.8–2.4 m off (no blocked, no close: it scored as a room)."""
+    n = 40
+    rows = np.repeat(np.linspace(0.05, 0.95, 5), 8)
+    below = rows > 0.45
+    nz = np.where(below, 1.0, 0.0)
+    near = (np.linspace(1.8, 2.4, n), np.arange(n) % 2, nz)
+    across = (np.linspace(1.8, 7.0, n), np.arange(n) % 2, nz)
+    s_near, near_parts = L.score_view(*near, rows, below)
+    s_across, across_parts = L.score_view(*across, rows, below)
+    assert near_parts["deep"] == 0.0 and across_parts["deep"] >= L.DEEP_ENOUGH and s_across > s_near + 1.0
+
+
 def test_grid_stays_bounded_on_a_large_place():
     assert len(L.grid((-2000, -2000, 2000, 2000))) <= L.MAX_SPOTS * 1.05
     assert len(L.grid((0, 0, 3, 3), 1.0)) == 9

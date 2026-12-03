@@ -204,6 +204,11 @@ def picture_rays(camera: Camera, across: int, down: int) -> tuple[np.ndarray, np
 #: furniture, a building's front) farther than CLOSE_M are what it shows, STANDING_ENOUGH of the picture at least.
 FLOOR_MOST = 0.5
 STANDING_ENOUGH = 0.35
+#: A picture that sees into the place: DEEP_ENOUGH of it at least DEEP_M off (r14 3811: a living room seen from
+#: beside the sofa, everything 1.8–2.4 m off: "a box and a bare wall over the whole panel, nothing to tell a living
+#: room"; its depth's spread 0.09, near no other spot's).
+DEEP_M = 3.0
+DEEP_ENOUGH = 0.4
 
 
 def score_view(
@@ -236,6 +241,7 @@ def score_view(
         & ((normal_z < STAND_NZ) | ~np.isin(things, list(floors)) if floors else (normal_z < STAND_NZ))
     )
     floor_share = float((hit & (normal_z >= STAND_NZ)).sum()) / n
+    deep = float((hit & (dist >= DEEP_M)).sum()) / n
     standing = float((hit & (normal_z < STAND_NZ) & (dist >= CLOSE_M)).sum()) / n
     screen = max((float((upright & (things == t)).sum()) / n for t in set(things[upright].tolist())), default=0.0)
     parts = {
@@ -249,10 +255,12 @@ def score_view(
         "screen": screen,
         "floor": floor_share,
         "standing": standing,
+        "deep": deep,
     }
     score = 2.0 * fill_ground - 6.0 * blocked - 2.0 * close + 1.2 * footing + 1.0 * good + 0.8 * parts["spread"] + 0.8 * parts["variety"]
     score -= 6.0 * max(0.0, screen - SCREEN_SHARE)
     score += 1.5 * min(standing / STANDING_ENOUGH, 1.0) - 3.0 * max(0.0, floor_share - FLOOR_MOST)
+    score += 1.5 * min(deep / DEEP_ENOUGH, 1.0)
     return score, parts
 
 

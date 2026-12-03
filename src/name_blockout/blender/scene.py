@@ -1769,7 +1769,7 @@ def largest_patch(boxes, bounds) -> float:
     return best * cell * cell
 
 
-def add_place(place: dict, detail: bool = False):
+def add_place(place: dict, detail: bool = False, indoor: bool = False):
     """The place's collection from its .blend (appended, so the scene is whole on its own), without its cameras, its
     lights (the development lights the scene) and the mannequins left in it; what the author moves is moved, what
     the author hides is left out. Each mesh's materials get a library material by their names (materials.py)."""
@@ -1829,6 +1829,13 @@ def add_place(place: dict, detail: bool = False):
         cam = bpy.context.scene.camera
         done = dress_desks(coll, place["props"], tuple(cam.matrix_world.translation) if cam else None, (place.get("name") or "",))
         coll["nb_kit_props"] = json.dumps(done, ensure_ascii=False)
+    if detail and indoor:
+        # (In a development, seen from inside.) Its room walls: a notice board, pictures, a clock, the skirting
+        # (blender/walldress.py; r14: "nothing at a person's reach on the walls").
+        from .walldress import dress_walls
+
+        cam = bpy.context.scene.camera
+        dress_walls(coll, tuple(cam.matrix_world.translation) if cam else None, (place.get("name") or "",))
     meshes = [o for o in coll.all_objects if o.type == "MESH"]
     lowest = min((min((o.matrix_world @ Vector(c)).z for c in o.bound_box) for o in meshes), default=0.0)
     for o in meshes:
@@ -1902,7 +1909,8 @@ def build(plan: dict) -> dict:
     if plan.get("ground"):
         measured["edges"].append(add_ground(plan["ground"]))
     if plan.get("place"):
-        coll = add_place(plan["place"], detail=bool(plan.get("detail")))
+        setting = ((plan.get("develop") or {}).get("lighting") or {}).get("setting")
+        coll = add_place(plan["place"], detail=bool(plan.get("detail")), indoor=setting == "indoor")
         measured["place"] = [o for o in coll.all_objects if o.type == "MESH"]
         measured["edges"] += measured["place"]
     if plan.get("room"):

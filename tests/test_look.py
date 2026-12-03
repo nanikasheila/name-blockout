@@ -147,6 +147,9 @@ def test_a_ground_keeps_what_it_is_made_of_and_a_cast_shadow_is_deeper_under_a_c
     # A classroom's blackboard is its ベタ, whatever grey it was modelled in.
     assert {guess_part("cl_room", n) for n in ("blackboard", "chalkboard_frame", "黒板")} == {"黒い塗装"}
     assert LIBRARY["黒い塗装"].beta
+    # A screen that is off, a television, a monitor: black glass; a screen that is on stays as its words say.
+    assert {guess_part(n, "") for n in ("screen2_off", "tv", "monitor.001", "television")} == {"黒い塗装"}
+    assert guess_part("screen2_on", "") != "黒い塗装" and guess_part("tv_stand", "") != "黒い塗装"
     # Under a clear sky outdoors a cast shadow is denser than a thing's own shade; not indoors, nor with no sun.
     sun = {"strength": 4.0, "direction": [0, -0.7, 0.7]}
     assert cast_deeper({"setting": "outdoor", "weather": "clear", "sun": sun}) == CAST_DEEPER > 0.2

@@ -227,6 +227,10 @@ PLACE_WORDS = {
     "cloth": "布",
     "sofa": "布",
     "curtain": "布",
+    # (The things the tool hangs on a room's walls: walldress.py.)
+    "paper": "白壁",
+    "cork": "木",
+    "黒い塗装": "黒い塗装",
     "葉": "草",
     "茂み": "草",
     "植栽": "草",
@@ -264,11 +268,23 @@ CELL_WORDS = ("solar", "pv_panel", "photovoltaic", "ソーラー", "太陽光")
 POT_WORDS = ("pot", "vase", "planter")
 
 
+#: Whole words (digits dropped) of a screen: one that is off (its name says so), or a television's or a monitor's,
+#: is black glass, ベタ (r14: a living room's screen "white in one panel, black in the next, black with a white
+#: square in the third", its material guessed a white wall).
+SCREEN_WORDS = ("screen", "monitor", "display", "tv", "television", "モニター", "テレビ", "画面")
+SCREEN_DARK_WORDS = ("off", "tv", "television", "monitor")
+#: …but not what it stands on or in (a TV stand, a monitor arm).
+SCREEN_FURNITURE = ("stand", "table", "cabinet", "rack", "shelf", "board", "arm", "unit", "台", "棚")
+
+
 def guess_part(*names: str) -> str:
     """A place's part's material from its names (the object's, its material's): the longest word found, else DEFAULT."""
     text = " ".join(n for n in names if n).lower()
     if names and any(w in POT_WORDS for w in re.split(r"[_.\-\s]+", (names[0] or "").lower())):
         return "コンクリート"
+    words = {re.sub(r"\d+", "", w) for w in re.split(r"[_.\-\s]+", (names[0] or "").lower())}
+    if words & set(SCREEN_WORDS) and words & set(SCREEN_DARK_WORDS) and not words & set(SCREEN_FURNITURE):
+        return "黒い塗装"
     found = [w for w in PLACE_WORDS if w in text]
     if found:
         return PLACE_WORDS[max(found, key=len)]
