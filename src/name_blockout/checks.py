@@ -377,15 +377,16 @@ def check_shot(data: dict, shot: dict, base: Path | None = None) -> list[dict]:
                 out.append(
                     finding(
                         "figure.height",
-                        "warn",
+                        "info",
                         shot,
                         f"figures/{fig['id']}",
-                        f"人物「{fig.get('name', fig['id'])}」（{height}m）の大きさからはカメラの高さ {h:.2f}m ですが、{given_h}m と指示されています（人物の頭の位置かカメラの高さが合わない）",
+                        f"人物「{fig.get('name', fig['id'])}」（{height}m）の大きさからはカメラの高さ {h:.2f}m ですが、{given_h}m と指示されています"
+                        "（漫画の表現で人物の大きさを変えているなら、このままでかまいません）",
                         question(
                             f"「{fig.get('name', fig['id'])}」とカメラの高さ、どちらに合わせますか？",
                             [
+                                (f"カメラは {given_h}m のまま（人物は表現の大きさ）", None),
                                 (f"カメラを {h:.2f}m に", {"camera.heightM": round(h, 2)}),
-                                (f"カメラは {given_h}m のまま（人物の大きさは描き直す）", None),
                             ],
                             0,
                         ),
