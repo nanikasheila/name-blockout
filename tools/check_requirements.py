@@ -102,6 +102,9 @@ def check(paths: list[Path]) -> list[str]:
 
 
 def main(argv: list[str]) -> int:
+    # Windows consoles default to cp1252 and cannot print the Japanese messages.
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
     paths = [Path(arg) for arg in argv]
     if not paths:
         print(__doc__)
