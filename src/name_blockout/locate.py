@@ -148,15 +148,25 @@ FEET_NEAR_M, FEET_FAR_M = 0.8, 40.0
 #: How much the people's feet count: on the floor with nothing there (each share), on a thing (a sofa's seat).
 FEET_ON_FLOOR = 1.5
 FEET_ON_THING = 2.0
+#: …and outside the room the eye is in (past a wall or a glass wall: the terrace past the glass, r12 3831 "two of
+#: the rough's people 0.9 and 2.0 m outside the south glass").
+FEET_OUTSIDE = 2.0
+#: …told by a wall or glass across the way from the eye's spot to the feet at these heights over their floor (m),
+#: all of them, short of the feet by WALL_SLACK_M (the person's own room).
+WALL_HEIGHTS_M = (0.3, 1.0, 1.9)
+WALL_SLACK_M = 0.3
 
 
-def feet_score(on_floor: int, on_thing: int, people: int) -> tuple[float, dict]:
-    """The people's part of a spot's score: their feet on the floor, not on a thing (none when the rough shows no
-    feet)."""
+def feet_score(on_floor: int, on_thing: int, people: int, outside: int = 0) -> tuple[float, dict]:
+    """The people's part of a spot's score: their feet on the floor, not on a thing nor outside the eye's room (none
+    when the rough shows no feet)."""
     if not people:
         return 0.0, {}
-    a, b = on_floor / people, on_thing / people
-    return FEET_ON_FLOOR * a - FEET_ON_THING * b, {"feetOnFloor": a, "feetOnThing": b}
+    a, b, c = on_floor / people, on_thing / people, outside / people
+    parts = {"feetOnFloor": a, "feetOnThing": b}
+    if outside:
+        parts["feetOutside"] = c
+    return FEET_ON_FLOOR * a - FEET_ON_THING * b - FEET_OUTSIDE * c, parts
 
 
 @dataclass

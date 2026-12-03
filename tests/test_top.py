@@ -189,6 +189,15 @@ def test_a_place_is_drawn_by_its_true_shapes_and_indoors_as_a_floor_plan():
     svg = to_svg(top)
     assert 'stroke="#222" stroke-width="2.2"' in svg
     assert "床から 1.2 m の高さで切った間取り" in "\n".join(top_words(top))
+    # A low thing under the cut says how high it is; the words under the drawing stay whole lines (r12: a low
+    # thing's name took their place, one letter a line).
+    desk = [ahead(4.5, -0.5), ahead(4.5, 0.5), ahead(5.5, 0.5), ahead(5.5, -0.5)]
+    low = [*outlines, {"name": "desk", "footprintM": desk, "ringsM": [desk], "heightM": [0.3, 1.05], "ground": False}]
+    top = build_top(plan, low, cut)
+    svg = to_svg(top)
+    assert "・高さ 0.8 m" in svg
+    legend = [row for row in svg.splitlines() if 'x="16.0"' in row and 'font-size="12.5"' in row]
+    assert len(legend) == len(top_words(top)) and all(len(row.split(">")[1].split("<")[0]) > 3 for row in legend)
     # North and the world's axes are on the drawing, the camera's place in its words.
     assert top["north"]["axis"] in ("+X", "-X", "+Y", "-Y") and ("北" in svg)
     assert f"位置 ({cam[0]:.1f}, {cam[1]:.1f})" in top_words(top)[0]

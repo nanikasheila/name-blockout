@@ -100,6 +100,28 @@ def _hits(origin: Vector, direction: Vector, most: int = 8):
     return out
 
 
+def _walled(eye: Vector, at: Vector, floor_z: float, hidden=None) -> bool:
+    """Whether a wall or a glass wall stands between the eye's spot and `at` (on a floor): something across the way at
+    a knee's, a waist's and a head's height over the higher floor, all three (locate.WALL_HEIGHTS_M)."""
+    from .. import locate as L
+
+    flat = Vector((at.x - eye.x, at.y - eye.y, 0.0))
+    if flat.length < 2 * L.WALL_SLACK_M:
+        return False
+    way = flat.normalized()
+    base = max(at.z, floor_z)
+    scene = bpy.context.scene
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    reach = flat.length - L.WALL_SLACK_M
+    for h in L.WALL_HEIGHTS_M:
+        origin = Vector((eye.x, eye.y, base + h))
+        if not scene.ray_cast(depsgraph, origin, way, distance=reach)[0] and (
+            hidden is None or hidden.ray_cast(origin, way, reach)[0] is None
+        ):
+            return False
+    return True
+
+
 #: Words in a mesh's or its materials' names that make it a plant (a pot plant, a bush).
 PLANT_WORDS = ("plant", "leaf", "leaves", "foliage", "bush", "shrub", "fern", "ivy", "植", "葉", "観葉")
 
@@ -147,6 +169,9 @@ def make_room(plan: dict, built: dict, shot: dict, named=()) -> list[dict]:
     if cam is None:
         return []
     eye = Vector(cam.position)
+    from .locate import hidden_tree
+
+    hidden = hidden_tree()
     cache: dict[str, list[dict]] = {}
     found = []
     for person in persons:
@@ -157,6 +182,9 @@ def make_room(plan: dict, built: dict, shot: dict, named=()) -> list[dict]:
             top = Vector(cam.ray(((person.box[0] + person.box[2]) / 2, person.box[1]))).normalized()
             hits = _hits(eye, direction, 16)
             floors = [(d, o, n, loc) for d, o, n, loc in hits if n.z >= UP_NZ and floorlike(o)]
+            # (Not past a wall or a glass wall: a figure drawn small is not a person on the terrace beyond the
+            # glass, r12 3831; its size is the drawing's own.)
+            floors = [f for f in floors if not _walled(eye, f[3], floors[0][3].z, hidden)]
             # The floor where the figure is a person's size (the first such along the ray).
             floor = next((f for f in floors if P.a_person(P.height_over(eye, f[3], top))), None)
             if floors and floor is None:

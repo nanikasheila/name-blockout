@@ -1808,6 +1808,9 @@ def add_place(place: dict, detail: bool = False):
                 shown.hide_render = False
     # What the .blend leaves out of its renders (a van switched off for some takes) is not part of the place, unless
     # the author shows it (moves[].show): else it would cast shadows in the check that the picture does not show.
+    # (Kept aside, out of the scene: a glass wall the file hides is still a wall no one walks through, for the
+    # checks of where the rough's people stand: blender/locate.py hidden_tree.)
+    coll["nb_hidden"] = [o.name for o in coll.all_objects if o.hide_render and o.type == "MESH"]
     for o in list(coll.all_objects):
         if o.hide_render:
             for c in list(o.users_collection):

@@ -29,6 +29,21 @@ STAND_WIDE_M = 0.6
 STAND_LEVEL_M = 0.05
 
 
+def hidden_tree(meshes=()) -> BVHTree | None:
+    """The meshes a place's file hides from its renders (scene.add_place keeps their names: nb_hidden), and those of
+    `meshes` hidden, as one tree: none when there are none."""
+    objs = [o for o in meshes if o.type == "MESH" and o.hide_render]
+    for c in bpy.data.collections:
+        objs += [o for n in c.get("nb_hidden") or [] if (o := bpy.data.objects.get(n)) is not None and o.type == "MESH"]
+    verts, polys = [], []
+    for o in {o.name: o for o in objs}.values():
+        m = o.matrix_world
+        base = len(verts)
+        verts.extend((m @ v.co)[:] for v in o.data.vertices)
+        polys.extend([base + i for i in p.vertices] for p in o.data.polygons)
+    return BVHTree.FromPolygons(verts, polys, all_triangles=False) if polys else None
+
+
 class Place:
     """A place's meshes as one tree of triangles, each triangle knowing its object."""
 
@@ -63,6 +78,8 @@ class Place:
         # (A plant's leaves hang over nothing a person stands under.)
         self.plants = frozenset(i for i, o in enumerate(meshes) if o.type == "MESH" and plantlike(o))
         self.tree = BVHTree.FromPolygons(verts, polys, all_triangles=False) if polys else None
+        # (With what is hidden from the picture too: a glass wall the file hides is still a wall to walk into.)
+        self.hidden = hidden_tree(meshes)
         xyz = np.array(verts, dtype=float) if verts else np.zeros((1, 3))
         self.low = xyz.min(axis=0)
         self.high = xyz.max(axis=0)
@@ -165,6 +182,26 @@ class Place:
                 return True
         return False
 
+    def walled_off(self, at: Vector, feet: Vector) -> bool:
+        """Whether a wall or a glass wall stands between the eye's spot and feet on a floor (seen over it, through
+        the glass: r12 3831): what is across the way from one to the other at a person's knee, waist and head over
+        the feet's floor, all three (a desk or a sofa is across it at one or two)."""
+        flat = Vector((feet.x - at.x, feet.y - at.y, 0.0))
+        if flat.length < 2 * L.WALL_SLACK_M:
+            return False
+        way = flat.normalized()
+        # (Over the higher of the two floors: a terrace a step under the room's floor is seen past its glass's sill.)
+        under = self.tree.ray_cast(at, DOWN, L.NOTHING_M)[0]
+        base = max(feet.z, under.z if under is not None else feet.z)
+        for h in L.WALL_HEIGHTS_M:
+            origin = Vector((at.x, at.y, base + h))
+            reach = flat.length - L.WALL_SLACK_M
+            if self.tree.ray_cast(origin, way, reach)[0] is None and (
+                self.hidden is None or self.hidden.ray_cast(origin, way, reach)[0] is None
+            ):
+                return False
+        return True
+
     def clear(self, at: Vector) -> bool:
         """Nothing within reach of the eye round it."""
         for k in range(8):
@@ -235,16 +272,19 @@ def _score(place: Place, at: Vector, rays, feet=()) -> tuple[float, dict]:
         dist[i], things[i], nz[i] = place.cast(at, Vector(d))
     score, parts = L.score_view(dist, things, nz, rows, below, place.floor_things)
     # The rough's people: their feet on a floor, not on a thing.
-    on_floor = on_thing = 0
+    on_floor = on_thing = outside = 0
     for d in feet:
         far, owner, up = place.cast(at, Vector(d))
         if owner < 0 or up < L.STAND_NZ:
             continue
         if place.floorlike[owner]:
-            on_floor += L.FEET_NEAR_M <= far <= L.FEET_FAR_M
+            if place.walled_off(at, at + Vector(d).normalized() * far):
+                outside += 1
+            else:
+                on_floor += L.FEET_NEAR_M <= far <= L.FEET_FAR_M
         else:
             on_thing += 1
-    extra, feet_parts = L.feet_score(on_floor, on_thing, len(feet))
+    extra, feet_parts = L.feet_score(on_floor, on_thing, len(feet), outside)
     return score + extra, {**parts, **feet_parts}
 
 
@@ -409,6 +449,28 @@ def repair_spot(shot: dict, place: Place, areas: list[dict]) -> tuple[L.Spot, li
     return (best, why) if best is not None else None
 
 
+def feet_walled_off(shot: dict, place: Place) -> int:
+    """How many of the rough's people stand past a wall or a glass wall from the camera (Place.walled_off)."""
+    if not shot.get("frame") or place.tree is None:
+        return 0
+    try:
+        cam = fit_camera(shot)
+    except CameraError:
+        return 0
+    if cam is None:
+        return 0
+    at = Vector(cam.position)
+    n = 0
+    for person in people_of(shot, frame_of(shot["frame"])):
+        if person.feet is None:
+            continue
+        d = Vector(cam.ray(person.feet)).normalized()
+        far, owner, up = place.cast(at, d)
+        if owner >= 0 and up >= L.STAND_NZ and place.floorlike[owner] and place.walled_off(at, at + d * far):
+            n += 1
+    return n
+
+
 def figure_spot(shot: dict, place: Place) -> str | None:
     """The spot's eye height (camera.positionM) set to what the rough's people say, when they come out no person's
     size on the floor under it (locate.figure_eye): `shot` changed, with the tool's assumption; the words, or None."""
@@ -419,7 +481,13 @@ def figure_spot(shot: dict, place: Place) -> str | None:
     if said is None:
         return None
     eye, words = said
-    shot["camera"]["positionM"] = [round(pos[0], 3), round(pos[1], 3), round(floor + eye, 3)]
+    new = [round(pos[0], 3), round(pos[1], 3), round(floor + eye, 3)]
+    # (Not to a height that sets the people past a wall or a glass wall: r12 3831, the eye lifted from 1.5 m to
+    # 2.52 m put two of them on the terrace past the glass. Their size is the drawing's own: a manga's people grow
+    # and shrink, the room does not.)
+    if feet_walled_off(dict(shot, camera={**shot["camera"], "positionM": new}), place) > feet_walled_off(shot, place):
+        return None
+    shot["camera"]["positionM"] = new
     shot.setdefault("requirement", {}).setdefault("assumptions", []).append(
         {"path": "camera.positionM", "value": shot["camera"]["positionM"], "by": "tool", "note": words}
     )

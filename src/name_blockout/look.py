@@ -69,8 +69,10 @@ KEY_LABELS = {
     "interior": "天井の明かり",
     "street": "街灯",
 }
-#: How wide the light looks (degrees: soft shadows) for the lights that are not the sun.
-KEY_ANGLES = {"window": 6.0, "interior": 30.0, "street": 3.0}
+#: How wide the light looks (degrees: soft shadows) for the lights that are not the sun. (The ceiling's light was
+#: 30°: r12 "the shadows are swollen blobs with round corners, a CG soft shadow cut at a threshold: they follow no
+#: leg, seat or top", four rooms; 10° keeps a chair's legs apart in its shadow on the floor.)
+KEY_ANGLES = {"window": 6.0, "interior": 10.0, "street": 3.0}
 #: Indoors: how strong the light is, and the light from outside (the sky's part).
 INDOOR_LIGHT = 3.0
 INDOOR_SKY = 0.25

@@ -689,12 +689,12 @@ def to_svg(top: dict) -> str:
                     means = place_word(o["name"]).split("（")[0]
                     if not any(m == means and math.hypot(mx - x, my - y) < SAME_NAME_PX for m, x, y in named):
                         named.append((means, mx, my))
-                        words = place_word(o["name"])
+                        label = place_word(o["name"])
                         if cut and cut.get("cutM") is not None and o["heightM"][1] < cut["cutM"]:
                             # Under the cut (a dais, a low shelf, a desk): how high, from the floor (r11: "the top
                             # view draws the walls and the desks, not the dais 0.2 m high the panel shows").
-                            words += f"・高さ {o['heightM'][1] - cut.get('floorM', 0.0):.1f} m"
-                        out.append(name(mx, my + 4, words))
+                            label += f"・高さ {o['heightM'][1] - cut.get('floorM', 0.0):.1f} m"
+                        out.append(name(mx, my + 4, label))
                     break
 
     # The camera: where it stands, and its angle of view.

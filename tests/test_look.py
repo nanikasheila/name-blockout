@@ -104,7 +104,8 @@ def test_indoors_the_light_is_the_room_s():
     assert setting == "indoor" and assumed["path"] == "look.setting" and "ソファ" in assumed["note"]
     light, notes = lighting(shot["look"], 90.0, setting)
     assert light["setting"] == "indoor" and light["sun"]["side"] == "interior" and light["sun"]["strength"] > 0
-    assert light["sun"]["elevationDeg"] == 80.0 and light["sun"]["angleDeg"] >= 20
+    # (Soft, but not so soft that a chair's shadow on the floor is a blob: r12.)
+    assert light["sun"]["elevationDeg"] == 80.0 and 5 < light["sun"]["angleDeg"] <= 12
     assert [n["path"] for n in notes] == ["look.weather", "look.light.key"]
     # Through a window: low, from the left of the view; none at night.
     window, _ = lighting({"timeOfDay": "noon", "light": {"key": "window"}}, 90.0, "indoor")

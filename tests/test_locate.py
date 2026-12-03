@@ -496,3 +496,12 @@ def test_heads_seen_over_the_eye_level_put_the_eye_under_them(monkeypatch):
     assert got is not None and abs(got[0] - max(0.3, most)) < 1e-6 and "アイレベルより上" in got[1]
     # Under it already: nothing to say.
     assert heads_eye(shot, max(0.3, most) - 0.1) is None
+
+
+def test_feet_outside_the_eyes_room_count_against_a_spot():
+    inside, _ = L.feet_score(2, 0, 2)
+    half_out, parts = L.feet_score(1, 0, 2, outside=1)
+    assert half_out < inside and parts["feetOutside"] == 0.5
+    # As much as feet on a thing: a person past the glass is no more right than one on a sofa.
+    assert L.feet_score(1, 0, 2, outside=1)[0] == L.feet_score(1, 1, 2)[0]
+    assert "feetOutside" not in L.feet_score(2, 0, 2)[1]

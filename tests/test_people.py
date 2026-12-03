@@ -211,3 +211,45 @@ def test_a_figure_cut_by_the_panel_has_its_near_clutter_taken_out(tmp_path):
     found = make_room({}, {"place": place}, shot)
     assert any(m.startswith("screen") for m in found[0].get("moved", [])), found
     assert len(bpy.data.objects["screen"].data.vertices) == 0
+
+
+@needs_blender
+def test_a_wall_or_a_hidden_glass_wall_keeps_feet_on_its_own_side():
+    import bmesh
+    import bpy
+    from mathutils import Vector
+
+    from name_blockout.blender.locate import Place, hidden_tree
+    from name_blockout.blender.people import _walled
+
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    coll = bpy.data.collections.new("家")
+    bpy.context.scene.collection.children.link(coll)
+
+    def box(name, lo, hi):
+        bm = bmesh.new()
+        r = bmesh.ops.create_cube(bm, size=1.0)
+        for v in r["verts"]:
+            v.co = Vector([(lo[k] + hi[k]) / 2 + v.co[k] * (hi[k] - lo[k]) for k in range(3)])
+        mesh = bpy.data.meshes.new(name)
+        bm.to_mesh(mesh)
+        obj = bpy.data.objects.new(name, mesh)
+        coll.objects.link(obj)
+        return obj
+
+    box("floor", (-10, -10, -0.1), (10, 10, 0.0))
+    box("desk", (2.0, -1.0, 0.0), (2.6, 1.0, 0.75))
+    # A glass wall at x = 4, from the floor to 2.5 m, that the file hides from its renders (kept aside: nb_hidden).
+    glass = box("glass_wall", (4.0, -10, 0.0), (4.02, 10, 2.5))
+    glass.hide_render = True
+    coll["nb_hidden"] = ["glass_wall"]
+    coll.objects.unlink(glass)
+    bpy.context.view_layer.update()
+    eye = Vector((0.0, 0.0, 1.5))
+    hidden = hidden_tree()
+    # Past the desk: in the room. Past the glass: outside it, however it is hidden.
+    assert not _walled(eye, Vector((3.2, 0.0, 0.0)), 0.0, hidden)
+    assert _walled(eye, Vector((6.0, 0.0, 0.0)), 0.0, hidden)
+    assert not _walled(eye, Vector((6.0, 0.0, 0.0)), 0.0, None)
+    place = Place([o for o in coll.all_objects if o.type == "MESH"])
+    assert place.walled_off(eye, Vector((6.0, 0.5, 0.0))) and not place.walled_off(eye, Vector((3.2, 0.5, 0.0)))
