@@ -70,7 +70,7 @@ from ..lines import (
     hidden_strokes,
     tone_floor,
 )
-from ..materials import CAST_MOST, DEFAULT, GLASS_MIRROR, GLASS_MIRROR_BASE, LIBRARY, cast_deeper, mirrors, seen
+from ..materials import CAST_MOST, DEFAULT, GLASS, GLASS_MIRROR, GLASS_MIRROR_BASE, LIBRARY, NO_DAYLIGHT, cast_deeper, mirrors, seen
 from ..touch import hatching, screen_dots, tones_of, touch_of
 from ..town import street_lines
 from .picture import load as _load
@@ -302,6 +302,13 @@ GLASS_STREAK_KEPT = 0.3
 #: …and a pane in the shade shows them too (the sky is mirrored whether the sun reaches the pane or not), this
 #: dense instead of white: under deep eaves a glass wall is otherwise one grey board.
 GLASS_STREAK_SHADE = 0.3
+#: Seen from inside by day a pane is the daylight's white: its streaks this dense (a tone), as a manga's window.
+GLASS_INDOOR_STREAK = 0.3
+
+
+def indoor_glass(m: dict, setting: str | None, time_of_day: str | None) -> bool:
+    """Whether a material is glass seen from a room by day (white, with streaks of a tone)."""
+    return m.get("name") == GLASS and not m.get("beta") and (setting or "outdoor") == "indoor" and time_of_day not in NO_DAYLIGHT
 
 
 def _mirror(name: str, grey: float, share: float, pen_per_m: float, streaks: float | None):
@@ -927,6 +934,11 @@ def _set_materials(built: dict, plan: dict, which: str, ground, foreground: floa
         if mirrors(m, lighting.get("setting"), lighting.get("timeOfDay")):
             streak = 0.0 if which == "tone" else GLASS_STREAK_SHADE
             return _mirror(f"dev_mirror_{which}", _linear(1.0 - GLASS_MIRROR_BASE), GLASS_MIRROR, pen_per_m, streak)
+        if indoor_glass(m, lighting.get("setting"), lighting.get("timeOfDay")):
+            # Glass seen from a room by day: the daylight's white, with the slanting streaks that tell it is glass
+            # (a tone, not the sky's white: r12 "the glass is a white face with its frame's lines, no different from
+            # a wall").
+            return _mirror(f"dev_glass_in_{which}", grey(m), 0.0, pen_per_m, GLASS_INDOOR_STREAK)
         if m.get("name") == TILED and not m["beta"]:
             # A tiled roof: its tiles' joints in a denser tone.
             joint = _linear(max(0.0, 1.0 - m[which] - TILE_JOINT_DARKER))

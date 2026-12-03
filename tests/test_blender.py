@@ -1553,3 +1553,14 @@ def test_texture_lines_end_where_they_close_up_into_a_net():
     sparse = np.zeros((h, w), dtype=bool)
     sparse[::80, :] = True
     assert crowded_from(sparse, distance, seen) == float("inf")
+
+
+@needs_blender
+def test_glass_seen_from_a_room_by_day_is_white_with_streaks():
+    from name_blockout.blender.develop import indoor_glass
+    from name_blockout.materials import LIBRARY
+
+    glass = LIBRARY["ガラス"].as_dict()
+    assert indoor_glass(glass, "indoor", None) and indoor_glass(glass, "indoor", "noon")
+    assert not indoor_glass(glass, "outdoor", "noon") and not indoor_glass(glass, "indoor", "night")
+    assert not indoor_glass(LIBRARY["白壁"].as_dict(), "indoor", None)
