@@ -658,7 +658,7 @@ def subject_score(cam, place: Place, at: Vector, subjects) -> tuple[float, dict]
             if top is not None and foot is not None:
                 tall = abs(foot[1] - top[1])
                 if tall < SUBJECT_LEAST * h:
-                    score -= SUBJECT_SIZE * weight * min(math.log(SUBJECT_LEAST * h / max(tall, 1.0)), 2.0)
+                    score -= SUBJECT_SMALL * weight * min(math.log(SUBJECT_LEAST * h / max(tall, 1.0)), 2.0)
         if sub.get("tall"):
             top, foot = held.project((p[0], p[1], p[2] + up)), held.project((p[0], p[1], p[2] - up))
             if top is not None and foot is not None and abs(foot[1] - top[1]) > 1.0:
@@ -693,8 +693,11 @@ SUBJECT_OFF = 2.0
 SUBJECT_SIZE = 1.0
 #: A subject's sides cut by the frame (all four out: this much).
 SUBJECT_CUT = 1.5
-#: A subject the rough gives no size: at least this share of the picture's height.
-SUBJECT_LEAST = 0.15
+#: A subject the rough gives no size: at least this share of the picture's height, the shortfall counting this
+#: much (r14 3804: a van the words name, "早く乗ってください", 29 m off at 13 % of the height behind a gate post: three
+#: evaluators' blocker; with 15 % and the size's own weight it cost the spot 0.14).
+SUBJECT_LEAST = 0.25
+SUBJECT_SMALL = 2.5
 
 
 #: The second vanishing point's axis for the first's (90° left of it, as camera.py turns the world).
