@@ -45,6 +45,7 @@ from ..finish import (
     finish_tones,
     lamp_shade,
     leaf_black_masses,
+    lighten_clear,
     near_lines,
     picture_beta,
     room_floor,
@@ -1468,7 +1469,10 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
     beta, finish_info["betaUnder"] = picture_beta(
         open_wide, surfaces, upright, beta_where, plan["render"]["dpi"] / 25.4, faces=light.get("key") == "interior"
     )
-    beta &= ~clear_of(beta.shape, plan["develop"].get("clear"))
+    clear = clear_of(beta.shape, plan["develop"].get("clear"))
+    beta &= ~clear
+    # (A thing's own black there too: a screen tone, finish.lighten_clear.)
+    tone[..., :3] = (1.0 - lighten_clear(1.0 - tone[..., 0], clear, (tone[..., 3] > 0.5) & ~leaves & ~far_band))[..., None]
     tone[beta, :3] = 0.0
     finish_info["betaShare"] = round(float(beta.mean()), 4)
     files["トーン"] = _save(out_dir / "トーン.png", tone)

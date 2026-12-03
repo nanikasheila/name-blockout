@@ -319,3 +319,11 @@ def test_a_room_with_nothing_closing_over_its_surfaces_gets_its_darkest_faces_bl
     # Nothing in shade, or outdoors (a street's paving in shade): none.
     assert not picture_beta(open_sky, keys, upright, np.zeros_like(where), 4.0, faces=True)[0].any()
     assert not picture_beta(open_sky, keys, upright, where, 4.0)[0].any()
+
+
+def test_a_things_own_black_behind_a_head_is_a_tone_there():
+    density = np.ones((10, 10), dtype=np.float32)
+    density[:, 5:] = 0.3
+    clear = F.clear_of(density.shape, [[0, 0, 3, 3]])
+    out = F.lighten_clear(density, clear, np.ones_like(clear))
+    assert out[1, 1] == F.CLEAR_DARK and out[8, 1] == 1.0 and out[1, 6] == 0.3

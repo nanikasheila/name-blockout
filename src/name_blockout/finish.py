@@ -492,6 +492,19 @@ def _grow(mask: np.ndarray, r: int) -> np.ndarray:
     return box_count(mask, r) > 0
 
 
+#: A thing's own black (a black car, a screen that is off, dark paint) behind a rough's head or a balloon is this
+#: screen tone there instead (r17: "the black stand right behind the aunt's face, 82 % of her head's box black"; the
+#: picture's own ベタ already keeps clear of them).
+CLEAR_DARK = 0.5
+
+
+def lighten_clear(density: np.ndarray, clear: np.ndarray, where: np.ndarray) -> np.ndarray:
+    """`density` (0 white … 1 black) with its black inside `clear` (and `where`) made CLEAR_DARK."""
+    out = density.copy()
+    out[clear & where & (density >= 0.98)] = CLEAR_DARK
+    return out
+
+
 def clear_of(shape: tuple[int, int], boxes) -> np.ndarray:
     """The pixels inside `boxes` (x0, y0, x1, y1 px): the rough's heads and the balloons, where no ベタ goes (r2: "a
     black box behind the face, 21 % of the head's box black: it fights the figure's outline")."""
@@ -516,8 +529,9 @@ def near_lines(ink: np.ndarray, r: int) -> np.ndarray:
 LEAF_BLACK_MOST = 0.1
 #: A leaf's black in pieces smaller than this square (mm on the paper) is a speck of the render, not a shade: it
 #: takes its shade's tone (r11: a crown 25–50 m off "a render cut at a threshold", black flecks of 1–5 mm all over
-#: it, 17 % of its tone; one black under a clump, not a scatter).
-LEAF_BLACK_LEAST_MM = 1.0
+#: it, 17 % of its tone; one black under a clump, not a scatter). r17: still "a scatter of black chips, 2079 of 2326
+#: pieces under 30 px (2.5 mm)" in two gardens: a pen's black under a clump is at least 2 mm across.
+LEAF_BLACK_LEAST_MM = 2.0
 
 
 def leaf_black_masses(black: np.ndarray, px_per_mm: float, least_mm: float = LEAF_BLACK_LEAST_MM) -> np.ndarray:

@@ -316,8 +316,13 @@ def boundary_depths(
         depth = np.where(joint, FINEST_DEPTH * np.minimum(1.0, q * d_ref) ** 2, depth)
     if natural is not None:
         # A natural thing is told by its shade, not by a line round it: its own boundaries get none, but in the
-        # near band the finest (there a line may tell a thing by its silhouette).
-        depth = np.where(thing & natural, np.where(z <= NEAR_M, np.minimum(depth, FINEST_DEPTH), 0.0), depth)
+        # near band the finest where it meets what is not natural (its silhouette against the sky, a wall, the
+        # ground): never between its own leaves and twigs (r17: "every leaf and twig outlined in 0.17 mm, 625 and
+        # 822 bits of line under 40 px in two crowns"; the author: "trees by their shade, not their outline").
+        rim = np.zeros(q.shape, dtype=bool)
+        for dy, dx in _SHIFTS:
+            rim |= ~_shift(natural & thing, dy, dx)
+        depth = np.where(thing & natural, np.where((z <= NEAR_M) & rim, np.minimum(depth, FINEST_DEPTH), 0.0), depth)
     depth[depth < 1e-3] = 0.0  # rounding on an even plane
     depth[(depth > 0) & (_count(depth > 0, 2) < SPECK_UNDER)] = 0.0
     return depth.astype(np.float32), d_ref, deepest

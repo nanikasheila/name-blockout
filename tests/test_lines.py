@@ -205,6 +205,21 @@ def test_a_natural_thing_has_no_outline_of_its_own_beyond_the_near_band():
     assert depth[30, 70] > 0.0 and depth[30, 49] == 0.0 and depth[30, 50] == 0.0
 
 
+def test_a_crown_is_lined_round_its_silhouette_never_between_its_own_leaves():
+    """A crown 8 m off against the sky, a clump of its leaves standing 1 m before the rest: the clump's edge
+    within the crown gets no line; the crown's edge against the sky keeps the finest."""
+    h, w = 60, 60
+    z = np.full((h, w), 1.0, dtype=np.float32)
+    thing = np.zeros((h, w), dtype=bool)
+    thing[10:50, 10:50] = True
+    z[10:50, 10:50] = 8.0
+    z[20:35, 20:35] = 7.0  # the clump nearer
+    natural = thing.copy()
+    depth, *_ = boundary_depths(z, thing, None, None, d_ref=8.0, deepest=8.0, natural=natural)
+    assert depth[34, 27] == 0.0 and depth[27, 34] == 0.0  # the clump's edge, inside the crown
+    assert depth[10, 30] == approx(FINEST_DEPTH)  # the crown against the sky
+
+
 def test_a_thing_thinner_than_its_line_is_drawn_with_the_finest():
     """A wire 3 pixels wide before the sky, in the foreground: its boundary is as deep as any, but a line 0.5 mm
     wide on each side would make it three times as thick as it is. It gets the finest line; a wide thing beside it
