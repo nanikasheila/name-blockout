@@ -28,3 +28,22 @@ def test_every_lower_requirement_has_a_source():
     for item in checker.parse(ROOT / "docs" / "requirements.md"):
         if item["id"].startswith("NB"):
             assert "20" in item["fields"].get("出典", ""), f"{item['id']} has no dated source"
+
+
+def test_the_checker_catches_a_broken_parent_and_a_stray_spec(tmp_path):
+    checker = _checker()
+    text = (ROOT / "docs" / "requirements.md").read_text(encoding="utf-8")
+    head, _, rest = text.partition("### NB1 ")
+    rest = rest.replace("- **親**: NBG1\n", "- **親**: TYPO\n", 1).replace("  - NB1.1 ", "  - NB999.1 ", 1)
+    broken = head + "### NB1 " + rest
+    path = tmp_path / "requirements.md"
+    path.write_text(broken, encoding="utf-8")
+    problems = checker.check([path])
+    assert any("TYPO" in p for p in problems)
+    assert any("NB999.1" in p for p in problems)
+
+
+def test_the_checker_refuses_a_document_without_requirements(tmp_path):
+    path = tmp_path / "empty.md"
+    path.write_text("# 要求定義書\n\n| 表 | だけ |\n", encoding="utf-8")
+    assert _checker().check([path])

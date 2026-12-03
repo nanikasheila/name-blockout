@@ -7,7 +7,8 @@ This checks what a reader (person or agent) relies on, not the wording:
 - IDs are unique, and spec items (`NB1.2`) are unique too.
 - Each requirement has 優先度・状態・実現・タグ・なぜ・出典 (and 親・確かめ方 unless it is an upper one, NBG).
 - 優先度・状態・実現 use the allowed words; タグ come from the list in chapter 0.
-- Every 親 names a requirement that exists in the given files; 「置き換え → X」 names one too.
+- Every 親 is only IDs (separated by spaces or 、・) of requirements in the given files; 「置き換え → X」 names one too.
+- A spec item belongs to its heading (`NS1.2` under `### NS1`), and the files hold at least one requirement.
 
 Usage: python3 tools/check_requirements.py docs/requirements.md  (tests/test_requirements_doc.py runs it)
 name-blockout's requirements stand alone (2026-12-03), so this checker is its own, not a copy.
@@ -71,6 +72,8 @@ def check(paths: list[Path]) -> list[str]:
                 problems.append(f"{where}: {key} はすでに {seen[key]} にある")
             else:
                 seen[key] = where
+    if not items:
+        problems.append("要求が 1 件も見つからない（`### ID 文` の見出しがない）")
     known = {item["id"] for item in items}
     for item in items:
         fields, where, rid = item["fields"], item["where"], item["id"]
@@ -95,7 +98,13 @@ def check(paths: list[Path]) -> list[str]:
         for tag in re.findall(r"`([^`]+)`", fields.get("タグ", "")):
             if tag not in TAGS:
                 problems.append(f"{where}: {rid} のタグ「{tag}」は 0 章の一覧にない")
-        for parent in re.findall(ID, fields.get("親", "")):
+        for spec, spec_where in item["specs"]:
+            if not spec.startswith(rid + "."):
+                problems.append(f"{spec_where}: 要求仕様 {spec} は {rid} の下にある")
+        parents = fields.get("親", "")
+        if parents and not re.fullmatch(rf"{ID}(?:\s*[、・\s]\s*{ID})*", parents):
+            problems.append(f"{where}: {rid} の親「{parents}」は ID だけで書く")
+        for parent in re.findall(ID, parents):
             if parent not in known:
                 problems.append(f"{where}: {rid} の親 {parent} がない")
     return problems
