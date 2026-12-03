@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-"""Check the requirement documents (docs/requirements/*.md) for the rules in their chapter 0.
+"""Check docs/requirements.md for the rules in its chapter 0.
 
 Every requirement is a level-3 heading `### <ID> <text>` followed by `- **<field>**: <value>` lines.
 This checks what a reader (person or agent) relies on, not the wording:
 
-- IDs are unique across the given files, and spec items (`NS1.2`) are unique too.
-- Each requirement has 優先度・状態・実現・タグ・なぜ・出典 (and 確かめ方 unless it is a copy of an upper one).
+- IDs are unique, and spec items (`NB1.2`) are unique too.
+- Each requirement has 優先度・状態・実現・タグ・なぜ・出典 (and 親・確かめ方 unless it is an upper one, NBG).
 - 優先度・状態・実現 use the allowed words; タグ come from the list in chapter 0.
 - Every 親 names a requirement that exists in the given files; 「置き換え → X」 names one too.
 
-Usage: python3 tools/check_requirements.py docs/requirements/*.md  (name-blockout: docs/requirements.md)
-The original lives in nanikasheila/name-studio tools/; keep the copies the same.
-Standard library only, so the same file can be copied into the other repositories' checks.
+Usage: python3 tools/check_requirements.py docs/requirements.md  (tests/test_requirements_doc.py runs it)
+name-blockout's requirements stand alone (2026-12-03), so this checker is its own, not a copy.
+Standard library only.
 """
 
 from __future__ import annotations
@@ -20,14 +20,15 @@ import re
 import sys
 from pathlib import Path
 
-ID = r"(?:G|C|W|NS|NB|SP|CF)\d+"
+ID = r"(?:NBG|NBC|NBW|NB)\d+"
+UPPER = "NBG"
 HEADING = re.compile(rf"^###\s+({ID})\s+\S")
 FIELD = re.compile(r"^- \*\*(.+?)\*\*:\s*(.*)$")
 SPEC = re.compile(rf"^\s+- ({ID}(?:\.\d+)+)\s")
 PRIORITIES = {"必須", "高", "中", "低"}
 STATES = ("有効", "保留", "見送り", "置き換え")
 DONE = {"済", "一部", "未"}
-TAGS = set("守る CSP互換 往復 速さ 直感 動的 見開き ペン 構成 書き出し 背景 品質 配布 設定 ヘルプ AI ライセンス 確認 進め方".split())
+TAGS = set("守る 速さ 品質 背景 確認 ライセンス 進め方 書き出し 設定 AI".split())
 REQUIRED = ("優先度", "状態", "実現", "タグ", "なぜ", "出典")
 
 
@@ -74,11 +75,11 @@ def check(paths: list[Path]) -> list[str]:
     for item in items:
         fields, where, rid = item["fields"], item["where"], item["id"]
         copy = "写し" in fields.get("状態", "")
-        needed = REQUIRED + (() if copy or rid.startswith("G") else ("確かめ方",))
+        needed = REQUIRED + (() if copy or rid.startswith(UPPER) else ("確かめ方",))
         for name in needed:
             if not fields.get(name):
                 problems.append(f"{where}: {rid} に「{name}」がない")
-        if not rid.startswith("G") and not fields.get("親"):
+        if not rid.startswith(UPPER) and not fields.get("親"):
             problems.append(f"{where}: {rid} に「親」がない")
         if fields.get("優先度") and fields["優先度"] not in PRIORITIES:
             problems.append(f"{where}: {rid} の優先度「{fields['優先度']}」は {sorted(PRIORITIES)} のどれでもない")
