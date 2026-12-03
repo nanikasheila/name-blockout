@@ -428,3 +428,42 @@ def test_a_place_objects_english_name_says_its_kind():
     shot = {"intent": {"scene": {"title": "局長の連絡"}, "dialogue": []}}
     assert ("tv", "画面") in named_things({}, shot)
     assert ("tv", "画面") not in named_things({}, {"intent": {"dialogue": ["叔母「こんにちは」"]}})
+
+
+def test_an_eye_over_the_beams_of_a_room_comes_down_under_them():
+    """r11: a high angle's eye at 3.9 m in a living room with beams at 2.35 m saw the beams' and the lamps' tops."""
+    import bmesh
+    import bpy
+    from mathutils import Vector
+
+    from name_blockout.blender.locate import Place
+
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    meshes = []
+
+    def box(name, lo, hi):
+        bm = bmesh.new()
+        bmesh.ops.create_cube(bm, size=1.0)
+        for v in bm.verts:
+            v.co = Vector([lo[i] + (v.co[i] + 0.5) * (hi[i] - lo[i]) for i in range(3)])
+        mesh = bpy.data.meshes.new(name)
+        bm.to_mesh(mesh)
+        o = bpy.data.objects.new(name, mesh)
+        bpy.context.scene.collection.objects.link(o)
+        meshes.append(o)
+
+    # A room 10 m square, 5 m high, a beam across it 2.35–2.55 m.
+    box("floor", (-5, -5, -0.2), (5, 5, 0.0))
+    box("roof", (-5, -5, 5.0), (5, 5, 5.2))
+    for name, lo, hi in (("wall_n", (-5, 5, 0), (5, 5.2, 5)), ("wall_s", (-5, -5.2, 0), (5, -5, 5))):
+        box(name, lo, hi)
+    for name, lo, hi in (("wall_e", (5, -5, 0), (5.2, 5, 5)), ("wall_w", (-5.2, -5, 0), (-5, 5, 5))):
+        box(name, lo, hi)
+    box("beam", (-5, -0.1, 2.35), (5, 0.1, 2.55))
+    place = Place(meshes)
+    assert abs(place.hanging_under(Vector((0.0, 1.0, 3.9))) - 2.35) < 1e-4
+    eye = place.eye(0.0, 1.0, 0.0, 3.9)
+    assert abs(eye.z - 2.15) < 1e-4 and place.hanging_under(eye) is None
+    # Away from the beam (over 3 m), or under it already: as it is.
+    assert place.hanging_under(Vector((0.0, 4.0, 3.9))) is None
+    assert place.eye(0.0, 1.0, 0.0, 1.5).z == 1.5

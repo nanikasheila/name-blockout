@@ -129,12 +129,15 @@ def _delete(obj, verts: list[int]) -> None:
     obj.data.update()
 
 
-def make_room(plan: dict, built: dict, shot: dict) -> list[dict]:
+def make_room(plan: dict, built: dict, shot: dict, named=()) -> list[dict]:
     """Take the place's movable things out of the rough's people's room; what was moved, what a head is behind, and
-    where the feet are (the top view shows them). The author's own things stay."""
+    where the feet are (the top view shows them). The author's own things stay, and the place's things of the kinds
+    the words name (`named`: the screen a call is on, r12 試し: a figure before the wall took the screen off it)."""
+    from ..locate import place_kind
+
     frame = frame_of(shot["frame"])
     persons = P.people_of(shot, frame)
-    place = [o for o in built.get("place") or [] if o.type == "MESH" and not o.hide_render]
+    place = [o for o in built.get("place") or [] if o.type == "MESH" and not o.hide_render and place_kind(o.name) not in set(named)]
     if not persons or not place:
         return []
     try:

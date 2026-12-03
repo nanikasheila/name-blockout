@@ -89,6 +89,14 @@ EYE_OVER_SLAB_M = 1.2
 SLAB_M = 0.8
 ROOM_UNDER_M = 2.0
 CEILING_CLEAR_M = 0.2
+ABOVE_HANGING = "目が梁・照明（天井から下がった物）より上にある"
+#: Indoors (something over the eye), the eye is over the things hanging from a ceiling (beams, lamps, a loft's edge)
+#: when, from HANG_FROM_M over its floor (over a standing person's head) at points within HANG_REACH_M of it, a ray
+#: up meets a face looking down under the eye. It goes down to CEILING_CLEAR_M under the lowest (r11: two eyes the
+#: rough's high angle set at 3.1 and 3.9 m in a living room with beams at 2.35 m: "the camera sees the tops of the
+#: beams and the lamps' boxes, over the ceiling a person could not be").
+HANG_FROM_M = 2.0
+HANG_REACH_M = 3.0
 
 
 #: A place's object named in English (a model's names) for the kinds the words name (shapes.KINDS).
@@ -102,6 +110,7 @@ PLACE_KIND_NAMES = {
     "bus": ("bus",),
     "sofa": ("sofa", "couch"),
     "table": ("table", "desk"),
+    "chair": ("chair", "stool"),
     "bed": ("bed",),
     "shelf": ("shelf", "shelves"),
     "bench": ("bench",),

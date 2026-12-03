@@ -293,3 +293,28 @@ def test_a_leafs_black_specks_go_its_masses_stay():
     black[40:44, 40:44] = True
     kept = F.leaf_black_masses(black, 10.0)
     assert kept[5:25, 5:25].all() and not kept[40:44, 40:44].any()
+
+
+def test_a_room_with_nothing_closing_over_its_surfaces_gets_its_darkest_faces_black():
+    """r11: an office with a high ceiling had 0 % black; its darkest faces in shade, whole, are its ベタ."""
+    from name_blockout.finish import BETA_LEAST_SHARE, picture_beta
+
+    h, w = 200, 300
+    keys = np.zeros((h, w), dtype=np.int64)
+    open_sky = np.full((h, w), 0.8, dtype=np.float32)
+    upright = np.ones((h, w), dtype=bool)
+    where = np.zeros((h, w), dtype=bool)
+    # A desk's side in shade (5 % of the picture), a pillar's (2 %), a wall in shade (40 %): all open to the sky.
+    keys[20:80, 20:70] = 1
+    open_sky[20:80, 20:70] = 0.6
+    keys[100:160, 200:220] = 2
+    open_sky[100:160, 200:220] = 0.65
+    keys[:, 230:] = 3
+    for k in (1, 2, 3):
+        where |= keys == k
+    beta, under = picture_beta(open_sky, keys, upright, where, 4.0, faces=True)
+    assert under == 1.0 and beta.mean() >= BETA_LEAST_SHARE
+    assert beta[20:80, 20:70].all() and not beta[:, 230:].any()
+    # Nothing in shade, or outdoors (a street's paving in shade): none.
+    assert not picture_beta(open_sky, keys, upright, np.zeros_like(where), 4.0, faces=True)[0].any()
+    assert not picture_beta(open_sky, keys, upright, where, 4.0)[0].any()

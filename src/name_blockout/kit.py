@@ -13,7 +13,8 @@ its front −Y). A file of many models (a pack's variants, each at levels of det
 the objects that are it, `objectsFar` the lighter ones that stand for it far off. Leaves cut out of flat cards by
 a picture's alpha are cut into the leaves' shapes when set down (blender/cards.py).
 
-Besides the kinds of shapes.KINDS, "houseplant" is a plant's leaves without a pot, set into a place's own pot in
+Besides the kinds of shapes.KINDS, the "prop_*" kinds are the small things set on a place's desks (props.py), and
+"houseplant" is a plant's leaves without a pot, set into a place's own pot in
 place of its ball of leaves (blender/plants.py), as "tree" and "bush" are for its trees and bushes.
 """
 
@@ -148,11 +149,17 @@ KIT: dict[str, dict] = {
         _kf("kitchenCabinet", ["cabinet"], [0.43, 0.45, 0.45]),
         _kf("televisionModern", ["tv"], [0.685, 0.128, 0.455]),
         _kf("televisionVintage", ["tv"], [0.41, 0.27, 0.27]),
-        _kf("computerScreen", ["tv"], [0.393, 0.104, 0.294]),
+        _kf("computerScreen", ["tv", "prop_screen"], [0.393, 0.104, 0.294]),
         _kf("pottedPlant", ["plant"], [0.212, 0.241, 0.654]),
-        _kf("plantSmall1", ["plant"], [0.095, 0.095, 0.14]),
+        _kf("plantSmall1", ["plant", "prop_plant"], [0.095, 0.095, 0.14]),
         _kf("plantSmall2", ["plant"], [0.095, 0.095, 0.14]),
         _kf("plantSmall3", ["plant"], [0.098, 0.085, 0.145]),
+        # The small things set on a place's desks (props.py; measured 2026-12-03).
+        _kf("books", ["prop_books"], [0.15, 0.094, 0.104]),
+        _kf("laptop", ["prop_laptop"], [0.264, 0.24, 0.162]),
+        _kf("computerKeyboard", ["prop_keyboard"], [0.282, 0.118, 0.028]),
+        _kf("lampSquareTable", ["prop_lamp"], [0.12, 0.12, 0.29]),
+        _kf("cardboardBoxClosed", ["prop_box"], [0.212, 0.212, 0.281]),
         _kf("bench", ["bench"], [0.4, 0.2, 0.47]),
         _kf("benchCushion", ["bench"], [0.4, 0.2, 0.46]),
         _kf("kitchenBar", ["counter"], [0.43, 0.21, 0.42]),

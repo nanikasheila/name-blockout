@@ -420,10 +420,17 @@ BETA_EASED = ((BETA_GAP, BETA_GAP_FLAT), (0.4, 0.3), (0.5, 0.4))
 
 
 def picture_beta(
-    open_sky: np.ndarray, keys: np.ndarray, upright: np.ndarray, where: np.ndarray, px_per_mm: float, least: float = BETA_LEAST_SHARE
+    open_sky: np.ndarray,
+    keys: np.ndarray,
+    upright: np.ndarray,
+    where: np.ndarray,
+    px_per_mm: float,
+    least: float = BETA_LEAST_SHARE,
+    faces: bool = False,
 ) -> tuple[np.ndarray, float]:
     """The picture's ベタ (deepest_shade, in whole_beta's shapes), eased step by step (BETA_EASED) while it covers
-    less than `least` of the picture; and how much of the sky a surface kept that got it (the step used)."""
+    less than `least` of the picture; and how much of the sky a surface kept that got it (the step used). With
+    `faces` (a room under its lamps), still too little: its darkest faces in shade too (darkest_faces; 1.0 used)."""
     beta = np.zeros_like(where)
     used = BETA_EASED[0][0]
     for under, flat_under in BETA_EASED:
@@ -432,7 +439,47 @@ def picture_beta(
             beta, used = found, under
         if beta.mean() >= least:
             break
+    if faces and beta.mean() < least * BETA_FACES_UNDER:
+        # Nothing closes over a surface (a high room, open to its windows): its darkest faces in shade, whole.
+        faces = darkest_faces(open_sky, keys, where & ~beta, least - float(beta.mean()), px_per_mm)
+        if faces.any():
+            beta, used = beta | faces, 1.0
     return beta, used
+
+
+#: With under this share of `least` black from the shade that closes over surfaces, the darkest faces in shade are
+#: black, whole, in a room under its lamps (outdoors a street's paving in shade is no ベタ) (r11: four rooms of an office, a high ceiling and a glass wall, 0 % black, "the deepest tone 50 %:
+#: nothing holds the picture"; the critics asked for 3–8 %, on the near things' sides in shade).
+BETA_FACES_UNDER = 1 / 3
+#: …each a face this share of the picture at most (a wall in shade is no ベタ: a desk's side, a pillar's are), and
+#: at least BETA_LEAST_MM across both ways (no slivers).
+BETA_FACE_MOST = 0.06
+
+
+def darkest_faces(open_sky: np.ndarray, keys: np.ndarray, where: np.ndarray, want: float, px_per_mm: float) -> np.ndarray:
+    """Whole faces (`keys`) in shade (`where`), the least open to the sky first, black until they cover `want` of the
+    picture: each no more than BETA_FACE_MOST of it, none narrower than BETA_LEAST_MM."""
+    out = np.zeros_like(where)
+    if want <= 0 or not where.any():
+        return out
+    total = where.size
+    ids, inverse = np.unique(keys[where], return_inverse=True)
+    counts = np.bincount(inverse)
+    depth = np.bincount(inverse, weights=open_sky[where].astype(np.float64)) / counts
+    r = max(1, round(BETA_LEAST_MM * px_per_mm / 2))
+    got = 0
+    for i in np.argsort(depth):
+        if counts[i] > BETA_FACE_MOST * total or counts[i] < (2 * r) ** 2 * 4 or ids[i] < 0:
+            continue
+        face = where & (keys == ids[i])
+        face = _grow(_erode(face, r), r) & face
+        if not face.any():
+            continue
+        out |= face
+        got += int(face.sum())
+        if got >= want * total:
+            break
+    return out
 
 
 def _erode(mask: np.ndarray, r: int) -> np.ndarray:

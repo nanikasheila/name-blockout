@@ -436,7 +436,23 @@ def _place_entry(asset, assets_dir, place: dict, kit: list[Asset] = ()) -> dict:
     plants = place_plants(list(kit))
     if plants:
         entry["plants"] = [{**_asset_entry(a, None), "kinds": list(a.kinds), "sizeM": list(a.sizeM)} for a in plants]
+    props = place_props(list(kit))
+    if props:
+        entry["props"] = [{**_asset_entry(a, None), "kinds": list(a.kinds), "sizeM": list(a.sizeM)} for a in props]
     return entry
+
+
+def place_props(kit: list[Asset]) -> list[Asset]:
+    """The kit's small things set on a place's desks (props.py): the first model of each kind."""
+    from .props import PROP_WIDTH_M
+
+    out, seen = [], set()
+    for a in kit:
+        kinds = [k for k in a.kinds if k in PROP_WIDTH_M and k not in seen]
+        if a.kind == "thing" and kinds and len(a.sizeM) == 3:
+            out.append(a)
+            seen.update(kinds)
+    return out
 
 
 def horizon_in_frame(plan: dict) -> bool:

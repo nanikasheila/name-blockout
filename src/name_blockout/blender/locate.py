@@ -58,6 +58,10 @@ class Place:
             wide = (max(v.x for v in box) - min(v.x for v in box)) * (max(v.y for v in box) - min(v.y for v in box))
             self.floorlike.append(bool(o.get("nb_ground")) or wide >= FLOOR_AREA_M2)
         self.floor_things = frozenset(i for i, f in enumerate(self.floorlike) if f)
+        from .people import plantlike
+
+        # (A plant's leaves hang over nothing a person stands under.)
+        self.plants = frozenset(i for i, o in enumerate(meshes) if o.type == "MESH" and plantlike(o))
         self.tree = BVHTree.FromPolygons(verts, polys, all_triangles=False) if polys else None
         xyz = np.array(verts, dtype=float) if verts else np.zeros((1, 3))
         self.low = xyz.min(axis=0)
@@ -119,6 +123,35 @@ class Place:
             return None
         under = [z for z, _ in self.floors(at.x, at.y, 0.0, 12) if z <= inside.z - L.ROOM_UNDER_M]
         return (inside.z, max(under)) if under else None
+
+    def hanging_under(self, at: Vector) -> float | None:
+        """The lowest underside of a thing hanging from a ceiling under the eye at `at` (locate.ABOVE_HANGING), indoors;
+        None when there is none (or nothing is over the eye)."""
+        if not indoors(self, at):
+            return None
+        under = [z for z, _ in self.floors(at.x, at.y, 0.0, 12) if z <= at.z]
+        if not under or at.z - max(under) <= L.HANG_FROM_M:
+            return None
+        start = max(under) + L.HANG_FROM_M
+        lows = []
+        for r in (0.0, L.HANG_REACH_M / 3, 2 * L.HANG_REACH_M / 3, L.HANG_REACH_M):
+            for k in range(8 if r else 1):
+                a = k * math.pi / 4
+                origin = Vector((at.x + r * math.cos(a), at.y + r * math.sin(a), start))
+                loc, normal, index, _d = self.tree.ray_cast(origin, UP, at.z - start)
+                # (A face looking down, met from under it: not the inside of a solid thing the point is in.)
+                if loc is not None and normal.z <= -L.STAND_NZ and self.owner[index] not in self.plants:
+                    lows.append(loc.z)
+        return min(lows) if lows else None
+
+    def eye(self, x: float, y: float, fz: float, height: float) -> Vector:
+        """The eye `height` over the floor at fz, under the things hanging from the ceiling over it (ABOVE_HANGING)."""
+        at = Vector((x, y, fz + height))
+        if height > L.HANG_FROM_M:
+            low = self.hanging_under(at)
+            if low is not None:
+                at.z = max(fz + L.HANG_FROM_M - L.CEILING_CLEAR_M, low - L.CEILING_CLEAR_M)
+        return at
 
     def ledge(self, at: Vector) -> bool:
         """Whether a floor (the ground, a floor as wide as a room's) round the eye, within LEDGE_REACH_M, has its top less
@@ -255,7 +288,7 @@ def locate(shot: dict, meshes, areas: list[dict] | None = None, named=()) -> tup
     best: list = []
     for xy in spots:
         for fz in standing(floors_at[xy]):
-            at = Vector((xy[0], xy[1], fz + height))
+            at = place.eye(xy[0], xy[1], fz, height)
             if not place.clear(at) or (height >= L.LEDGE_UNDER_M and place.ledge(at)):
                 continue
             for axes, rays in coarse:
@@ -273,15 +306,16 @@ def locate(shot: dict, meshes, areas: list[dict] | None = None, named=()) -> tup
             if allowed is not None and not allowed(q):
                 continue
             for fz in standing(place.floors(q[0], q[1], height)):
-                at = Vector((q[0], q[1], fz + height))
+                at = place.eye(q[0], q[1], fz, height)
                 if not place.clear(at) or (height >= L.LEDGE_UNDER_M and place.ledge(at)):
                     continue
                 s, parts = scored(at, axes, fine[axes])
                 if winner is None or s > winner[0].score:
-                    winner = (L.Spot((q[0], q[1], fz + height), list(axes), s, parts), fz)
+                    winner = (L.Spot((q[0], q[1], at.z), list(axes), s, parts), fz)
     if winner is None:
         return None
-    return winner[0], winner[1], height, assumed
+    # (Its height lowered under the beams: the height it has.)
+    return winner[0], winner[1], round(winner[0].position[2] - winner[1], 3), assumed
 
 
 def spot_trouble(place: Place, at: Vector, rays, areas: list[dict]) -> list[str]:
@@ -289,6 +323,8 @@ def spot_trouble(place: Place, at: Vector, rays, areas: list[dict]) -> list[str]
     why = []
     if place.over_slab(at) is not None:
         why.append(L.ABOVE_CEILING)
+    elif place.hanging_under(at) is not None:
+        why.append(L.ABOVE_HANGING)
     if not place.clear(at):
         why.append(L.IN_WALL)
     elif place.ledge(at) and not _low_eye(place, at):
@@ -325,6 +361,16 @@ def repair_spot(shot: dict, place: Place, areas: list[dict]) -> tuple[L.Spot, li
     if not why:
         return None
     slab = place.over_slab(at) if L.ABOVE_CEILING in why else None
+    if L.ABOVE_HANGING in why:
+        # Under the beams and the lamps, at the same spot.
+        low = place.hanging_under(at)
+        under = [z for z, _ in place.floors(pos[0], pos[1], 0.0, 12) if z <= pos[2]]
+        floor_z = max(under) if under else float(place.low[2])
+        pos[2] = max(floor_z + L.HANG_FROM_M - L.CEILING_CLEAR_M, low - L.CEILING_CLEAR_M)
+        at = Vector(pos)
+        if not spot_trouble(place, at, coarse, areas):
+            spot = L.Spot((pos[0], pos[1], pos[2]), list((shot.get("place") or {}).get("axes") or []), 0.0, {})
+            return spot, why
     if slab is not None:
         # Over a ceiling: down into the room under it, as high as it lets the eye be.
         ceiling, floor = slab
@@ -714,6 +760,9 @@ def _fill(data: dict, shot: dict, asset, meshes, place: dict, cam_cfg: dict, loo
             }
         )
     words = L.spot_words(spot, floor_z, height) + (f"。{eyed}" if eyed else "")
+    asked = L.eye_height(shot)[0]
+    if not eyed and height < asked - 1e-3:
+        words += f"。{L.ABOVE_HANGING}ので、目の高さを {asked:.2f}m → {height:.2f}m に下げた"
     return out, {"spot": spot.as_dict(), "floorM": round(floor_z, 3), "heightM": height, "words": words}
 
 

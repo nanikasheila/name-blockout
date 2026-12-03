@@ -1779,6 +1779,13 @@ def add_place(place: dict, detail: bool = False):
         cam = bpy.context.scene.camera
         done = replace_plants(coll, place["plants"], tuple(cam.matrix_world.translation) if cam else None)
         coll["nb_kit_plants"] = json.dumps(done, ensure_ascii=False)
+    if place.get("props") and detail:
+        # (In a development.) Its desks' tops: the kit's small things of use on them (blender/props.py).
+        from .props import dress_desks
+
+        cam = bpy.context.scene.camera
+        done = dress_desks(coll, place["props"], tuple(cam.matrix_world.translation) if cam else None, (place.get("name") or "",))
+        coll["nb_kit_props"] = json.dumps(done, ensure_ascii=False)
     meshes = [o for o in coll.all_objects if o.type == "MESH"]
     lowest = min((min((o.matrix_world @ Vector(c)).z for c in o.bound_box) for o in meshes), default=0.0)
     for o in meshes:

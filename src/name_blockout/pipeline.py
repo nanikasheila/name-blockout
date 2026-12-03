@@ -173,7 +173,9 @@ def run_blockout(
         takes_dir = folder / TAKES_DIR / shot["id"] / number
         built = bscene.build(plan)
         # Room for the rough's people: the place's movable things out of where they stand.
-        people = bpeople.make_room(plan, built, shot)
+        from .checks import named_things
+
+        people = bpeople.make_room(plan, built, shot, {k for k, _ in named_things(data, shot)})
         if people:
             plan["people"] = people
             said = people_words(people)

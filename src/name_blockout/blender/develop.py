@@ -1438,7 +1438,9 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
         tone[band, :3] = (1.0 - np.asarray(palette, dtype=np.float32)[step])[:, None]
     # ベタ where a thing all but closes over a surface in its shade (under a sofa, inside a shelf): the picture's black.
     beta_where = toned_shadow & ~leaves & ~tufted & ~far_band & (tone[..., 3] > 0.5)
-    beta, finish_info["betaUnder"] = picture_beta(open_wide, surfaces, upright, beta_where, plan["render"]["dpi"] / 25.4)
+    beta, finish_info["betaUnder"] = picture_beta(
+        open_wide, surfaces, upright, beta_where, plan["render"]["dpi"] / 25.4, faces=light.get("key") == "interior"
+    )
     beta &= ~clear_of(beta.shape, plan["develop"].get("clear"))
     tone[beta, :3] = 0.0
     finish_info["betaShare"] = round(float(beta.mean()), 4)

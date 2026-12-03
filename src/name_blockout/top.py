@@ -307,7 +307,13 @@ def _around(made: dict | None, place_unread: bool) -> dict | None:
 def camera_words(top: dict) -> str:
     cam = top["camera"]
     tilt = cam["tiltDeg"]
-    look = "水平" if abs(tilt) < 0.5 else (f"見下ろし {tilt:.0f}°" if tilt > 0 else f"見上げ {-tilt:.0f}°")
+    # (The body's tilt: what makes the upright lines meet. With a shift the picture's middle looks elsewhere: said
+    # apart, r11: "見下ろし 36° but the view runs +4° to −23°".)
+    look = "水平" if abs(tilt) < 0.5 else (f"カメラの傾き 見下ろし {tilt:.0f}°" if tilt > 0 else f"カメラの傾き 見上げ {-tilt:.0f}°")
+    if cam.get("upDownDeg") and abs(tilt) >= 0.5:
+        middle = sum(cam["upDownDeg"]) / 2
+        if abs(middle + tilt) >= 2.0:
+            look += f"（縦の線が集まる角。レンズシフトで画の中心は {middle:+.0f}°）"
     view = f"・横の画角 {cam['viewDeg']:.0f}°" if cam.get("viewDeg") else ""
     x, y = cam["positionM"]
     words = f"カメラ: 位置 ({x:.1f}, {y:.1f})・向き {round(cam['headingDeg']) % 360}°・高さ {cam['heightM']:.2f} m・{cam['lensMm']:.0f} mm・{look}{view}"
@@ -585,6 +591,9 @@ def to_svg(top: dict) -> str:
             rings = o.get("ringsM") or ([o["footprintM"]] if len(o["footprintM"]) >= 3 else [])
             if rings:
                 look = 'fill="#fafafa" stroke="#a8a8a8" stroke-width="0.8"' if cut else 'fill="#ececec" stroke="#7d7d7d" stroke-width="1"'
+                if cut and cut.get("cutM") is not None and o["heightM"][1] < cut["cutM"]:
+                    # (What stands under the cut, plainly: its edge is what the eye meets on the floor.)
+                    look = 'fill="#f2f2f2" stroke="#555" stroke-width="1.2"'
                 out.append(f'<path d="{rings_path(rings)}" fill-rule="evenodd" {look}/>')
             for line in o.get("sectionM") or []:
                 if len(line) >= 2:
@@ -680,7 +689,12 @@ def to_svg(top: dict) -> str:
                     means = place_word(o["name"]).split("（")[0]
                     if not any(m == means and math.hypot(mx - x, my - y) < SAME_NAME_PX for m, x, y in named):
                         named.append((means, mx, my))
-                        out.append(name(mx, my + 4, place_word(o["name"])))
+                        words = place_word(o["name"])
+                        if cut and cut.get("cutM") is not None and o["heightM"][1] < cut["cutM"]:
+                            # Under the cut (a dais, a low shelf, a desk): how high, from the floor (r11: "the top
+                            # view draws the walls and the desks, not the dais 0.2 m high the panel shows").
+                            words += f"・高さ {o['heightM'][1] - cut.get('floorM', 0.0):.1f} m"
+                        out.append(name(mx, my + 4, words))
                     break
 
     # The camera: where it stands, and its angle of view.
