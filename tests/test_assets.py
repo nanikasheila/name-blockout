@@ -22,13 +22,24 @@ def test_license_gate(tmp_path):
         ],
     )
     assets, problems = read_assets(tmp_path)
-    assert [a.name for a in assets] == ["空", "箱", "自分の"]
-    assert len(problems) == 2 and "CC-BY-NC-4.0" in problems[0]
+    # Only CC0 and the same go in by themselves; a credit to give (CC-BY) waits for the author's OK.
+    assert [a.name for a in assets] == ["空", "自分の"]
+    assert len(problems) == 3 and "allowLicenses" in problems[0] and "CC-BY-NC-4.0" in problems[1]
     by = {a.name: a for a in assets}
     assert by["空"].kind == "panorama" and by["空"].license == "CC0-1.0" and not by["空"].needs_credit
-    assert by["箱"].needs_credit and by["箱"].credit() == "「箱」 by A https://example.org/b (CC-BY-4.0)"
     everything, _ = read_assets(tmp_path, usable_only=False)
     assert len(everything) == 5
+
+
+def test_credit_license_after_the_authors_ok(tmp_path):
+    write(
+        tmp_path,
+        [{"name": "箱", "file": "b.blend", "license": "CC-BY-4.0", "author": "A", "source": "https://example.org/b"}],
+        allowLicenses=["CC BY 4.0"],
+    )
+    assets, problems = read_assets(tmp_path)
+    assert not problems and assets[0].needs_credit
+    assert assets[0].credit() == "「箱」 by A https://example.org/b (CC-BY-4.0)"
 
 
 def test_allow_more_licenses(tmp_path):
