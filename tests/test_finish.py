@@ -411,3 +411,19 @@ def test_tone_budget_lightens_the_far_faces_first():
     out[5:7] = 0.1
     passed, share = tone_budget(out, shown, dist, faces, near_m=2.0, steps=steps, most=0.4, least=0.35)
     assert np.allclose(passed[5:7], 0.0) and np.allclose(passed[2:5], 0.1) and share == 0.5
+
+
+def test_small_holes_in_a_crown_showing_what_is_behind_it_are_of_the_crown():
+    from name_blockout.finish import leaf_gaps
+
+    leaves = np.zeros((60, 60), dtype=bool)
+    leaves[10:50, 10:50] = True
+    leaves[28:31, 28:31] = False  # a hole 3 px across
+    leaves[10:50, 40:42] = False  # a slit 2 px wide
+    distance = np.full((60, 60), 5.0)
+    distance[~leaves] = 30.0
+    distance[20:23, 40:42] = 2.0  # a twig in front, in the slit
+    gaps = leaf_gaps(leaves, distance, px_per_mm=2.0, close_mm=1.0)
+    assert gaps[28:31, 28:31].all() and gaps[30:40, 40:42].all()
+    assert not gaps[20:23, 40:42].any()  # nearer than the leaves: not behind them
+    assert not gaps[:8].any() and not gaps[52:].any()  # round the crown, not in it

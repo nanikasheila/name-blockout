@@ -202,6 +202,17 @@ class Place:
                 return False
         return True
 
+    def on_thing(self, at: Vector, fz: float) -> bool:
+        """Whether the eye at `at`, over its floor at `fz`, stands over a thing (locate.ON_THING_M): no one stands on
+        a table to draw a room."""
+        r = L.BODY_R_M
+        for dx, dy in ((0.0, 0.0), (r, 0.0), (-r, 0.0), (0.0, r), (0.0, -r)):
+            origin = Vector((at.x + dx, at.y + dy, at.z))
+            loc = self.tree.ray_cast(origin, DOWN, max(0.0, at.z - fz))[0]
+            if loc is not None and loc.z > fz + L.ON_THING_M:
+                return True
+        return False
+
     def clear(self, at: Vector) -> bool:
         """Nothing within reach of the eye round it."""
         for k in range(8):
@@ -329,7 +340,7 @@ def locate(shot: dict, meshes, areas: list[dict] | None = None, named=()) -> tup
     for xy in spots:
         for fz in standing(floors_at[xy]):
             at = place.eye(xy[0], xy[1], fz, height)
-            if not place.clear(at) or (height >= L.LEDGE_UNDER_M and place.ledge(at)):
+            if not place.clear(at) or (height >= L.LEDGE_UNDER_M and place.ledge(at)) or place.on_thing(at, fz):
                 continue
             for axes, rays in coarse:
                 s, _ = scored(at, tuple(axes), rays)
@@ -347,7 +358,7 @@ def locate(shot: dict, meshes, areas: list[dict] | None = None, named=()) -> tup
                 continue
             for fz in standing(place.floors(q[0], q[1], height)):
                 at = place.eye(q[0], q[1], fz, height)
-                if not place.clear(at) or (height >= L.LEDGE_UNDER_M and place.ledge(at)):
+                if not place.clear(at) or (height >= L.LEDGE_UNDER_M and place.ledge(at)) or place.on_thing(at, fz):
                     continue
                 s, parts = scored(at, axes, fine[axes])
                 if winner is None or s > winner[0].score:

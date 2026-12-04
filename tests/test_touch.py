@@ -30,8 +30,8 @@ def test_steps_and_weight():
 def test_hatching_is_parallel_strokes_of_the_finest_pen():
     px_per_mm = 300 / 25.4
     ink = T.hatching((200, 200), px_per_mm, 45.0, 0.6)
-    # Its share of the paper: the pen's width over the pitch.
-    assert abs(float(ink.mean()) - W_MIN_MM / 0.6) < 0.03
+    # Its share of the paper: the pen's width (at least HATCH_LEAST_PX: no 1 px strokes) over the pitch.
+    assert abs(float(ink.mean()) - max(W_MIN_MM, T.HATCH_LEAST_PX / px_per_mm) / 0.6) < 0.03
     # Rising to the right at 45°: a stroke through a pixel runs on one up and one to the right.
     y, x = np.argwhere(ink > 0.99)[50]
     assert ink[y - 1, x + 1] > 0.99 and ink[y + 1, x - 1] > 0.99

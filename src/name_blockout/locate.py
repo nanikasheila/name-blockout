@@ -82,6 +82,13 @@ LEDGE = "目のすぐ下に段の上の面がある（段の下から、上の�
 LEDGE_REACH_M = 1.0
 LEDGE_UNDER_M = 0.6
 ABOVE_CEILING = "目が天井（床板）より上にある"
+#: The camera's feet stand over a thing (a table, a desk, a sofa's seat) when, down from the eye at its spot and
+#: BODY_R_M round it, something is more than ON_THING_M over the floor it stands on (r20–r22: 3811 and 3802's
+#: cameras over a round table and a desk, "the eye height measured from the top of the table", five groups).
+#: (A kerb or a rug is lower: no thing to stand on.) The tool's own spots only: the author's (camera.positionM)
+#: stands as given.
+ON_THING_M = 0.25
+BODY_R_M = 0.25
 #: The eye is over a ceiling when the first surface under it, within EYE_OVER_SLAB_M, is the top of a slab at most
 #: SLAB_M thick with a room's height (ROOM_UNDER_M) under it (r4: p17 コマ2's eye at 3.9 m over a 3.37 m ceiling).
 #: It goes down to CEILING_CLEAR_M under the ceiling.

@@ -58,6 +58,15 @@ def box_count(mask: np.ndarray, r: int) -> np.ndarray:
     return c[k : k + h, k : k + w] - c[0:h, k : k + w] - c[k : k + h, 0:w] + c[0:h, 0:w]
 
 
+def box_sum(a: np.ndarray, r: int) -> np.ndarray:
+    """The sum of the (2r+1)² values round each pixel."""
+    p = np.pad(a.astype(np.float64), r + 1, mode="edge")
+    c = p.cumsum(0).cumsum(1)
+    k = 2 * r + 1
+    h, w = a.shape
+    return c[k : k + h, k : k + w] - c[0:h, k : k + w] - c[k : k + h, 0:w] + c[0:h, 0:w]
+
+
 def blur(a: np.ndarray, r: int, passes: int = 2) -> np.ndarray:
     """A soft blur (a box of 2r+1, `passes` times: near a gaussian)."""
     out = a.astype(np.float32)
@@ -621,8 +630,26 @@ def leaf_black_masses(
 #: Leaves as masses (leaf_masses): their edges made clean over these widths (mm on the paper, widest first), and
 #: no piece of white, tone or black under LEAF_PIECE_MM square (r21: "make one mass at least 3 mm across, so that
 #: no specks are left").
-LEAF_MASS_MM = (1.2, 0.6)
+LEAF_MASS_MM = (2.0, 1.0)
 LEAF_PIECE_MM = 3.0
+#: (1.2 and 0.6 mm in r22: "the leaves a mottle of 128 and 230, white and grey dots of 0.1–0.5 mm", three gardens.)
+#: A crown's holes narrower than twice this (mm on the paper), where what shows through is farther than its leaves,
+#: are leaves too (leaf_gaps): its masses run over them, and the lines behind it end at its edge (r22: "the edge of
+#: the building behind the tree left as a broken line of 2–10 mm over it", "the shape of the clump unreadable").
+LEAF_CLOSE_MM = 1.2
+
+
+def leaf_gaps(leaves: np.ndarray, distance: np.ndarray, px_per_mm: float, close_mm: float = LEAF_CLOSE_MM) -> np.ndarray:
+    """The small holes in the leaves (closed over `close_mm`) where what shows is farther off than the leaves round
+    it: taken into the crown."""
+    if not leaves.any():
+        return np.zeros_like(leaves)
+    r = max(1, round(close_mm * px_per_mm))
+    grown = box_count(leaves, r) > 0
+    closed = box_count(~grown, r) == 0
+    n = box_count(leaves, 2 * r)
+    near = box_sum(np.where(leaves, np.nan_to_num(distance, posinf=0.0), 0.0), 2 * r) / np.maximum(n, 1)
+    return closed & ~leaves & (n > 0) & ~(distance <= near)
 
 
 def leaf_masses(

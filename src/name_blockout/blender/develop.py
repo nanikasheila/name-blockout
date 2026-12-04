@@ -38,12 +38,16 @@ from mathutils import Vector
 
 from ..far import FAR_M
 from ..finish import (
+    LEAF_BLACK_MOST,
+    LEAF_CLOSE_MM,
     blur,
+    box_count,
     by_surface,
     clear_of,
     finish_tones,
     lamp_shade,
     leaf_black_masses,
+    leaf_gaps,
     leaf_masses,
     lighten_clear,
     near_lines,
@@ -625,6 +629,9 @@ LEAF_FAR_SOFTER = 0.5
 #: its masses alone: finish.leaf_masses.)
 #: No boundary line within this many pixels of a tuft (a line's end between two leaves is a stray dash).
 LEAF_CLEAR_PX = 3
+#: In the sun, a crown's black at most this share of it, its deepest (r22: "shapeless black lumps 3–8 mm across
+#: floating in the leaves, tied to no shade or trunk, like spilt ink", two gardens; LEAF_BLACK_MOST in the shade).
+LEAF_BLACK_SUNNY = 0.04
 #: A room's near things for its tones' budget: nearer than this share of its foreground (finish.tone_budget).
 ROOM_NEAR_SHARE = 0.5
 #: A place pass's range (m from the camera each way).
@@ -675,6 +682,7 @@ WALL_SHADE = (1.0 / 3.0, 2.0 / 3.0, 1.0)
 #: …but a room's own walls (an upright face over this share of the picture) keep their lit tone.
 ROOM_WALL_SHARE = 0.04
 ROOM_WALL_WHITE = 0.12
+ROOM_WALL_TURNED = 0.1
 #: A crown this far off (m a pixel covers) has its leaves told by their masses alone: a leaf there is a speck.
 LEAF_MARK_M_PER_PX = 0.04
 #: How wide (px) a far crown's masses are taken, and how much lighter they are than its leaves were.
@@ -687,6 +695,9 @@ LEAF_MASS_TONE = 0.45
 #: a white side is cut out of the white wall behind it (r20: "closed outlines round the leaves, white inside, white
 #: cut-outs", four panels; "no outline on a natural thing, its shade in tones").
 LEAF_MASS_LIT_TONE = 0.1
+#: …and a pot plant under a room's lamps a tone over that: its lit side as light as the room's floor and walls, it
+#: had no edge (r22: "the plant's tone 230, the background's 230: 0–1 steps apart, its shape unreadable", four rooms).
+LEAF_ROOM_LIT_TONE = 0.3
 LEAF_FAR_LIGHTER = 0.7
 #: The clumps' cells are pushed about by a noise this many clumps wide, by up to this share of a clump.
 LEAF_PUSH_WIDE = 1.5
@@ -1288,8 +1299,10 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
     leaves = np.zeros(tone.shape[:2], dtype=bool)
     massed = np.zeros(tone.shape[:2], dtype=bool)
     tufted, leaf_info = np.zeros(tone.shape[:2], dtype=bool), None
+    leaf_holes = np.zeros(tone.shape[:2], dtype=bool)
     if clumps is not None:
         leaves = (clumps[..., 3] > 0.5) & (clumps[..., 2] > 0.5) & (tone[..., 3] > 0.5)
+        leaf_holes = leaf_gaps(leaves, distance, plan["render"]["dpi"] / 25.4)
     contact_steps = np.zeros(tone.shape[:2], dtype=np.int64)
     if light.get("setting", "outdoor") == "outdoor":
         # A thing's foot, the wall under the eaves, an inner corner: a step denser (not leaves: they have their
@@ -1325,13 +1338,26 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
         # deepest of the gaps (LEAF_BLACK_MOST), each piece at least LEAF_PIECE_MM square. (r21, four groups of
         # evaluators: the tufts of small leaves over the masses read as "a sandstorm of 10–30 px specks", "a CG
         # texture with black and white holes"; "split the leaves into 3–6 big masses, the shade side one tone".)
-        massed = leaves
+        # (Its small holes, where what is behind shows through, are of the crown: its masses run over them, as the
+        # light side or the shade as most of the leaves round each hole are; no line behind shows in them.)
+        massed = leaves | leaf_holes
         if sunny:
             facing = in_light & ~black
         else:
-            facing = lit[..., 0] > _srgb(LEAF_MASS_LIT)
-        masses = leaf_masses(facing & ~black, black & ~facing, massed, plan["render"]["dpi"] / 25.4, depth=open_sky)
-        lit_tone = LEAF_MASS_LIT_TONE
+            facing = leaves & (lit[..., 0] > _srgb(LEAF_MASS_LIT))
+        r_hole = max(1, round(LEAF_CLOSE_MM * plan["render"]["dpi"] / 25.4))
+        facing = facing | (leaf_holes & (box_count(facing, r_hole) * 2 > box_count(leaves, r_hole)))
+        masses = leaf_masses(
+            facing & ~black,
+            black & ~facing,
+            massed,
+            plan["render"]["dpi"] / 25.4,
+            depth=open_sky,
+            black_most=LEAF_BLACK_SUNNY if sunny else LEAF_BLACK_MOST,
+        )
+        tone[leaf_holes, 3] = 1.0
+        tufted = leaf_holes
+        lit_tone = LEAF_ROOM_LIT_TONE if light.get("key") == "interior" else LEAF_MASS_LIT_TONE
         tone[massed, :3] = np.where(
             masses[massed] == 0,
             1.0 - lit_tone,
@@ -1350,7 +1376,7 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
         # Its walls in the lamps' shade, by how they turn to the eye (WALL_SHADE): the wall square on is a third of
         # its shade, one turned to the right two thirds, one turned to the left all of it. A room whose walls are one
         # grey reads as no room (r1: "the ceiling and the two walls the same grey: no telling which way they face").
-        walls = upright & toned_shadow & ~ceiling & ~leaves & shown
+        walls = upright & toned_shadow & ~ceiling & ~massed & shown
         share = np.where(square_on, WALL_SHADE[0], np.where(turned_right, WALL_SHADE[1], WALL_SHADE[2]))[..., None]
         tone[walls, :3] = (lit_tones[..., :3] + (tone[..., :3] - lit_tones[..., :3]) * share)[walls]
         if touch["tones"] == "screen":
@@ -1369,12 +1395,18 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
         # walls all in dots and the floor white", "one light dot over 30–58% of the picture, walls, floor, the
         # sofa's cloth and the wooden shelf alike: walls white, dots where a material or a face's turn is".)
         # A light wall (its lit tone no denser than ROOM_WALL_WHITE: a pale paint, the lightest screen) is white.
-        faces = upright & ~ceiling & ~leaves & shown
+        faces = upright & ~ceiling & ~massed & shown
         u, c = np.unique(surfaces[faces], return_counts=True)
         big_walls = faces & np.isin(surfaces, u[c > ROOM_WALL_SHARE * faces.size])
         pale = big_walls & (1.0 - lit_tones[..., 0] <= ROOM_WALL_WHITE)
         tone[big_walls, :3] = lit_tones[big_walls, :3]
-        tone[pale, :3] = 1.0
+        # (Only the wall most square to the eye: square on, else turned right. The others take the lightest tone,
+        # so two walls meeting in a corner are told apart by more than the corner's line: r22 "the two walls,
+        # facing different ways, both 0 % white", three rooms.)
+        whitest = square_on if (pale & square_on).any() else turned_right
+        tone[pale & whitest, :3] = 1.0
+        turned = pale & ~whitest
+        tone[turned, :3] = np.minimum(tone[turned, :3], 1.0 - ROOM_WALL_TURNED)
         # (Nor the floor of tone that a standing face far off takes for the lines that thin out there: a room's
         # far wall is told by its corners' lines, not a 10 % sheet.)
         least_tone = np.where(big_walls, 0.0, least_tone)
@@ -1458,7 +1490,7 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
     if tone_keys is not None and contact_steps.any():
         # A foot's contact band is the next screen tone over its face's (CONTACT_DEEPER would fall on the same one).
         palette = tones_of(touch)
-        band = (contact_steps > 0) & (tone[..., 3] > 0.5) & ~leaves & ~far_band
+        band = (contact_steps > 0) & (tone[..., 3] > 0.5) & ~massed & ~far_band
         step = np.minimum(to_steps(finished[band], palette).astype(np.int64) + 1, len(palette) - 2)
         tone[band, :3] = (1.0 - np.asarray(palette, dtype=np.float32)[step])[:, None]
     # ベタ where a thing all but closes over a surface in its shade (under a sofa, inside a shelf): the picture's black.
@@ -1515,7 +1547,7 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
         if touch["shade"] in ("hatch", "both"):
             # The shadows hatched in the finest pen (not leaves: told by their shade's tone; not the far band; not a
             # ベタ, where a stroke would come out white), ending where the texture lines end.
-            where = shadow & ~leaves & ~far_band & (tone[..., 3] > 0.5) & (tone[..., 0] >= BETA_SHOWN * 2)
+            where = shadow & ~massed & ~far_band & (tone[..., 3] > 0.5) & (tone[..., 0] >= BETA_SHOWN * 2)
             if touch["shade"] == "both":
                 # Over a tone, the hatching is for the shadows things cast (on a floor, a ground, a top, a wall
                 # facing the light): a face turned from the light, a ceiling, a room's walls keep their tone alone

@@ -94,12 +94,18 @@ def tone_steps(step_pct: int) -> tuple[float, ...]:
     return tuple(round(i * step_pct / 100.0, 2) for i in range(n + 1))
 
 
+#: A hatching stroke at least this wide (px): the finest pen's 0.15 mm is 1.8 px at 300 dpi, and turned to black or
+#: nothing it came out 1 px in places (r22: "the hatching's strokes 1 px, 0.085 mm", 4–11 % of three pictures'
+#: line pixels, which print drops).
+HATCH_LEAST_PX = 2.5
+
+
 def hatching(shape: tuple[int, int], px_per_mm: float, deg: float = HATCH_DEG, pitch_mm: float = HATCH_MM) -> np.ndarray:
     """Parallel strokes of the finest pen over the whole picture (ink 0–1, the strokes' edges smooth over a pixel),
     `pitch_mm` apart, slanting `deg` on the paper (y down: a positive slant rises to the right)."""
     h, w = shape
     period = pitch_mm * px_per_mm
-    half = W_MIN_MM * px_per_mm / 2.0
+    half = max(W_MIN_MM * px_per_mm, HATCH_LEAST_PX) / 2.0
     a = math.radians(deg)
     y, x = np.mgrid[0:h, 0:w].astype(np.float32)
     # Distance across the strokes (their normal), wrapped to the nearest stroke.

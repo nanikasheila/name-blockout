@@ -518,3 +518,32 @@ def test_feet_outside_the_eyes_room_count_against_a_spot():
     # As much as feet on a thing: a person past the glass is no more right than one on a sofa.
     assert L.feet_score(1, 0, 2, outside=1)[0] == L.feet_score(1, 1, 2)[0]
     assert "feetOutside" not in L.feet_score(2, 0, 2)[1]
+
+
+@needs_blender
+def test_a_camera_does_not_stand_on_a_table():
+    """r20–r22: 3811 and 3802's cameras stood over a round table and a desk, the eye measured from its top."""
+    import bmesh
+    import bpy
+    from mathutils import Matrix, Vector
+
+    from name_blockout.blender.locate import Place
+
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    meshes = []
+    bm = bmesh.new()
+    bmesh.ops.create_grid(bm, x_segments=1, y_segments=1, size=5.0)
+    floor = bpy.data.meshes.new("floor")
+    bm.to_mesh(floor)
+    bm = bmesh.new()
+    bmesh.ops.create_cube(bm, size=1.0, matrix=Matrix.Translation((0.0, 0.0, 0.375)) @ Matrix.Diagonal((1.6, 1.0, 0.75, 1.0)))
+    table = bpy.data.meshes.new("table")
+    bm.to_mesh(table)
+    for name, mesh in (("floor", floor), ("table", table)):
+        o = bpy.data.objects.new(name, mesh)
+        bpy.context.scene.collection.objects.link(o)
+        meshes.append(o)
+    place = Place(meshes)
+    assert place.on_thing(Vector((0.0, 0.0, 1.5)), 0.0)  # over the table's middle
+    assert place.on_thing(Vector((0.9, 0.0, 1.5)), 0.0)  # its edge, under the body
+    assert not place.on_thing(Vector((2.0, 0.0, 1.5)), 0.0)  # beside it, on the floor
