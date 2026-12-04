@@ -534,8 +534,20 @@ LEAF_BLACK_MOST = 0.1
 LEAF_BLACK_LEAST_MM = 2.0
 
 
-def leaf_black_masses(black: np.ndarray, px_per_mm: float, least_mm: float = LEAF_BLACK_LEAST_MM) -> np.ndarray:
-    """The leaves' black with its specks taken out: the pieces at least `least_mm` square on the paper."""
+#: …and first gathered: each leaf pixel black as most of those within this (mm on the paper) are, so a scatter of
+#: chips becomes the few masses under the clumps a pen draws, or goes (r19: "black specks over the grey, the
+#: clumps' form and the light's side unreadable, a render's noise in two values", two gardens and a pot plant).
+LEAF_BLACK_GATHER_MM = 0.6
+
+
+def leaf_black_masses(
+    black: np.ndarray, px_per_mm: float, least_mm: float = LEAF_BLACK_LEAST_MM, leaves: np.ndarray | None = None
+) -> np.ndarray:
+    """The leaves' black gathered into masses (within `leaves`, when given: LEAF_BLACK_GATHER_MM) and with its specks
+    taken out: the pieces at least `least_mm` square on the paper."""
+    if leaves is not None:
+        r = max(1, round(LEAF_BLACK_GATHER_MM * px_per_mm))
+        black = leaves & (box_count(black, r) * 2 > (2 * r + 1) ** 2)
     return black & ~fragments(black, round((least_mm * px_per_mm) ** 2))
 
 

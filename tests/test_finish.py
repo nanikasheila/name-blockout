@@ -327,3 +327,20 @@ def test_a_things_own_black_behind_a_head_is_a_tone_there():
     clear = F.clear_of(density.shape, [[0, 0, 3, 3]])
     out = F.lighten_clear(density, clear, np.ones_like(clear))
     assert out[1, 1] == F.CLEAR_DARK and out[8, 1] == 1.0 and out[1, 6] == 0.3
+
+
+def test_a_scatter_of_leaf_black_is_gathered_into_masses():
+    """At 10 px a mm: 2 px black chips over a clump (two in three black, with white chips between) are gathered:
+    where they are dense, one mass; a thin scatter (one chip in nine) goes."""
+    leaves = np.ones((80, 80), dtype=bool)
+    black = np.zeros((80, 80), dtype=bool)
+    chips = np.random.default_rng(0).random((20, 20)) < 0.67
+    black[:40, :40] = np.kron(chips, np.ones((2, 2), dtype=bool))
+    for y in range(45, 80, 6):
+        for x in range(45, 80, 6):
+            black[y : y + 2, x : x + 2] = True
+    kept = F.leaf_black_masses(black, 10.0, leaves=leaves)
+    assert kept[10:30, 10:30].mean() > 0.9 and not kept[50:75, 50:75].any()
+    # Not beyond the leaves.
+    leaves[:, 20:] = False
+    assert not F.leaf_black_masses(black, 10.0, leaves=leaves)[:, 20:].any()

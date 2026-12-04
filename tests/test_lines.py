@@ -539,3 +539,5 @@ def test_a_plants_line_is_round_its_mass_not_round_each_leaf():
     assert natural_mass(natural, 2)[30, 19] and not natural[30, 19]  # the gap between two leaves closed
     assert leafwise[30, 18] > 0 and massed[30, 18] == 0  # a leaf's edge at a gap: a line leaf by leaf, none massed
     assert massed[30, 15] > 0 and massed[30, 42] > 0  # the mass's own edges (left, right) keep their line
+    # …and its top runs on across the gaps' mouths: one line, not a bit over each leaf.
+    assert (massed[15, 15:43] > 0).all()

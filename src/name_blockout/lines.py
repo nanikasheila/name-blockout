@@ -149,21 +149,27 @@ def _shift(a: np.ndarray, dy: int, dx: int) -> np.ndarray:
     return p[y0 : y0 + h, x0 : x0 + w]
 
 
-def _box_any(mask: np.ndarray, r: int) -> np.ndarray:
-    """Whether any of the (2r+1)² pixels round each pixel is set."""
-    p = np.pad(mask.astype(np.int32), r + 1, mode="edge")
-    c = p.cumsum(0).cumsum(1)
-    k = 2 * r + 1
-    h, w = mask.shape
-    return (c[k : k + h, k : k + w] - c[0:h, k : k + w] - c[k : k + h, 0:w] + c[0:h, 0:w]) > 0
+def _grow_round(mask: np.ndarray, r: int) -> np.ndarray:
+    """`mask` grown by r pixels, a step at a time, by turns across and square: an octagon, near a circle (a square's
+    corners would stand out as steps on a plant's outline: a T12 trial)."""
+    out = mask
+    for i in range(r):
+        grown = out.copy()
+        for dy, dx in _SHIFTS:
+            grown |= _shift(out, dy, dx)
+        if i % 2:
+            for dy, dx in ((1, 1), (1, -1), (-1, 1), (-1, -1)):
+                grown |= _shift(out, dy, dx)
+        out = grown
+    return out
 
 
 def natural_mass(natural: np.ndarray, r: int) -> np.ndarray:
-    """A plant's leaves as the mass a pen draws: its gaps narrower than 2r + 1 pixels closed (grown by r, then
-    shrunk by r)."""
+    """A plant's leaves as the mass a pen draws: its gaps narrower than about 2r pixels closed (grown by r, then
+    shrunk by r, round)."""
     if r <= 0:
         return natural
-    return ~_box_any(~_box_any(natural, r), r)
+    return ~_grow_round(~_grow_round(natural, r), r)
 
 
 #: A plant's mass: its leaves with the gaps between them narrower than this (mm on the page) closed. Only that
@@ -354,6 +360,10 @@ def boundary_depths(
         for dy, dx in _SHIFTS:
             rim |= ~_shift(mass, dy, dx)
         depth = np.where(thing & natural, np.where((z <= NEAR_M) & rim, np.minimum(depth, FINEST_DEPTH), 0.0), depth)
+        # Where the mass's edge crosses a closed gap, the line goes on across it (else the outline round a leafy
+        # plant comes in bits under FRAGMENT_MM and is taken out: a T11 trial, the pot plant with no outline at all).
+        across = thing & mass & ~natural & rim & (z <= NEAR_M)
+        depth = np.where(across, np.maximum(depth, FINEST_DEPTH), depth)
     depth[depth < 1e-3] = 0.0  # rounding on an even plane
     depth[(depth > 0) & (_count(depth > 0, 2) < SPECK_UNDER)] = 0.0
     return depth.astype(np.float32), d_ref, deepest
