@@ -427,3 +427,49 @@ def test_small_holes_in_a_crown_showing_what_is_behind_it_are_of_the_crown():
     assert gaps[28:31, 28:31].all() and gaps[30:40, 40:42].all()
     assert not gaps[20:23, 40:42].any()  # nearer than the leaves: not behind them
     assert not gaps[:8].any() and not gaps[52:].any()  # round the crown, not in it
+
+
+def test_a_shadow_is_a_tone_over_its_face_lit_after_every_lightening():
+    steps = (0.0, 0.1, 0.3, 0.5, 1.0)
+    out = np.zeros((4, 6), dtype=np.float32)
+    out[:, :3] = 0.1  # a face lit at 10 %, its shadow brought back to 10 % by a budget
+    keys = np.zeros((4, 6), dtype=np.int64)
+    keys[:, 3:] = 1  # a sofa's side, all in shade, of the same thing as a lit top
+    keys[0, 3:] = 2
+    things = np.where(keys == 0, 0, 1)
+    out[0, 3:] = 0.3  # the top, lit at 30 %
+    out[1:, 3:] = 0.3
+    shadow = np.zeros((4, 6), dtype=bool)
+    shadow[2:, :3] = True
+    shadow[1:, 3:] = True
+    where = np.ones((4, 6), dtype=bool)
+    got = F.shade_after(out, shadow, where, keys, things, steps)
+    assert np.allclose(got[2:, :3], 0.3)  # its own face lit is 10 %
+    assert np.allclose(got[:2, :3], 0.1)
+    assert np.allclose(got[1:, 3:], 0.5)  # its thing's lit top is 30 %
+    # A shadow on a white face is the lightest grey; one on a face with no lit part of its own or its thing's too,
+    # on the paper, but not in a room (paper False).
+    lone = np.zeros((2, 2), dtype=np.float32)
+    dark = np.ones((2, 2), dtype=bool)
+    ids = np.zeros((2, 2), dtype=np.int64)
+    few = np.zeros((2, 2), dtype=bool)
+    few[0, 0] = True
+    assert np.allclose(F.shade_after(lone, few, dark, ids, ids, steps), [[0.1, 0.0], [0.0, 0.0]])
+    assert np.allclose(F.shade_after(lone, dark, dark, ids, ids, steps), lone)  # all shadow: SHADOW_APART_MOST
+    half = np.zeros((2, 2), dtype=bool)
+    half[0] = True
+    other = np.array([[1, 1], [2, 2]])
+    assert np.allclose(F.shade_after(lone, half, dark, other, other, steps)[0], 0.1)
+    assert np.allclose(F.shade_after(lone, half, dark, other, other, steps, paper=False)[0], 0.0)
+
+
+def test_one_table_gives_a_face_lit_its_material_and_its_shade_a_step_over():
+    base = np.array([0, 1, 2, 3, 4, 0, 1, 2, 3, 4])
+    shade = np.array([False] * 5 + [True] * 5)
+    got = F.value_steps(base, shade, 5)
+    # Lit: its material's tone, a pale upright paint the paper; black black.
+    assert got[:5].tolist() == [0, 0, 2, 3, 4]
+    # In shade: a step over lit, never black from a grey.
+    assert got[5:].tolist() == [1, 1, 3, 3, 4]
+    # A pale floor or lawn lit keeps its tone.
+    assert F.value_steps(base, shade, 5, upright=False)[:5].tolist() == [0, 1, 2, 3, 4]

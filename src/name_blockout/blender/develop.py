@@ -38,8 +38,10 @@ from mathutils import Vector
 
 from ..far import FAR_M
 from ..finish import (
+    FLOOR_SHARE,
     LEAF_BLACK_MOST,
     LEAF_CLOSE_MM,
+    SURFACE_BINS,
     blur,
     box_count,
     by_surface,
@@ -53,11 +55,14 @@ from ..finish import (
     near_lines,
     picture_beta,
     room_floor,
+    shade_after,
     shadow_apart,
     spread_tones,
     surface_keys,
+    surface_mode,
     to_steps,
     tone_budget,
+    value_steps,
 )
 from ..groundmarks import KIND_CODES, laid_streets
 from ..groundmarks import counts as mark_counts
@@ -1024,6 +1029,47 @@ def _set_materials(built: dict, plan: dict, which: str, ground, foreground: floa
         ground.data.materials.append(_emission(f"dev_ground_{which}", grey(g)))
 
 
+#: Under a room's lamps a floor (an upward face over FLOOR_SHARE of the picture) is toned at least this step: the
+#: walls white, the floor tells the room's ground from them (r9, r20: "the floor the lightest thing in the picture").
+ROOM_FLOOR_STEP = 1
+
+
+def plan_values(finished, lit_tones, shadow, where, surfaces, big_walls, ceiling, facing_up, indoors, palette, distance, keyed, upright):
+    """The finished densities with each face's value from one table (finish.value_steps): its material's tone lit
+    a step lighter, its shade and cast shadow a step over that; a room's walls and ceiling white (or a step lighter
+    than a dark paint), its floor at least ROOM_FLOOR_STEP. Then one grey over ONE_TONE_MOST of the picture lightened
+    on its lit faces, farthest first (finish.spread_tones), and each shadow a step over its face lit again
+    (finish.shade_after). A face's marks (a joint, a grain: pixels off its face's step) and black stay as finished."""
+    n = len(palette)
+    s = np.asarray(palette, dtype=np.float32)
+    if n < 3 or not where.any():
+        return finished
+    now = to_steps(finished, palette).astype(np.int64)
+    # (One step to a face; the place's ground, one mesh of lawn, paving and soil, by each pixel's material: `keyed`.)
+    marks = where & keyed & (now != surface_mode(now, surfaces, where & keyed))
+    base = to_steps(1.0 - lit_tones[..., 0], palette).astype(np.int64)
+    base = np.where(keyed, surface_mode(base, surfaces, where & keyed), base)
+    shell = np.zeros(where.shape, dtype=bool)
+    floor = np.zeros(where.shape, dtype=bool)
+    if indoors:
+        up = facing_up & where
+        if up.any():
+            u, c = np.unique(surfaces[up], return_counts=True)
+            floor = up & np.isin(surfaces, u[c >= FLOOR_SHARE * float(where.sum())])
+        shell = (big_walls | ceiling) & where & ~floor
+    shade = shadow & ~shell & ~floor
+    # (A pale paint the paper on a room's walls, and outdoors on a building's: not on a room's things, whose pale
+    # cloth or wood white left an armchair a hole in the picture, T34.)
+    steps = value_steps(base, shade, n, upright & (shell if indoors else True))
+    steps = np.where(floor & (steps < n - 1), np.maximum(steps, ROOM_FLOOR_STEP), steps)
+    planned = where & ~marks & (now < n - 1)
+    out = finished.copy()
+    out[planned] = s[steps[planned]]
+    lit_flat = facing_up & ~shadow
+    out, _ = spread_tones(out, planned & ~shade & ~floor, lit_flat, distance, palette, faces=surfaces)
+    return shade_after(out, shade & planned, planned, surfaces, surfaces // (SURFACE_BINS + 1) ** 3, palette, paper=not indoors)
+
+
 def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) -> tuple[dict, dict]:
     """The development's pictures, and the check of its light."""
     scene = bpy.context.scene
@@ -1489,6 +1535,22 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
             # lightest tone left to it.)
             floor_where = facing_up & ~leaves & ~tufted & ~massed
             finished = room_floor(finished, floor_where, surfaces, tone[..., 3] > 0.5, tones_of(touch))
+    if tone_keys is not None:
+        finished = plan_values(
+            finished,
+            lit_tones,
+            massed_shadow if sun is not None else np.zeros(surfaces.shape, dtype=bool),
+            (tone[..., 3] > 0.5) & ~leaves & ~tufted & ~massed & ~far_band,
+            surfaces,
+            big_walls,
+            ceiling,
+            facing_up,
+            light.get("key") == "interior",
+            tones_of(touch),
+            distance,
+            tone_keys >= 0,
+            upright,
+        )
     tone[..., :3] = (1.0 - finished)[..., None]
     if tone_keys is not None and contact_steps.any():
         # A foot's contact band is the next screen tone over its face's (CONTACT_DEEPER would fall on the same one).

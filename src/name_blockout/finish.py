@@ -310,6 +310,64 @@ def shadow_apart(
     return res
 
 
+def shade_after(
+    out: np.ndarray,
+    shadow: np.ndarray,
+    where: np.ndarray,
+    keys: np.ndarray,
+    things: np.ndarray,
+    steps=TONE_STEPS,
+    paper: bool = True,
+) -> np.ndarray:
+    """The last word on a shadow, after every lightening of the greys (`out` the finished densities): each shadow
+    pixel (`shadow`, of `where`) a screen tone over its own surface lit as finished (`keys`, the lit pixels of the
+    same face), else over its thing's lit faces (`things`: a sofa's side over its lit seat), else the lightest grey
+    (a shadow on the paper). Black stays black; a shadow never goes black from a grey. (r23: the budgets that keep
+    a picture mostly paper took a wall's and a sofa's shadow back to their lit tone, "the shadow layer does not
+    reach the finish: 230 in the shadow and out of it", three groups of critics; the 影 layer 25–41 % of four rooms,
+    their finish one 10 % over 60–71 %.)"""
+    n = len(steps)
+    shown = where & shadow
+    if n < 3 or not shown.any() or float(shown.sum()) > SHADOW_APART_MOST * float(where.sum()):
+        return out
+    s = np.asarray(steps, dtype=np.float32)
+    index = to_steps(out, steps).astype(np.int64)
+    lit = where & ~shadow & (index <= n - 2)
+
+    def lit_step(group: np.ndarray) -> np.ndarray:
+        # Each shadow pixel's group's lit step (the mean of its lit pixels' steps, rounded), -1 where it has none.
+        got = np.full(int(shown.sum()), -1, dtype=np.int64)
+        if not lit.any():
+            return got
+        ids, inverse = np.unique(group[lit], return_inverse=True)
+        mean = np.bincount(inverse, weights=index[lit].astype(np.float64)) / np.bincount(inverse)
+        at = np.searchsorted(ids, group[shown])
+        found = (at < ids.size) & (ids[np.minimum(at, ids.size - 1)] == group[shown])
+        got[found] = np.round(mean[at[found]]).astype(np.int64)
+        return got
+
+    own = lit_step(keys)
+    thing = lit_step(things)
+    base = np.where(own >= 0, own, np.where(thing >= 0, thing, 0 if paper else -1))
+    now = index[shown]
+    least = np.minimum(base + 1, n - 2)
+    res = out.copy()
+    res[shown] = np.where((now >= n - 1) | (base < 0), out[shown], s[np.maximum(now, least)])
+    return res
+
+
+def value_steps(base: np.ndarray, shade: np.ndarray, n: int, upright: np.ndarray | bool = True) -> np.ndarray:
+    """One table for a picture's values, in steps of `n` tones (0 white … n-1 black): a face lit is its material's
+    own tone (`base`), but a pale paint standing upright (`upright`: a wall, a cupboard's side) is the paper; its
+    shade and its cast shadow (`shade`) a step over lit. Black stays black, and a shade is never black from a grey.
+    (r23: the light and the shade the same dots in three groups of critics, one 10 % over 60–71 % of four rooms,
+    after seven rounds of lightening budgets on top of each other: the values from one rule instead. T33: every
+    lit face a step lighter left a room's floor and a lawn white paper, 84–91 % of three pictures.)"""
+    black = base >= n - 1
+    lit = np.where(black, base, np.where(upright & (base == 1), 0, base))
+    return np.where(black, base, np.where(shade, np.minimum(lit + 1, n - 2), lit)).astype(np.int64)
+
+
 #: A surface's normal is told apart in this many steps per axis (a room's six walls, a roof's slopes: each its own).
 SURFACE_BINS = 8
 
