@@ -1400,10 +1400,13 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
         big_walls = faces & np.isin(surfaces, u[c > ROOM_WALL_SHARE * faces.size])
         pale = big_walls & (1.0 - lit_tones[..., 0] <= ROOM_WALL_WHITE)
         tone[big_walls, :3] = lit_tones[big_walls, :3]
-        # (Only the wall most square to the eye: square on, else turned right. The others take the lightest tone,
+        # (Only the walls turned one way, the way that shows the most pale wall: the others take the lightest tone,
         # so two walls meeting in a corner are told apart by more than the corner's line: r22 "the two walls,
-        # facing different ways, both 0 % white", three rooms.)
-        whitest = square_on if (pale & square_on).any() else turned_right
+        # facing different ways, both 0 % white", three rooms. The most of it, not the squarest: a room seen from
+        # under its walls (r23, panel 3777) had its biggest wall, 76 % of the picture, turned left; at the lightest
+        # tone it went over the room's tone budget, which whitened the furniture and left the picture 97 % paper.)
+        ways = (square_on, turned_right & ~square_on, ~square_on & ~turned_right)
+        whitest = max(ways, key=lambda way: int((pale & way).sum()))
         tone[pale & whitest, :3] = 1.0
         turned = pale & ~whitest
         tone[turned, :3] = np.minimum(tone[turned, :3], 1.0 - ROOM_WALL_TURNED)
