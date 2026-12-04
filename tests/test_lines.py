@@ -439,6 +439,12 @@ def test_a_window_frame_a_metre_behind_a_plant_is_not_drawn_over_its_leaves():
     assert not hidden_strokes(rgba, z, cos, seen).any()  # the wide margin alone keeps it
     hidden = hidden_strokes(rgba, z, cos, seen, plant)
     assert hidden[:, 15].all() and not hidden[:, (5, 25)].any()
+    # A gap of 3 pixels between its leaves, the frame showing through: hidden too across the plant's mass, not beside.
+    z[:, 14:17] = 5.5
+    plant[:, 14:17] = False
+    assert not hidden_strokes(rgba, z, cos, seen, plant)[:, 15].any()
+    hidden = hidden_strokes(rgba, z, cos, seen, plant, mass_px=2)
+    assert hidden[2:-2, 15].all() and not hidden[:, (5, 25)].any()
 
 
 def test_the_finest_line_is_two_pixels_at_print_resolution():
@@ -479,3 +485,57 @@ def test_a_rooms_corner_is_drawn_over_its_floors_joints():
     corner = depth[44:46, 45:65].max()
     assert corner == approx(FOLD_DEPTH, rel=1e-3) and FOLD_DEPTH > FINEST_DEPTH
     assert widths(np.array([[FOLD_DEPTH]], dtype=np.float32), 1.0)[0, 0] == approx(FOLD_MM)
+
+
+def test_in_a_room_a_thing_two_foregrounds_off_keeps_an_outline_a_size_over_the_finest():
+    """In a room an outline fades by the distance itself (outdoors by its square): a stone 2.5 % before the wall
+    behind it, two foregrounds off, keeps a line between the finest and the foreground's outline."""
+    h, w = 60, 60
+    z = np.full((h, w), 4.1, dtype=np.float32)
+    thing = np.ones((h, w), dtype=bool)
+    z[20:40, 20:40] = 4.0
+    room, *_ = boundary_depths(z, thing, None, None, d_ref=2.0, deepest=100.0, fade_power=FADE_POWER_INDOOR)
+    street, *_ = boundary_depths(z, thing, None, None, d_ref=2.0, deepest=100.0, fade_power=FADE_POWER)
+    assert (
+        abs(float(room[20, 30]) - OUTLINE_DEPTH * 0.5) < 1e-4
+        and abs(float(street[20, 30]) - max(FINEST_DEPTH, OUTLINE_DEPTH * 0.25)) < 1e-4
+    )
+    assert widths(room, 1.0)[20, 30] == approx(OUTLINE_MM * 0.5**0.5) and widths(room, 1.0)[20, 30] > 0.2
+
+
+def test_the_report_tells_a_things_lines_apart_from_a_floors_joints():
+    """A floor of tiles (joints: flush, a hair apart) under a box: the joints are reported apart (jointsMm), so the
+    box's outline is what widthsMm tells."""
+    h, w = 80, 80
+    z = np.full((h, w), 3.0, dtype=np.float32)
+    thing = np.ones((h, w), dtype=bool)
+    normal = np.zeros((h, w, 3), dtype=np.float32)
+    normal[..., 2] = 1.0
+    for c in range(5, 80, 10):
+        z[:, c] += 0.05  # a joint's groove: flush, 5 cm deep
+    z[30:50, 30:50] = 2.0
+    normal[30:50, 30:50] = (0.0, -1.0, 0.0)
+    _ink, info = boundary_lines(
+        z, thing, normal, None, 300 / 25.4, d_ref=2.0, deepest=3.0, least=FOREGROUND_MIN_INDOOR_M, fade_power=FADE_POWER_INDOOR
+    )
+    near, joints, outlines = info["widthsMm"]["near"], info["jointsMm"]["near"], info["outlinesMm"]["near"]
+    assert joints is not None and near is not None and near[0] > joints[0] and outlines is not None and outlines[0] >= near[0]
+
+
+def test_a_plants_line_is_round_its_mass_not_round_each_leaf():
+    """A pot plant before a wall: five leaves (strips) with gaps of 2 pixels between them. Closed into one mass,
+    only the mass's edge gets the finest line; leaf by leaf, every leaf's edge did."""
+    from name_blockout.lines import natural_mass
+
+    h, w = 60, 60
+    z = np.full((h, w), 6.0, dtype=np.float32)
+    thing = np.ones((h, w), dtype=bool)
+    natural = np.zeros((h, w), dtype=bool)
+    for c in range(15, 45, 6):
+        natural[15:45, c : c + 4] = True
+        z[15:45, c : c + 4] = 3.0
+    leafwise, *_ = boundary_depths(z, thing, None, None, d_ref=2.0, deepest=6.0, natural=natural, fade_power=FADE_POWER_INDOOR)
+    massed, *_ = boundary_depths(z, thing, None, None, d_ref=2.0, deepest=6.0, natural=natural, fade_power=FADE_POWER_INDOOR, mass_px=2)
+    assert natural_mass(natural, 2)[30, 19] and not natural[30, 19]  # the gap between two leaves closed
+    assert leafwise[30, 18] > 0 and massed[30, 18] == 0  # a leaf's edge at a gap: a line leaf by leaf, none massed
+    assert massed[30, 15] > 0 and massed[30, 42] > 0  # the mass's own edges (left, right) keep their line

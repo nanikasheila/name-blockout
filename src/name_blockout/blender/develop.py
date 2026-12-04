@@ -66,6 +66,7 @@ from ..lines import (
     FADE_POWER_INDOOR,
     FOREGROUND_MIN_INDOOR_M,
     FOREGROUND_MIN_M,
+    NATURAL_MASS_MM,
     W_MIN_MM,
     boundary_lines,
     crowded_from,
@@ -1194,6 +1195,10 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
     if light.get("key") == "interior":
         cut = ceiling_cut(scene, plan["camera"].get("positionM", [0, 0, 1.5]))
         for obj in list(built.get("place", [])):
+            if obj.get("nb_natural"):
+                # A plant is no ceiling: split, its top half lost what marks it natural and leafy, and was drawn
+                # leaf by leaf in outline over a shaded lower half (r19 3780: the office's pot plant above the eye).
+                continue
             if min((obj.matrix_world @ Vector(c)).z for c in obj.bound_box) > cut:
                 above = obj
             else:
@@ -1491,7 +1496,9 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
     reach = max(2, round(line_px(dpi) * 1.2))
     if "線画" in files:
         # The lines Freestyle drew through a nearer surface out (their colour is their distance), then all black.
-        hidden = hidden_strokes(lines, distance, _ray_cosines(scene, w, h), seen_px, natural_px)
+        hidden = hidden_strokes(
+            lines, distance, _ray_cosines(scene, w, h), seen_px, natural_px, max(1, round(NATURAL_MASS_MM * dpi / 25.4 / 2))
+        )
         line_info["hiddenShare"] = round(float(hidden.mean()), 5)
         lines[hidden, 3] = 0.0
         lines[..., :3] = 0.0

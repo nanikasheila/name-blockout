@@ -149,6 +149,30 @@ def _shift(a: np.ndarray, dy: int, dx: int) -> np.ndarray:
     return p[y0 : y0 + h, x0 : x0 + w]
 
 
+def _box_any(mask: np.ndarray, r: int) -> np.ndarray:
+    """Whether any of the (2r+1)² pixels round each pixel is set."""
+    p = np.pad(mask.astype(np.int32), r + 1, mode="edge")
+    c = p.cumsum(0).cumsum(1)
+    k = 2 * r + 1
+    h, w = mask.shape
+    return (c[k : k + h, k : k + w] - c[0:h, k : k + w] - c[k : k + h, 0:w] + c[0:h, 0:w]) > 0
+
+
+def natural_mass(natural: np.ndarray, r: int) -> np.ndarray:
+    """A plant's leaves as the mass a pen draws: its gaps narrower than 2r + 1 pixels closed (grown by r, then
+    shrunk by r)."""
+    if r <= 0:
+        return natural
+    return ~_box_any(~_box_any(natural, r), r)
+
+
+#: A plant's mass: its leaves with the gaps between them narrower than this (mm on the page) closed. Only that
+#: mass's edge gets the plant's finest line, and a texture line behind the plant is hidden across its gaps too
+#: (r19 3780: the office's pot plant had every leaf against the wall outlined and the window's frame drawn through
+#: its gaps: "every leaf outlined, a noise"; a tree is told by its shade, its outline only round its mass).
+NATURAL_MASS_MM = 1.5
+
+
 def scales(z: np.ndarray, thing: np.ndarray, gap: np.ndarray, least: float = FOREGROUND_MIN_M) -> tuple[float, float]:
     """The picture's foreground distance (m: where its nearest clear boundaries are) and the distance a thing
     against the sky would be at to make the picture's deepest boundaries (1 / their jump of 1/z): the first kept
@@ -243,6 +267,7 @@ def boundary_depths(
     least: float = FOREGROUND_MIN_M,
     joints: dict | None = None,
     fade_power: float = FADE_POWER,
+    mass_px: int = 0,
 ) -> tuple[np.ndarray, float, float]:
     """How deep the boundary at each pixel is (0: none … 1: the deepest), marked on the boundary's near side; the
     foreground distance (`d_ref`) and the deepest boundaries' distance (`deepest`) used.
@@ -295,9 +320,13 @@ def boundary_depths(
     joint = thing & ~outline & (gap * np.maximum(z, 1e-3) > OUTLINE_GAP)
     if joints is not None:
         joints["mask"] = joint
-    # A thing's outline is a pen size over a fold's in the foreground (OUTLINE_MM), down to the finest with distance.
+        joints["outline"] = outline
+    # A thing's outline is a pen size over a fold's in the foreground (OUTLINE_MM), down to the finest with distance:
+    # by one power less than a boundary's depth fades (outdoors by the square; in a room by the distance itself, so
+    # a thing in the room's middle distance keeps an outline a size over the joints', r19: "near, middle and far all
+    # 0.169 mm" in rooms 4–8 m deep: by the square a desk two foregrounds off had the finest line already).
     near = np.minimum(1.0, q * d_ref)
-    held = np.maximum(OUTLINE_DEPTH * near**2, FINEST_DEPTH * np.minimum(1.0, q * d_ref * OUTLINE_REACH))
+    held = np.maximum(OUTLINE_DEPTH * near ** max(1.0, fade_power - 1.0), FINEST_DEPTH * np.minimum(1.0, q * d_ref * OUTLINE_REACH))
     depth = np.maximum(depth, np.where(outline, held, 0.0))
     if normal is not None:
         cos_min = math.cos(math.radians(FOLD_MIN_DEG))
@@ -319,9 +348,11 @@ def boundary_depths(
         # near band the finest where it meets what is not natural (its silhouette against the sky, a wall, the
         # ground): never between its own leaves and twigs (r17: "every leaf and twig outlined in 0.17 mm, 625 and
         # 822 bits of line under 40 px in two crowns"; the author: "trees by their shade, not their outline").
+        # (The edge of its mass, `mass_px` its gaps closed: not every leaf before the wall behind, NATURAL_MASS_MM.)
+        mass = natural_mass(natural & thing, mass_px)
         rim = np.zeros(q.shape, dtype=bool)
         for dy, dx in _SHIFTS:
-            rim |= ~_shift(natural & thing, dy, dx)
+            rim |= ~_shift(mass, dy, dx)
         depth = np.where(thing & natural, np.where((z <= NEAR_M) & rim, np.minimum(depth, FINEST_DEPTH), 0.0), depth)
     depth[depth < 1e-3] = 0.0  # rounding on an even plane
     depth[(depth > 0) & (_count(depth > 0, 2) < SPECK_UNDER)] = 0.0
@@ -469,7 +500,8 @@ def boundary_lines(
         d_ref = found[0] if d_ref is None else d_ref
         deepest = found[1] if deepest is None else deepest
     joints: dict = {}
-    depth, d_ref, deepest = boundary_depths(z, thing, normal, soft, d_ref, deepest, ground, natural, least, joints, fade_power)
+    mass_px = int(round(NATURAL_MASS_MM * px_per_mm * by / 2))
+    depth, d_ref, deepest = boundary_depths(z, thing, normal, soft, d_ref, deepest, ground, natural, least, joints, fade_power, mass_px)
     if flat is not None:
         depth[flat] = 0.0
     depth[z > no_line_m(d_ref)] = 0.0
@@ -488,13 +520,23 @@ def boundary_lines(
     width = no_wider_than_the_thing(width, z, thing, finest_px(px_per_mm, by))
     width[fragments(width > 0, int(round(FRAGMENT_MM * px_per_mm * by)))] = 0.0
     drawn = stroke(width)
+    # The widths told apart: a thing's lines (its outline, its folds) and a surface's joints (a floor's tiles, a
+    # wall's panels: drawn apart, as hatching is, the finest; the author's rule). Counted together the joints' many
+    # finest pixels hid the outlines' widths in the report (r19: "near 0.169 mm" where the outlines were 0.35).
+    joint_px = joint if joint is not None else np.zeros(width.shape, dtype=bool)
+    bands = room_bands(d_ref) if least < FOREGROUND_MIN_M else None
+    mm = width / (px_per_mm * by)
     info = {
         "foregroundM": round(d_ref, 2),
         "jointsCrowdedM": round(crowd, 2) if math.isfinite(crowd) else None,
         "deepestM": round(deepest, 2),
         "inkShare": round(float(drawn.mean()), 4),
-        "bands": bands_report(width, z, thing, room_bands(d_ref) if least < FOREGROUND_MIN_M else None),
-        "widthsMm": widths_report(width / (px_per_mm * by), z, room_bands(d_ref) if least < FOREGROUND_MIN_M else None),
+        "bands": bands_report(width, z, thing, bands),
+        "widthsMm": widths_report(np.where(joint_px, 0.0, mm), z, bands),
+        "jointsMm": widths_report(np.where(joint_px, mm, 0.0), z, bands),
+        # (Of those, the things' outlines alone: their folds are the finest lines a near thing has, and the many
+        # folds of a room's furniture made the near band's median the finest, r19 trial.)
+        "outlinesMm": widths_report(np.where(joints.get("outline", np.zeros(width.shape, dtype=bool)) & ~joint_px, mm, 0.0), z, bands),
     }
     if least < FOREGROUND_MIN_M:
         info["bandsM"] = {k: [round(lo, 2), round(hi, 2) if math.isfinite(hi) else None] for k, (lo, hi) in room_bands(d_ref).items()}
@@ -571,11 +613,14 @@ def distance_of(code: np.ndarray) -> np.ndarray:
     return np.interp(code, DIST_CODES, DIST_KNOTS_M)
 
 
-def hidden_strokes(rgba: np.ndarray, z: np.ndarray, cos: np.ndarray, seen: np.ndarray, tight: np.ndarray | None = None) -> np.ndarray:
+def hidden_strokes(
+    rgba: np.ndarray, z: np.ndarray, cos: np.ndarray, seen: np.ndarray, tight: np.ndarray | None = None, mass_px: int = 1
+) -> np.ndarray:
     """Where a texture line (`rgba` as stored: sRGB, its colour its distance's code) lies behind the surface it is
     drawn over: `z` each pixel's surface depth (m along the view), `cos` each pixel's ray's cosine to the view
     (distance × cos = depth), `seen` where there is a surface (elsewhere nothing is in front); `tight`: where the
-    surface is one with no strokes of its own (a plant left out of the pass): there by HIDDEN_TIGHT_*."""
+    surface is one with no strokes of its own (a plant left out of the pass): there by HIDDEN_TIGHT_*, and across
+    its gaps up to `mass_px` pixels from it (natural_mass: a line behind a plant is not drawn between its leaves)."""
     c = np.clip(rgba[..., 0].astype(np.float64), 0.0, 1.0)
     code = np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
     depth = distance_of(code) * cos
@@ -592,5 +637,13 @@ def hidden_strokes(rgba: np.ndarray, z: np.ndarray, cos: np.ndarray, seen: np.nd
         for dy in (-1, 0, 1):
             for dx in (-1, 0, 1):
                 close = np.minimum(close, np.roll(np.roll(own, dy, axis=0), dx, axis=1))
+        if mass_px > 1:
+            # Across the gaps of its mass: the plant's nearest depth within mass_px, where its mass closes over.
+            gaps = natural_mass(seen & tight, mass_px) & ~(seen & tight)
+            spread = close.copy()
+            for _ in range(mass_px):
+                for axis in (0, 1):
+                    spread = np.minimum(spread, np.minimum(np.roll(spread, 1, axis=axis), np.roll(spread, -1, axis=axis)))
+            close = np.where(gaps, spread, close)
         behind |= np.isfinite(close) & (depth > close * (1.0 + HIDDEN_TIGHT_SHARE) + HIDDEN_TIGHT_M)
     return (rgba[..., 3] > 0.02) & behind
