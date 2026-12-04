@@ -447,6 +447,8 @@ BETA_SURFACE = 0.5
 BETA_GAP_FLAT = 0.2
 #: …in masses at least this wide (mm on the paper): a sliver of black is a speck.
 BETA_LEAST_MM = 1.0
+#: …and no piece of it smaller than this square (mm on the paper).
+BETA_PIECE_MM = 2.0
 
 
 def whole_beta(
@@ -467,6 +469,9 @@ def whole_beta(
     flat = beta & ~upright & (open_sky < flat_under)
     r = max(1, round(BETA_LEAST_MM * px_per_mm / 2))
     flat = _grow(_erode(flat, r), r) & flat
+    # (No piece left under BETA_PIECE_MM² of the paper: a thin diagonal shade opened by a square leaves a row of
+    # black squares at its ends, r19 "jagged steps, lumps of black where no edge is", 3811.)
+    flat &= ~fragments(flat, round((BETA_PIECE_MM * px_per_mm) ** 2))
     return standing | flat
 
 

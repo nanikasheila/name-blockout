@@ -144,6 +144,10 @@ def test_a_floors_beta_is_only_under_a_thing_and_no_sliver():
     sliver = np.zeros((h, w), dtype=bool)
     sliver[5, 2:28] = True
     assert not F.whole_beta(sliver, np.zeros((h, w), dtype=np.float32), keys, upright, where, 4.0).any()
+    # A speck that a square opening keeps (5 px across, 1.25 mm) but under BETA_PIECE_MM² goes too.
+    diagonal = np.zeros((h, w), dtype=bool)
+    diagonal[3:8, 3:8] = True
+    assert not F.whole_beta(diagonal, np.zeros((h, w), dtype=np.float32), keys, upright, where, 4.0).any()
 
 
 def test_a_picture_with_no_deep_dark_eases_its_beta_to_its_deepest():
