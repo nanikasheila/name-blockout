@@ -355,6 +355,31 @@ def test_a_scatter_of_leaf_black_is_gathered_into_masses():
     assert not F.leaf_black_masses(black, 10.0, leaves=leaves)[:, 20:].any()
 
 
+def test_leaves_come_out_as_masses_at_least_three_millimetres_square():
+    """At 10 px a mm: a crown whose light side, shade and black are a mosaic of 1–3 px chips comes out as the masses
+    a pen draws: no piece of white, tone or black under LEAF_PIECE_MM square; the light side mostly light, the shade
+    side mostly the tone, black no more than LEAF_BLACK_MOST of the crown."""
+    rng = np.random.default_rng(1)
+    h, w = 120, 120
+    region = np.zeros((h, w), dtype=bool)
+    region[10:110, 10:110] = True
+    noise = rng.random((h, w))
+    white = region & (((np.arange(w) < 60)[None, :] & (noise < 0.7)) | (noise < 0.1))
+    black = region & ~white & (np.arange(h) > 90)[:, None] & (noise > 0.6)
+    depth = np.tile(np.linspace(1.0, 0.0, h, dtype=np.float32)[:, None], (1, w))
+    index = F.leaf_masses(white, black, region, 10.0, depth=depth)
+    assert (index[~region] == 3).all()
+    least = round((F.LEAF_PIECE_MM * 10.0) ** 2)
+    from name_blockout.lines import fragments
+
+    for k in (0, 1, 2):
+        piece = index == k
+        assert not (piece & fragments(piece, least)).any(), k
+    assert (index[15:105, 15:55] == 0).mean() > 0.8
+    assert (index[15:85, 65:105] == 1).mean() > 0.8
+    assert (index[region] == 2).mean() <= F.LEAF_BLACK_MOST + 1e-6
+
+
 def test_tone_budget_lightens_the_far_faces_first():
     from name_blockout.finish import TONE_STEPS, tone_budget
 

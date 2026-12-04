@@ -38,18 +38,17 @@ from mathutils import Vector
 
 from ..far import FAR_M
 from ..finish import (
-    LEAF_BLACK_MOST,
     blur,
     by_surface,
     clear_of,
     finish_tones,
     lamp_shade,
     leaf_black_masses,
+    leaf_masses,
     lighten_clear,
     near_lines,
     picture_beta,
     room_floor,
-    shade_masses,
     shadow_apart,
     spread_tones,
     surface_keys,
@@ -60,8 +59,6 @@ from ..groundmarks import KIND_CODES, laid_streets
 from ..groundmarks import counts as mark_counts
 from ..groundmarks import draw as draw_marks
 from ..groundmarks import spots as mark_spots
-from ..leafmarks import draw as draw_tufts
-from ..leafmarks import tufts as leaf_tufts
 from ..lines import (
     FADE_POWER,
     FADE_POWER_INDOOR,
@@ -599,11 +596,6 @@ LEAF_HOLE_M = 0.45
 #: (A ragged noise, detail 4 and 0.7 m wide, was tried: no clearer as flecks.)
 LEAF_HOLE_DETAIL = 1.0
 LEAF_HOLE_OVER = 0.55
-#: A leaf surface lit squarer than this to the sun is a highlight: left white. (Measured on a target picture: a
-#: crown's sunny side is 16% white and 33% black, the rest a tone of about 0.6; its shade side 44% black. With
-#: 0.72 here and no gaps in the light, a first try gave 29% white and 17% black in the light, 54% black in the
-#: shade.)
-LEAF_HIGH = 0.85
 #: A leaf surface lower than this in its clump (1 at the clump's middle) lies in the gap between clumps: black.
 #: In the shade (about a third of a crown's surface), and in the light (a quarter).
 LEAF_GAP = 0.25
@@ -622,33 +614,17 @@ LEAF_UNDER = -0.1
 #: is 16% and 33%: "white dots all over; the light and dark are not sorted into a light top and a dark underside;
 #: 60–70% darker below and within". With 0.93, −0.1 and 0.12: 17% white and 25% black on a trial tree.)
 LEAF_CREVICE = 0.93
-#: In the light, the shade under a leaf is no denser than this (a tone, not black: the black is the crevices').
-LEAF_SHADE_LIT = 0.65
 #: Far leaves are softer: from this many foregrounds off to this many, the black of their gaps comes up to a tone
 #: (LEAF_FAR_SOFTER from black: 50%, the lit leaves' own tone); their white stays. (Measured on a target picture:
 #: the trees down a street are 8–9% white and 1–8% black, where a near crown is a third black.)
 LEAF_FAR = (3.0, 8.0)
 LEAF_FAR_SOFTER = 0.5
-#: The leaves over a crown's masses (leafmarks.py): tufts of small leaves, each with its shade (black, far off
-#: as soft as the gaps; in the light LEAF_SHADE_LIT at the most) under it. On a white mass a leaf is white; elsewhere in the light LEAF_RIM (a leaf's own
-#: shade), one in a few white. A white leaf is LEAF_RIM too where it reaches past the crown (a white leaf on a
-#: white sky is no rim). In the shade, and in a gap between clumps, a leaf is the shade's tone, one in a few
-#: LEAF_LIGHTER lighter. Deep in the shade side (lower in its clump than LEAF_DEEP) the mass under the leaves is
-#: LEAF_DEEPER denser than the shade's tone. (r23, every leaf in the light white and the leaves in a gap LEAF_DEEPER
-#: denser: a crown's sunny side 25% white and 52% black, its shade side 71% black, where a target's are 16%, 33%
-#: and 44%.)
-#: (Tried and left out. r20: a second, finer pattern in the clumps' heights and a crown's surface pushed in and
-#: out by a noise: "a lump of grains, a cauliflower, moth-eaten rims", and the lines' pass took twice as long.
-#: r21: tufts white in the sun over the tones, none in the gaps: "white star flowers, confetti, snow"; a crown's
-#: sunny side 25% white and 17% black, where a target's is 16% and 33%. r22: rosettes of a few long pointed
-#: leaves, each of its mass's tone, so that only the masses' edges were leaves: "star cut-outs, broccoli", the
-#: masses still flat greys with round edges.)
+#: (Tried and left out: leaves drawn over a crown's masses (leafmarks.py). Against a target picture, r20–r27 of an
+#: earlier loop: tufts of small leaves, rosettes, white stars; then until r21 of this loop tufts each with its shade
+#: under it, which four groups of evaluators read as "a sandstorm of specks", "a CG texture". A crown is now told by
+#: its masses alone: finish.leaf_masses.)
 #: No boundary line within this many pixels of a tuft (a line's end between two leaves is a stray dash).
 LEAF_CLEAR_PX = 3
-LEAF_LIGHTER = 0.2
-LEAF_RIM = 0.45
-LEAF_DEEP = 0.5
-LEAF_DEEPER = 0.15
 #: A room's near things for its tones' budget: nearer than this share of its foreground (finish.tone_budget).
 ROOM_NEAR_SHARE = 0.5
 #: A place pass's range (m from the camera each way).
@@ -696,6 +672,9 @@ CEILING_STEP = 0.1
 #: wall's normal within about 30° of the eye's: WALL_SQUARE), turned right, turned left.
 WALL_SQUARE = 0.85
 WALL_SHADE = (1.0 / 3.0, 2.0 / 3.0, 1.0)
+#: …but a room's own walls (an upright face over this share of the picture) keep their lit tone.
+ROOM_WALL_SHARE = 0.04
+ROOM_WALL_WHITE = 0.12
 #: A crown this far off (m a pixel covers) has its leaves told by their masses alone: a leaf there is a speck.
 LEAF_MARK_M_PER_PX = 0.04
 #: How wide (px) a far crown's masses are taken, and how much lighter they are than its leaves were.
@@ -1341,53 +1320,27 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
         if sunny:
             black &= ~in_light
         black = leaf_black_masses(black, plan["render"]["dpi"] / 25.4, leaves=leaves)
-        # One step more: a leaf deep in the shade side's clumps is denser than the shade's tone.
-        white = in_light & ~black & (lit[..., 0] > _srgb(LEAF_HIGH))
-        deep = leaves & ~in_light & ~black & (clumps[..., 0] < LEAF_DEEP)
-        tone[..., :3] = np.where(deep[..., None], np.maximum(tone[..., :3] - LEAF_DEEPER, 0.0), tone[..., :3])
-        tone[..., :3] = np.where(white[..., None], 1.0, tone[..., :3])
-        tone[..., :3] = np.where(black[..., None], softer, tone[..., :3])
-        # The leaves themselves, over those masses: tufts of small leaves, each leaf with its shade under it. On
-        # a white mass a leaf is white; elsewhere in the light LEAF_RIM (one in a few white); in the shade and in
-        # a gap between clumps the shade's tone (one in a few LEAF_LIGHTER lighter).
-        camera = plan["camera"]
-        pixel = camera.get("sensorMm", 36.0) / (camera["lensMm"] * max(plan["render"]["sizePx"]))
-        # Indoors a plant is a pot's (a metre or so across): its leaves are told as a few masses of shade, not tufts.
-        massed = leaves if light.get("setting") == "indoor" else np.zeros_like(leaves)
-        found = leaf_tufts(leaves & ~massed, places, distance, distance * pixel, plan["render"]["dpi"] / 25.4)
-        values = []
-        for tuft in found:
-            c, r = tuft["px"]
-            shaded = 1.0 - float(shadow_tones[r, c, 0])
-            if black[r, c]:
-                leaf_tone = {"leaf": shaded, "light": max(shaded - LEAF_LIGHTER, 0.0)}
-            elif white[r, c]:
-                leaf_tone = {"leaf": 0.0, "light": 0.0}
-            elif in_light[r, c]:
-                leaf_tone = {"leaf": LEAF_RIM, "light": 0.0}
-            else:
-                dense = 1.0 - float(tone[r, c, 0])
-                leaf_tone = {"leaf": dense, "light": max(dense - LEAF_LIGHTER, 0.0)}
-            shade = 1.0 - float(softer[r, c, 0])
-            if in_light[r, c] and not black[r, c]:
-                shade = min(shade, LEAF_SHADE_LIT)
-            values.append({**leaf_tone, "shade": shade})
-        tufted, tuft_density = draw_tufts(found, values, distance, leaves, LEAF_RIM)
-        tone[tufted, :3] = (1.0 - tuft_density[tufted])[:, None]
-        tone[tufted, 3] = 1.0
-        leaf_info = {"tufts": len(values), "white": sum(v["leaf"] == 0.0 for v in values)}
-        if massed.any():
-            # Black only under the clumps (their faces turned down, out of the light): a pot plant indoors is mostly
-            # in the lamps' shade, and the gaps' black of a tree outdoors would make it one black lump.
-            # The side turned to the lamps the lightest tone, the rest one tone (LEAF_MASS_TONE), black under the clumps.
+        # The leaves told by their shade as masses a pen would draw, indoors (a pot plant under the lamps) and
+        # outdoors alike: the side turned to the light the lightest tone, the shade one tone, black only the
+        # deepest of the gaps (LEAF_BLACK_MOST), each piece at least LEAF_PIECE_MM square. (r21, four groups of
+        # evaluators: the tufts of small leaves over the masses read as "a sandstorm of 10–30 px specks", "a CG
+        # texture with black and white holes"; "split the leaves into 3–6 big masses, the shade side one tone".)
+        massed = leaves
+        if sunny:
+            facing = in_light & ~black
+        else:
             facing = lit[..., 0] > _srgb(LEAF_MASS_LIT)
-            masses = shade_masses(massed & facing, massed & faces_down & ~facing, massed, depth=open_sky, black_most=LEAF_BLACK_MOST)
-            tone[massed, :3] = np.where(
-                masses[massed] == 0, 1.0 - LEAF_MASS_LIT_TONE, np.where(masses[massed] == 2, 0.0, 1.0 - LEAF_MASS_TONE)
-            )[:, None]
-            leaf_info["massed"] = round(float(massed.mean()), 4)
+        masses = leaf_masses(facing & ~black, black & ~facing, massed, plan["render"]["dpi"] / 25.4, depth=open_sky)
+        lit_tone = LEAF_MASS_LIT_TONE
+        tone[massed, :3] = np.where(
+            masses[massed] == 0,
+            1.0 - lit_tone,
+            np.where(masses[massed] == 2, softer[massed, 0], 1.0 - LEAF_MASS_TONE),
+        )[:, None]
+        leaf_info = {"massed": round(float(massed.mean()), 4)}
     if sun is not None:
         tone[..., :3] = top_lighter(tone[..., :3], tops & ~shadow & (tone[..., 3] > 0.5))
+    big_walls = np.zeros(tone.shape[:2], dtype=bool)
     if light.get("key") == "interior":
         # A room's ceiling out of the lamps' light is a step over its lit tone (CEILING_STEP), not the walls' shade:
         # the biggest face of a room is no grey lid over it.
@@ -1411,6 +1364,20 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
             turn = np.where(square_on, 0, np.where(turned_right, 1, 2))
             step = np.minimum(lit_step + turn, greys)
             tone[walls, :3] = (1.0 - np.asarray(palette, dtype=np.float32)[step])[walls][:, None]
+        # The room's own walls (an upright face over ROOM_WALL_SHARE of the picture) keep their lit tone, turned or
+        # not: the tones go to the floor and the things in the room, which they tell apart. (r20 and r21: "the
+        # walls all in dots and the floor white", "one light dot over 30–58% of the picture, walls, floor, the
+        # sofa's cloth and the wooden shelf alike: walls white, dots where a material or a face's turn is".)
+        # A light wall (its lit tone no denser than ROOM_WALL_WHITE: a pale paint, the lightest screen) is white.
+        faces = upright & ~ceiling & ~leaves & shown
+        u, c = np.unique(surfaces[faces], return_counts=True)
+        big_walls = faces & np.isin(surfaces, u[c > ROOM_WALL_SHARE * faces.size])
+        pale = big_walls & (1.0 - lit_tones[..., 0] <= ROOM_WALL_WHITE)
+        tone[big_walls, :3] = lit_tones[big_walls, :3]
+        tone[pale, :3] = 1.0
+        # (Nor the floor of tone that a standing face far off takes for the lines that thin out there: a room's
+        # far wall is told by its corners' lines, not a 10 % sheet.)
+        least_tone = np.where(big_walls, 0.0, least_tone)
     # The air between the eye and a far thing.
     thin = np.where(far_band, 0.0, air(standing_at, line_info["foregroundM"]))
     tone[..., :3] = 1.0 - (1.0 - tone[..., :3]) * (1.0 - thin[..., None])
@@ -1457,7 +1424,8 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
     finished, finish_info = finish_tones(1.0 - tone[..., 0], tone[..., 3] > 0.5, keep_marks, tones_of(touch), tone_keys)
     if tone_keys is not None and sun is not None:
         # Each shadow a screen tone over its surface lit, a shadow on white paper the lightest grey.
-        apart = (tone[..., 3] > 0.5) & ~leaves & ~tufted & ~massed & ~far_band
+        # (Not a room's own walls: in the lamps' shade all over, a wall would be all the lightest grey again.)
+        apart = (tone[..., 3] > 0.5) & ~leaves & ~tufted & ~massed & ~far_band & ~big_walls
         # (The shadow in masses a millimetre across at least: a wall lit at a grazing angle flickers in and out of it.)
         least = round((plan["render"]["dpi"] / 25.4 * SHADOW_LEAST_MM) ** 2)
         massed_shadow = toned_shadow & ~fragments(toned_shadow, least)
@@ -1594,7 +1562,7 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
     if mark_info:
         check["groundMarks"] = mark_info
     if leaf_info:
-        check["leafTufts"] = leaf_info
+        check["leafMasses"] = leaf_info
     if not os.environ.get(KEEP_ENV):
         for name in (
             "_lit.png",

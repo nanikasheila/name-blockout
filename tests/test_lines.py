@@ -11,6 +11,7 @@ from name_blockout.lines import (
     FINEST_DEPTH,
     FOREGROUND_MIN_INDOOR_M,
     FOREGROUND_MIN_M,
+    LINE_CAP_POWER,
     MID_TONE,
     OUTLINE_DEPTH,
     OUTLINE_MM,
@@ -117,7 +118,11 @@ def test_beyond_the_foreground_a_boundary_counts_less_and_tones_take_over():
     got = [float(depth[20, 10 + 40 * i]) for i in range(5)]
     # 1/distance, and beyond the foreground again by the distance's FADE_POWER: twice as far, a sixteenth as deep,
     # which is less than an outline counts (the finest line).
-    assert got[0] == 1.0 and 0.5 * 0.5**FADE_POWER <= FINEST_DEPTH + 1e-9 and abs(got[1] - max(FINEST_DEPTH, OUTLINE_DEPTH * 0.25)) < 1e-4
+    assert (
+        got[0] == 1.0
+        and 0.5 * 0.5**FADE_POWER <= FINEST_DEPTH + 1e-9
+        and abs(got[1] - max(FINEST_DEPTH, min(OUTLINE_DEPTH * 0.25, 0.5**LINE_CAP_POWER))) < 1e-4
+    )
     near, *_ = boundary_depths(z, thing, None, None, d_ref=8.0, deepest=5.0)
     # (Or the outline it holds, by one power less: OUTLINE_DEPTH × 0.8².)
     assert abs(float(near[20, 50]) - max(0.5 * 0.8**FADE_POWER, OUTLINE_DEPTH * 0.8 ** (FADE_POWER - 1))) < 1e-3
@@ -129,7 +134,7 @@ def test_beyond_the_foreground_a_boundary_counts_less_and_tones_take_over():
     # thinner line.
     assert mm[20, 10] == W_MAX_MM and W_MIN_MM < widths(near, 1.0)[20, 50] < W_MAX_MM
     assert (
-        mm[20, 50] == approx(max(W_MIN_MM, OUTLINE_MM / 2))
+        mm[20, 50] == approx(max(W_MIN_MM, min(OUTLINE_MM / 2, W_MAX_MM * 0.5 ** (LINE_CAP_POWER / 2))))
         and mm[20, 90] == mm[20, 130] == W_MIN_MM
         and W_MAX_MM * got[4] ** 0.5 < W_DROP_MM
         and mm[20, 170] == 0
@@ -498,10 +503,11 @@ def test_in_a_room_a_thing_two_foregrounds_off_keeps_an_outline_a_size_over_the_
     room, *_ = boundary_depths(z, thing, None, None, d_ref=2.0, deepest=100.0, fade_power=FADE_POWER_INDOOR)
     street, *_ = boundary_depths(z, thing, None, None, d_ref=2.0, deepest=100.0, fade_power=FADE_POWER)
     assert (
-        abs(float(room[20, 30]) - OUTLINE_DEPTH * 0.5) < 1e-4
-        and abs(float(street[20, 30]) - max(FINEST_DEPTH, OUTLINE_DEPTH * 0.25)) < 1e-4
+        abs(float(room[20, 30]) - min(OUTLINE_DEPTH * 0.5, 0.5**LINE_CAP_POWER)) < 1e-4
+        and abs(float(street[20, 30]) - max(FINEST_DEPTH, min(OUTLINE_DEPTH * 0.25, 0.5**LINE_CAP_POWER))) < 1e-4
     )
-    assert widths(room, 1.0)[20, 30] == approx(OUTLINE_MM * 0.5**0.5) and widths(room, 1.0)[20, 30] > 0.2
+    assert widths(room, 1.0)[20, 30] == approx(min(OUTLINE_MM * 0.5**0.5, W_MAX_MM * 0.5 ** (LINE_CAP_POWER / 2)))
+    assert widths(room, 1.0)[20, 30] > 0.2
 
 
 def test_the_report_tells_a_things_lines_apart_from_a_floors_joints():

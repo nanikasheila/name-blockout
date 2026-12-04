@@ -618,6 +618,33 @@ def leaf_black_masses(
     return black & ~fragments(black, round((least_mm * px_per_mm) ** 2))
 
 
+#: Leaves as masses (leaf_masses): their edges made clean over these widths (mm on the paper, widest first), and
+#: no piece of white, tone or black under LEAF_PIECE_MM square (r21: "make one mass at least 3 mm across, so that
+#: no specks are left").
+LEAF_MASS_MM = (1.2, 0.6)
+LEAF_PIECE_MM = 3.0
+
+
+def leaf_masses(
+    white: np.ndarray,
+    black: np.ndarray,
+    region: np.ndarray,
+    px_per_mm: float,
+    depth: np.ndarray | None = None,
+    black_most: float = LEAF_BLACK_MOST,
+) -> np.ndarray:
+    """Leaves in three values (0 the light side, 1 the shade's tone, 2 black; 3 outside `region`) as the masses a
+    pen draws: shade_masses over LEAF_MASS_MM, and each piece under LEAF_PIECE_MM square taken into the tone (a
+    piece of tone that small into the white round it)."""
+    rs = tuple(max(1, round(mm * px_per_mm)) for mm in LEAF_MASS_MM)
+    index = shade_masses(white, black, region, rs=rs, depth=depth, black_most=black_most)
+    least = round((LEAF_PIECE_MM * px_per_mm) ** 2)
+    for k, into in ((2, 1), (0, 1), (1, 0)):
+        piece = index == k
+        index[piece & fragments(piece, least)] = into
+    return index
+
+
 def shade_masses(
     white: np.ndarray, black: np.ndarray, region: np.ndarray, rs=(3, 2), depth: np.ndarray | None = None, black_most: float = 1.0
 ) -> np.ndarray:

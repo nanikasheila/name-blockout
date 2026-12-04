@@ -130,6 +130,9 @@ FOLD_DEPTH = (FOLD_MM / W_MAX_MM) ** (1.0 / GAMMA)
 #: 0.3–0.4 mm, a fold 0.15–0.2 mm. r15: "the outline at least 3 × a joint's": a joint prints 0.17 mm. r20, at 0.35:
 #: "near, middle and far medians all 0.17–0.22 mm", asked "the near things' outline 0.4–0.5 mm").
 OUTLINE_MM = 0.45
+#: The widest a line may be at a distance: the foreground over the distance to this power, as a boundary's depth
+#: (W_MAX_MM at the foreground; twice the foreground off 0.21 mm, three times the finest).
+LINE_CAP_POWER = 3.0
 OUTLINE_DEPTH = (OUTLINE_MM / W_MAX_MM) ** (1.0 / GAMMA)
 #: A boundary pixel with fewer than this many boundary pixels in the 5 × 5 round it is a speck (a face smaller
 #: than a pixel), not a line.
@@ -350,6 +353,12 @@ def boundary_depths(
         depth = np.maximum(depth, np.where(fold, FOLD_DEPTH * np.minimum(1.0, nearest * d_ref) ** 2, 0.0))
         # A joint is drawn with the finest line: never more (its own gap counts nothing), less with distance.
         depth = np.where(joint, FINEST_DEPTH * np.minimum(1.0, q * d_ref) ** 2, depth)
+    # However deep its boundary, a line is no wider than its distance allows: from the foreground on, by the
+    # LINE_CAP_POWER of the foreground over the distance (at least the finest line). The near things' lines are then
+    # the widest, the middle distance's thinner and the far's the finest. (r21: "middle 0.273 mm over near 0.195
+    # mm", "far 0.20 mm as wide as the middle 0.193 mm": a thing in the middle distance against a far wall had a deeper
+    # boundary than the near things against the floor they stand on.)
+    depth = np.minimum(depth, np.maximum(np.minimum(1.0, q * d_ref) ** LINE_CAP_POWER, FINEST_DEPTH))
     if natural is not None:
         # A natural thing is told by its shade, not by a line round it: none of its boundaries get a line, not even
         # its mass's edge (r17: "every leaf and twig outlined in 0.17 mm"; r20, its mass outlined: "closed outlines

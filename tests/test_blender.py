@@ -1160,26 +1160,21 @@ def test_develop_a_town_round_the_place_and_a_tree_by_its_shade(tmp_path):
     ys, xs = zip(*(at((-8.0 + 2.2 * math.cos(a), -8.0 + 2.2 * math.sin(a), 4.6)) for a in (0.0, 1.57, 3.14, 4.71)), strict=True)
     box = (slice(min(ys), max(ys) + 1), slice(min(xs), max(xs) + 1))
     assert alpha[box].max() < 0.05, alpha[box].max()
-    # Its leaves in clumps: the lit tone (草 0.5), the shade (0.7), and black in the gaps between the clumps.
+    # Its leaves in masses: the light side the lightest tone (or white), the shade one tone; black, if any, only the
+    # deepest of the gaps (finish.leaf_masses).
     wider = (slice(max(0, y - 30), y + 31), slice(max(0, x - 30), x + 31))
     shown = {round(float(v), 2) for v in tone[wider][..., 0].ravel()}
-    # (Screen tones: white, 30 %, 50 %, ベタ; a picture mostly at 50 % a step lighter, finish.lighten.)
-    assert 0.0 in shown and shown & {0.5, 0.7} and len(shown) >= 3, shown
+    # (Screen tones: white, 10 %, 30 %, 50 %, ベタ; a picture mostly at 50 % a step lighter, finish.lighten.)
+    assert shown & {1.0, 0.9} and shown & {0.5, 0.7}, shown
     assert bpy.data.objects["tree_crown"].get("nb_leaves") and bpy.data.objects["NB_town_trees"].get("nb_leaves")
     # (Far off, in foregrounds, a leaf's black comes up toward the tones: none of it up to 3 foregrounds, half the
     # way from 8 on.)
     from name_blockout.blender.develop import leaf_softer
 
     assert [round(float(v), 3) for v in leaf_softer(np.array([5.0, 30.0, 55.0, 200.0]), 10.0)] == [0.0, 0.0, 0.25, 0.5]
-    # Its leaves in tufts of small leaves over those masses (leafmarks.py), each leaf with its shade under it:
-    # white on a white mass, elsewhere in the light 0.45 dense, the shade under a leaf there 0.65 at the most; in
-    # the shade the shade's tone (0.7), one in three 0.2 lighter, the shade under a leaf black; deep in the shade
-    # side 0.15 deeper than the shade (0.85). The black lies in the crevices between a crown's lumps and under them.
-    # (Screen tones; a picture mostly at 50 % a step lighter, finish.lighten.)
-    crown_tones = {round(float(v), 2) for v in tone[wider][..., 0].ravel()}
-    assert crown_tones >= {1.0, 0.0} and crown_tones & {0.5, 0.7}, crown_tones
-    said = next(c["leafTufts"] for c in json.loads((work / "check.json").read_text(encoding="utf-8"))["checks"] if "leafTufts" in c)
-    assert said["tufts"] > 20 and said["white"] < said["tufts"], said
+    # No tufts of small leaves over the masses (r21: "a sandstorm of specks"): the masses alone, reported.
+    said = next(c["leafMasses"] for c in json.loads((work / "check.json").read_text(encoding="utf-8"))["checks"] if "leafMasses" in c)
+    assert said["massed"] > 0, said
     # The crown is not pushed about for it: the scene's meshes are as they were built.
     assert not bpy.data.objects["tree_crown"].modifiers and not bpy.data.objects["NB_town_trees"].modifiers
     # The town's trees have trunks of bark (no board's grain on them), spreading at their foot.
