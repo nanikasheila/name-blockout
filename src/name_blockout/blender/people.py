@@ -267,8 +267,10 @@ def make_room(plan: dict, built: dict, shot: dict, named=()) -> list[dict]:
         for lo, hi in plants_gone:
             # Its pot goes with it (r16: "a white flat-topped cylinder where the next panel has a calathea": the
             # plant taken from before a head, its pot left standing, in two panels of one room).
+            # (Any of the place's meshes but the kit's plants: a place may keep its pots in the same mesh as its
+            # balls of leaves, the office's nk_furn, r18 3786: the plant taken from behind a head, its pot left.)
             for obj in place:
-                if obj.name not in bpy.data.objects or plantlike(obj):
+                if obj.name not in bpy.data.objects or obj.get("nb_kit_plant"):
                     continue
                 if obj.name not in cache:
                     cache[obj.name] = pieces(obj)

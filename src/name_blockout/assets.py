@@ -77,6 +77,11 @@ class Asset:
     #: lighter ones that stand for it far off (kit.py).
     objects: tuple = ()
     objectsFar: tuple = ()
+    #: A place's own things replaced by the kit's, or the kit's added to it ({kit, atM: [x, y(, z)], turnDeg, add,
+    #: sizeM}): the details a place is furnished with in a development (furnish.py). Without "add", the place's movable
+    #: thing standing at atM goes and the kit's model stands in its box; with it, the model is set down there as it is.
+    #: With sizeM, the model fills that box (m, stretched to it) at atM: a row of cupboards, a wall of drawers.
+    furnish: tuple = ()
 
     @property
     def needs_credit(self) -> bool:
@@ -177,6 +182,22 @@ def read_assets(folder: str | Path, usable_only: bool = True) -> tuple[list[Asse
             detailed=bool(item.get("detailed")),
             objects=tuple(str(n) for n in item.get("objects") or [] if isinstance(n, str)),
             objectsFar=tuple(str(n) for n in item.get("objectsFar") or [] if isinstance(n, str)),
+            furnish=tuple(
+                {
+                    "kit": str(f["kit"]),
+                    "atM": [float(v) for v in f["atM"]],
+                    **({"turnDeg": float(f["turnDeg"])} if f.get("turnDeg") is not None else {}),
+                    **({"add": True} if f.get("add") else {}),
+                    **(
+                        {"sizeM": [float(v) for v in f["sizeM"]]}
+                        if isinstance(f.get("sizeM"), list) and len(f["sizeM"]) == 3 and all(float(v) > 0 for v in f["sizeM"])
+                        else {}
+                    ),
+                    **({"note": str(f["note"])} if f.get("note") else {}),
+                }
+                for f in item.get("furnish") or []
+                if isinstance(f, dict) and isinstance(f.get("kit"), str) and isinstance(f.get("atM"), list) and len(f["atM"]) in (2, 3)
+            ),
             things=tuple(
                 {
                     "name": str(t["name"]),

@@ -83,6 +83,10 @@ def replace_plants(coll, models: list[dict], camera_at=None) -> list[dict]:
     out "camera")."""
     if not models:
         return []
+    # (Each mesh read where it stands: a place's file may keep a mesh moved off by its object (the office's at
+    # x −1000, its points at +1000), and a matrix_world not yet brought up to date is the file's own. r18: the
+    # office's pot plants were set down 1000 m off, and only their pots showed.)
+    bpy.context.view_layer.update()
     cache: dict = {}
     done = []
     for o in [o for o in coll.all_objects if o.type == "MESH"]:

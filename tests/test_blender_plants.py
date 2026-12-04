@@ -115,6 +115,8 @@ def test_a_places_tree_and_pot_plant_are_replaced_by_the_kits(tmp_path):
     coll = bpy.data.collections.new("place")
     bpy.context.scene.collection.children.link(coll)
     coll.objects.link(place)
+    # (The place's mesh moved off by its object, as a place's file may keep it: read where it stands.)
+    place.location.x = 2.0
     models = [
         {
             "name": "kit:tree",
@@ -143,7 +145,7 @@ def test_a_places_tree_and_pot_plant_are_replaced_by_the_kits(tmp_path):
     hi = [max(p[i] for p in pts) for i in range(3)]
     # Standing where the trunk stood, about as tall as the tree was (from the trunk's foot to the crown's top: evenly
     # scaled to fit its box, stretched up to STRETCH on a side).
-    assert abs(lo[2]) < 1e-3 and 6.5 / STRETCH - 0.05 < hi[2] < 6.5 + 1e-3 and lo[0] < 0.0 < hi[0]
+    assert abs(lo[2]) < 1e-3 and 6.5 / STRETCH - 0.05 < hi[2] < 6.5 + 1e-3 and lo[0] < 2.0 < hi[0]
     cut_leaves = next(o for o in kit if "leaves" in o.name)
     assert list(cut_leaves["nb_place_materials"]) == ["草"] and cut_leaves["nb_natural"] and cut_leaves["nb_leaves"]
     wood = next(o for o in kit if "trunk" in o.name)

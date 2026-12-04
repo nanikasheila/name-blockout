@@ -439,7 +439,22 @@ def _place_entry(asset, assets_dir, place: dict, kit: list[Asset] = ()) -> dict:
     props = place_props(list(kit))
     if props:
         entry["props"] = [{**_asset_entry(a, None), "kinds": list(a.kinds), "sizeM": list(a.sizeM)} for a in props]
+    furnish = place_furnish(asset, list(kit))
+    if furnish:
+        entry["furnish"] = furnish
     return entry
+
+
+def place_furnish(asset, kit: list[Asset]) -> list[dict]:
+    """The place's furnishings (its 素材.json `furnish`) with each kit model's file: those whose model the kit has."""
+    by_name = {a.name: a for a in kit}
+    out = []
+    for f in getattr(asset, "furnish", ()) or ():
+        model = by_name.get(f["kit"]) or by_name.get("kit:" + f["kit"])
+        if model is None or len(model.sizeM) != 3:
+            continue
+        out.append({**f, "model": {**_asset_entry(model, None), "sizeM": list(model.sizeM), "turnDeg": model.turnDeg}})
+    return out
 
 
 def place_props(kit: list[Asset]) -> list[Asset]:

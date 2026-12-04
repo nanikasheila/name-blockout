@@ -112,3 +112,47 @@ def test_a_detailed_model_made_to_scale_is_not_shrunk_to_another_thing(tmp_path)
     assert true_size((2.0, 1.0, 0.8), (1.0, 0.5, 0.4)) == 0.5 == true_size((1.0, 0.5, 0.4), (2.0, 1.0, 0.8))
     assert object_asset({"id": "t", "label": "テーブル"}, [], kit, size=(1.0, 0.6, 0.42)).name == "kit:low"
     assert object_asset({"id": "t", "label": "机"}, [], kit, size=(1.9, 0.9, 0.75)).name == "kit:office"
+
+
+def test_a_places_furnishings_are_read_and_matched_to_the_kit(tmp_path):
+    from name_blockout.assets import Asset
+    from name_blockout.plan import place_furnish
+
+    (tmp_path / "素材.json").write_text(
+        json.dumps(
+            {
+                "assets": [
+                    {
+                        "name": "部屋",
+                        "kind": "place",
+                        "file": "部屋/部屋.blend",
+                        "furnish": [
+                            {"kit": "kit:chairModernCushion", "atM": [6.0, 4.0], "turnDeg": 90},
+                            {"kit": "bookcaseClosedWide", "atM": [13.5, 5.0, 0.0], "add": True, "note": "東の壁の棚"},
+                            {"kit": "kit:nothing", "atM": [1.0, 1.0]},
+                            {"atM": [1.0, 1.0]},
+                            {"kit": "kit:bookcaseClosedWide", "atM": [7.4, 0.2, 0.8], "sizeM": [0.75, 0.45, 0.8], "add": True},
+                            {"kit": "kit:bookcaseClosedWide", "atM": [8.1, 0.2], "sizeM": [0.75, 0.0, 0.8]},
+                        ],
+                    }
+                ]
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    (room,), problems = read_assets(tmp_path)
+    assert not problems and len(room.furnish) == 5
+    # The box a model is to fill is kept when it is one (three sizes, none 0).
+    assert room.furnish[3]["sizeM"] == [0.75, 0.45, 0.8] and "sizeM" not in room.furnish[4]
+    assert room.furnish[0] == {"kit": "kit:chairModernCushion", "atM": [6.0, 4.0], "turnDeg": 90.0}
+    assert room.furnish[1]["add"] is True and room.furnish[1]["note"] == "東の壁の棚"
+    kit = [
+        Asset(name="kit:chairModernCushion", kind="thing", file="c.glb", folder=str(tmp_path), sizeM=(0.6, 0.6, 0.9), turnDeg=180.0),
+        Asset(name="kit:bookcaseClosedWide", kind="thing", file="b.glb", folder=str(tmp_path), sizeM=(1.6, 0.4, 1.9)),
+    ]
+    got = place_furnish(room, kit)
+    # The model the kit lacks is left out; each keeps its spot and has its model's file, size and turn.
+    assert [g["kit"] for g in got] == ["kit:chairModernCushion", "bookcaseClosedWide", "kit:bookcaseClosedWide", "kit:bookcaseClosedWide"]
+    assert got[0]["model"]["sizeM"] == [0.6, 0.6, 0.9] and got[0]["model"]["turnDeg"] == 180.0
+    assert got[1]["model"]["file"].endswith("b.glb")
