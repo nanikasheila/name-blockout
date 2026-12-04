@@ -54,6 +54,7 @@ from ..finish import (
     spread_tones,
     surface_keys,
     to_steps,
+    tone_budget,
 )
 from ..groundmarks import KIND_CODES, laid_streets
 from ..groundmarks import counts as mark_counts
@@ -648,6 +649,8 @@ LEAF_LIGHTER = 0.2
 LEAF_RIM = 0.45
 LEAF_DEEP = 0.5
 LEAF_DEEPER = 0.15
+#: A room's near things for its tones' budget: nearer than this share of its foreground (finish.tone_budget).
+ROOM_NEAR_SHARE = 0.5
 #: A place pass's range (m from the camera each way).
 PLACE_RANGE_M = 2048.0
 #: The air between: from this far off (m) to this far, every tone thins out, to this share of its density lost
@@ -1462,6 +1465,14 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
             # (Its floor not white under walls toned: finish.room_floor.)
             floor_where = facing_up & ~leaves & ~tufted & ~massed
             finished = room_floor(finished, floor_where, surfaces, tone[..., 3] > 0.5, tones_of(touch))
+            # A room's greys on a third of it at most: its middle distance the paper (finish.tone_budget). Its near
+            # things are those nearer than half its foreground (its whole near band, two foregrounds, is all of a
+            # room 6–12 m deep: T17, nothing lightened). (Outdoors the air does it, and the critics asked for more
+            # tone there, not less: r19, a house's walls white on 59 %.)
+            budget_faces = np.where(leaves | tufted | massed | far_band, -1, surfaces)
+            near_m = ROOM_NEAR_SHARE * line_info["foregroundM"]
+            finished, share = tone_budget(finished, tone[..., 3] > 0.5, standing_at, budget_faces, near_m, tones_of(touch))
+            finish_info["toneShare"] = round(share, 3)
     tone[..., :3] = (1.0 - finished)[..., None]
     if tone_keys is not None and contact_steps.any():
         # A foot's contact band is the next screen tone over its face's (CONTACT_DEEPER would fall on the same one).

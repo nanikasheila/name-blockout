@@ -516,13 +516,18 @@ def horizon_in_frame(plan: dict) -> bool:
     return bool(rows) and any(0 <= y <= height for y in rows)
 
 
-def default_far(shot: dict) -> list[dict]:
-    """Far layers for a place outdoors whose author named none: a town's skyline where houses, buildings or cars
-    stand, else trees with mountains behind (seeded by the shot, so the same each time)."""
+def default_far(shot: dict, indoor: bool = False) -> list[dict]:
+    """Far layers for a place whose author named none: a town's skyline where houses, buildings or cars stand (and
+    out of a room's windows: a room is in a town), else trees with mountains behind (seeded by the shot, so the same
+    each time)."""
     seed = sum(ord(ch) for ch in str(shot.get("id") or "shot"))
     kinds = {kind_of(o) for o in shot.get("objects") or []}
     # Low hills between the near trees and the far mountains, so the distance steps back in layers.
     hills = {"kind": "mountains", "seed": seed + 2, "distanceM": 1800.0, "heightM": [30.0, 140.0]}
+    if indoor:
+        # (No mountains out of a window: through a pane's narrow view a ridge 2–8° high filled it grey to its top,
+        # T18.)
+        return [{"kind": "skyline", "seed": seed}]
     if kinds & TOWN_KINDS:
         return [{"kind": "skyline", "seed": seed}, hills, {"kind": "mountains", "seed": seed + 1}]
     return [{"kind": "trees", "seed": seed}, hills, {"kind": "mountains", "seed": seed + 1}]
@@ -545,7 +550,10 @@ def build_develop_plan(data: dict, shot: dict, instruction_path: str | Path | No
     # Outdoors the finished picture has a distance: far layers the author did not ask for are made (and noted).
     # A place (a .blend) ends somewhere: past it, when the eye level shows, the far layers too.
     dpi = dpi or DEVELOP_DPI
-    far_assumed = default_far(shot) if setting == "outdoor" and not shot.get("far") else []
+    # A place's room shows out of its windows too (r19: an office's windows white paper, "no town, no sky": the
+    # author names the room, not what its windows look on; the tool fills it in, criteria fill-in-what-is-not-named).
+    indoor_place = setting == "indoor" and bool(shot.get("place"))
+    far_assumed = default_far(shot, indoor_place) if (setting == "outdoor" or indoor_place) and not shot.get("far") else []
     if far_assumed and shot.get("place") and not horizon_in_frame(build_plan(data, shot, instruction_path, dpi, finer=True)):
         far_assumed = []
     built_from = {**shot, "far": far_assumed} if far_assumed else shot

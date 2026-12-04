@@ -344,3 +344,36 @@ def test_a_scatter_of_leaf_black_is_gathered_into_masses():
     # Not beyond the leaves.
     leaves[:, 20:] = False
     assert not F.leaf_black_masses(black, 10.0, leaves=leaves)[:, 20:].any()
+
+
+def test_tone_budget_lightens_the_far_faces_first():
+    from name_blockout.finish import TONE_STEPS, tone_budget
+
+    steps = (0.0, 0.1, 0.3, 0.5, 1.0)
+    out = np.zeros((10, 10), dtype=np.float32)
+    faces = np.zeros((10, 10), dtype=np.int64)
+    dist = np.zeros((10, 10), dtype=np.float32)
+    # Near wall (rows 0-1) 0.3, middle wall (rows 2-4) 0.1, far wall (rows 5-6) 0.3, black (row 7), paper (8-9).
+    out[0:2], faces[0:2], dist[0:2] = 0.3, 1, 1.0
+    out[2:5], faces[2:5], dist[2:5] = 0.1, 2, 4.0
+    out[5:7], faces[5:7], dist[5:7] = 0.3, 3, 6.0
+    out[7], faces[7], dist[7] = 1.0, 4, 5.0
+    shown = np.ones((10, 10), dtype=bool)
+    got, share = tone_budget(out, shown, dist, faces, near_m=2.0, steps=steps, most=0.4)
+    # Greys were 70 %: the far wall a step lighter (still grey), then the middle wall white; the near wall and the
+    # black as they were.
+    assert np.allclose(got[5:7], 0.1) and np.allclose(got[2:5], 0.0)
+    assert np.allclose(got[0:2], 0.3) and np.allclose(got[7], 1.0)
+    assert share == 0.4
+    # Under the budget, nothing moves; a face with no face id (-1) never does.
+    same, _ = tone_budget(got, shown, dist, faces, near_m=2.0, steps=steps, most=0.4)
+    assert np.array_equal(same, got)
+    faces[2:5] = -1
+    kept, _ = tone_budget(out, shown, dist, faces, near_m=2.0, steps=steps, most=0.4)
+    assert np.allclose(kept[2:5], 0.1)
+    assert len(TONE_STEPS) > 3
+    # A face whose going white would leave too little grey is passed over (the next one goes instead).
+    faces[2:5] = 2
+    out[5:7] = 0.1
+    passed, share = tone_budget(out, shown, dist, faces, near_m=2.0, steps=steps, most=0.4, least=0.35)
+    assert np.allclose(passed[5:7], 0.0) and np.allclose(passed[2:5], 0.1) and share == 0.5

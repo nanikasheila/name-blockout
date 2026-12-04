@@ -1976,7 +1976,10 @@ def build(plan: dict) -> dict:
             ground_height(measured["place"]),
             hair=hair_width(plan),
         )
-    if plan.get("detail") and measured["place"] and (plan.get("develop") or {}).get("lighting", {}).get("setting") != "indoor":
+    indoor = (plan.get("develop") or {}).get("lighting", {}).get("setting") == "indoor"
+    # (A room with far layers out of its windows stands on that ground too: under its town's skyline the paper's
+    # white read as a void below the horizon, T18.)
+    if plan.get("detail") and measured["place"] and (not indoor or plan.get("far")):
         # The ground on to the horizon beyond the place and its town, with the far band (r12: "a white band 12 mm
         # high between the ground's end and the sky", three panels, the place's lot ending 50–450 m off).
         bpy.context.view_layer.update()

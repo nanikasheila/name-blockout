@@ -357,6 +357,65 @@ def room_floor(out: np.ndarray, up: np.ndarray, keys: np.ndarray, shown: np.ndar
     return res
 
 
+#: A picture's greys together on at most this share of it: a manga background is mostly paper, its middle distance
+#: the negative space (r19: a room's walls toned by how they turn alone, 50–64 % of five panels in tone, the near
+#: wall and the far one the same 230, "the middle walls and the ceiling white, tone on 25–35 %, on the near shades
+#: and the materials").
+TONE_MOST = 0.35
+#: …and no face gone white that leaves them on less than this share (T19: a room's one big wall went white at once,
+#: from 63 % of greys to 13 %, the near wall paper with the far things toned).
+TONE_LEAST = 0.25
+
+
+def tone_budget(
+    out: np.ndarray,
+    shown: np.ndarray,
+    distance: np.ndarray,
+    faces: np.ndarray,
+    near_m: float,
+    steps=TONE_STEPS,
+    most: float = TONE_MOST,
+    least: float = TONE_LEAST,
+) -> tuple[np.ndarray, float]:
+    """A picture whose greys (not its black) cover more than `most` of it (`shown`): its faces beyond `near_m` (m,
+    by each face's middle distance) a step lighter, face by face, farthest first, until the greys gone white make up
+    the excess (a face lightened from a darker grey stays grey: the near and the far told a step apart on the way);
+    a face whose going white would leave the greys on less than `least` of it is passed over.
+    Each face one step at most; the near band, black and what has no face (`faces` < 0: leaves, the far band) as
+    they were. Returns the densities and the greys' share after."""
+    n = len(steps)
+    total = float(shown.sum())
+    if n < 3 or total == 0:
+        return out, 0.0
+    index = to_steps(out, steps).astype(np.int64)
+    grey = shown & (index >= 1) & (index <= n - 2)
+    over = int(grey.sum() - most * total)
+    if over <= 0:
+        return out, float(grey.sum()) / total
+    at = np.flatnonzero(grey & (faces >= 0))
+    by_face = at[np.argsort(faces.ravel()[at], kind="stable")]
+    _, starts = np.unique(faces.ravel()[by_face], return_index=True)
+    groups = [g for g in np.split(by_face, starts[1:]) if float(np.median(distance.ravel()[g])) > near_m]
+    groups.sort(key=lambda g: -float(np.median(distance.ravel()[g])))
+    s = np.asarray(steps, dtype=np.float32)
+    res = out.copy()
+    flat = res.ravel()
+    idx = index.ravel()
+    room = int(grey.sum() - least * total)
+    for g in groups:
+        if over <= 0:
+            break
+        k = idx[g] - 1
+        whitened = int((k == 0).sum())
+        if whitened > room:
+            continue
+        flat[g] = s[k]
+        over -= whitened
+        room -= whitened
+    after = (shown & (to_steps(res, steps) >= 1) & (to_steps(res, steps) <= n - 2)).sum()
+    return res, float(after) / total
+
+
 #: The deepest shade (where a thing all but closes over a surface: under a sofa, inside a shelf, behind a door left
 #: ajar) is ベタ: what a surface keeps of the sky over it, within the contact pass's reach, under this.
 BETA_GAP = 0.3
