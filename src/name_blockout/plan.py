@@ -445,7 +445,7 @@ def _place_entry(asset, assets_dir, place: dict, kit: list[Asset] = ()) -> dict:
     elif not getattr(asset, "furnishGiven", False):
         # No word on its furniture: the tool tells its boxes of furniture by their size and puts the kit's in
         # (blender/furnish.auto_entries; the author does not name every thing in a picture, 2026-12-04).
-        auto = furnish_kit(list(kit))
+        auto = furnish_kit(list(kit), f"{getattr(asset, 'name', '')} {getattr(asset, 'note', '') or ''}")
         if auto:
             entry["furnishAuto"] = auto
     return entry
@@ -462,11 +462,22 @@ FURNISH_MODELS = {
 }
 
 
-def furnish_kit(kit: list[Asset]) -> dict:
-    """The kit's models for the boxes of furniture the tool tells apart ({role: model entry}): those it has."""
+#: …and, for a place whose name or note has one of these words, its own kind of them first (a classroom's desks and
+#: chairs are a school's, an office's an office's).
+FURNISH_MODELS_BY_WORDS = (
+    (("教室", "学校", "校舎"), {"chair": ("kit:SchoolChair_01",), "table": ("kit:SchoolDesk_01",)}),
+    (("執務室", "事務所", "オフィス", "局長", "社長室"), {"chair": ("kit:chairDesk",), "table": ("kit:metal_office_desk", "kit:desk")}),
+)
+
+
+def furnish_kit(kit: list[Asset], words: str = "") -> dict:
+    """The kit's models for the boxes of furniture the tool tells apart ({role: model entry}): those it has, a
+    place's own kind first by the `words` of its name and note (FURNISH_MODELS_BY_WORDS)."""
     by_name = {a.name: a for a in kit}
     out = {}
+    first = next((m for keys, m in FURNISH_MODELS_BY_WORDS if any(k in words for k in keys)), {})
     for role, names in FURNISH_MODELS.items():
+        names = (*first.get(role, ()), *names)
         model = next((by_name[n] for n in names if n in by_name and len(by_name[n].sizeM) == 3), None)
         if model is not None:
             out[role] = {**_asset_entry(model, None), "sizeM": list(model.sizeM), "turnDeg": model.turnDeg}

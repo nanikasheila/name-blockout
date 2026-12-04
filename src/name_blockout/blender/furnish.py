@@ -132,8 +132,8 @@ def furnish(coll, entries: list[dict]) -> list[dict]:
 ROLES = {
     "sofa": ((1.4, 3.6), (0.65, 1.2), (0.55, 1.05)),
     "armchair": ((0.6, 1.15), (0.6, 1.15), (0.55, 1.05)),
-    "chair": ((0.35, 0.65), (0.35, 0.65), (0.75, 1.15)),
-    "table": ((0.7, 2.6), (0.5, 1.3), (0.65, 0.82)),
+    "chair": ((0.35, 0.8), (0.35, 0.8), (0.75, 1.55)),
+    "table": ((0.55, 2.6), (0.4, 1.3), (0.65, 0.86)),
     "low_table": ((0.6, 1.8), (0.45, 1.4), (0.28, 0.52)),
 }
 SEATS = ("sofa", "armchair", "chair")
@@ -185,7 +185,7 @@ def auto_entries(coll, models: dict) -> list[dict]:
             if not roles:
                 continue
             mid = ((lo.x + hi.x) / 2, (lo.y + hi.y) / 2)
-            if not _stands(mid[0], mid[1], lo.z):
+            if not _stands(lo, hi):
                 continue
             # A seat has its back (and faces away from it; a sofa's back runs along its long side); a table has none.
             facing = _facing([mw @ obj.data.vertices[i].co for i in piece["verts"]], lo, hi)
@@ -196,7 +196,12 @@ def auto_entries(coll, models: dict) -> list[dict]:
             role = next((r for r in roles if (r in SEATS) == (facing is not None)), None)
             if role is None:
                 continue
-            turn = math.degrees(math.atan2(facing[0], -facing[1])) if facing is not None else 0.0
+            if facing is not None:
+                turn = math.degrees(math.atan2(facing[0], -facing[1]))
+            else:
+                # A table lies as its box does: the model's long side along the box's (not stretched across it).
+                kit = models[role].get("sizeM") or [1.0, 1.0, 1.0]
+                turn = 90.0 if (kit[0] >= kit[1]) != (hi.x - lo.x >= hi.y - lo.y) else 0.0
             out.append(
                 {
                     "kit": models[role]["name"],
@@ -210,19 +215,17 @@ def auto_entries(coll, models: dict) -> list[dict]:
     return out
 
 
-def _stands(x: float, y: float, z: float) -> bool:
-    """Whether a thing whose foot is at height z stands on a floor at (x, y): an upward surface within ON_FLOOR_M
-    under its foot (not a box hung on a wall, or set on another)."""
+def _stands(lo, hi) -> bool:
+    """Whether a thing in the box lo–hi stands on a floor: an upward surface within ON_FLOOR_M under its foot just
+    beside it, on any side (not a box hung on a wall; beside it, as under it the ray meets its own bottom first,
+    on the floor's very plane)."""
     scene = bpy.context.scene
     depsgraph = bpy.context.evaluated_depsgraph_get()
-    at = z + 0.01
-    for _ in range(8):
-        hit, loc, normal, *_ = scene.ray_cast(depsgraph, Vector((x, y, at)), Vector((0.0, 0.0, -1.0)), distance=ON_FLOOR_M + 0.02)
-        if not hit:
-            return False
-        if normal.z >= 0.7:
+    mx, my = (lo.x + hi.x) / 2, (lo.y + hi.y) / 2
+    for x, y in ((lo.x - 0.05, my), (hi.x + 0.05, my), (mx, lo.y - 0.05), (mx, hi.y + 0.05)):
+        hit, _loc, normal, *_ = scene.ray_cast(depsgraph, Vector((x, y, lo.z + 0.01)), Vector((0.0, 0.0, -1.0)), distance=ON_FLOOR_M + 0.02)
+        if hit and normal.z >= 0.7:
             return True
-        at = float(loc.z) - 1e-3
     return False
 
 

@@ -194,5 +194,8 @@ def test_a_place_with_no_word_on_its_furniture_gets_the_kits_for_the_tool_to_put
     got = furnish_kit(kit)
     # The sofa stands in for a sofa and an armchair; the table for a table and (no round one) a low table.
     assert sorted(got) == ["armchair", "low_table", "sofa", "table"] and got["armchair"]["name"] == "kit:loungeSofa"
+    # A classroom's chairs are a school's, when the kit has them.
+    school = Asset(name="kit:SchoolChair_01", kind="thing", file="c.glb", folder=str(tmp_path), sizeM=(0.57, 0.68, 1.0))
+    assert "chair" not in got and furnish_kit([*kit, school], "教室 x 0..8")["chair"]["name"] == "kit:SchoolChair_01"
     # Said nothing: the tool tells them; said "none" (an empty list): nothing.
     assert "furnishAuto" in _place_entry(room, tmp_path, {}, kit) and "furnishAuto" not in _place_entry(bare, tmp_path, {}, kit)

@@ -144,3 +144,6 @@ def test_with_no_word_on_its_furniture_the_tool_tells_its_boxes_by_their_size(tm
     assert got["sofa"]["atM"] == [0.0, 0.0] and abs(got["sofa"]["turnDeg"]) == 0.0 and got["sofa"]["sizeM"] == [2.4, 0.9, 0.8]
     assert got["armchair"]["turnDeg"] == 90.0 and got["armchair"]["kit"] == "kit:armchair"
     assert got["table"]["sizeM"] == [1.6, 0.8, 0.75] and got["table"]["turnDeg"] == 0.0
+    # A table whose model is long across where its box is long the other way is turned to it.
+    models["table"]["sizeM"] = [0.45, 0.84, 0.33]
+    assert next(e for e in auto_entries(coll, models) if e["note"] == "table")["turnDeg"] == 90.0
