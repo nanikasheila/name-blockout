@@ -156,3 +156,32 @@ def test_a_places_furnishings_are_read_and_matched_to_the_kit(tmp_path):
     assert [g["kit"] for g in got] == ["kit:chairModernCushion", "bookcaseClosedWide", "kit:bookcaseClosedWide", "kit:bookcaseClosedWide"]
     assert got[0]["model"]["sizeM"] == [0.6, 0.6, 0.9] and got[0]["model"]["turnDeg"] == 180.0
     assert got[1]["model"]["file"].endswith("b.glb")
+
+
+def test_a_place_with_no_word_on_its_furniture_gets_the_kits_for_the_tool_to_put_in(tmp_path):
+    from name_blockout.assets import Asset
+    from name_blockout.plan import _place_entry, furnish_kit
+
+    (tmp_path / "素材.json").write_text(
+        json.dumps(
+            {
+                "assets": [
+                    {"name": "部屋", "kind": "place", "file": "部屋/部屋.blend"},
+                    {"name": "空き部屋", "kind": "place", "file": "空き部屋/空き部屋.blend", "furnish": []},
+                ]
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    (room, bare), problems = read_assets(tmp_path)
+    assert not problems and not room.furnishGiven and bare.furnishGiven
+    kit = [
+        Asset(name="kit:loungeSofa", kind="thing", file="s.glb", folder=str(tmp_path), sizeM=(0.98, 0.41, 0.46)),
+        Asset(name="kit:table", kind="thing", file="t.glb", folder=str(tmp_path), sizeM=(0.84, 0.45, 0.33)),
+    ]
+    got = furnish_kit(kit)
+    # The sofa stands in for a sofa and an armchair; the table for a table and (no round one) a low table.
+    assert sorted(got) == ["armchair", "low_table", "sofa", "table"] and got["armchair"]["name"] == "kit:loungeSofa"
+    # Said nothing: the tool tells them; said "none" (an empty list): nothing.
+    assert "furnishAuto" in _place_entry(room, tmp_path, {}, kit) and "furnishAuto" not in _place_entry(bare, tmp_path, {}, kit)

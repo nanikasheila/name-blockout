@@ -1822,11 +1822,13 @@ def add_place(place: dict, detail: bool = False, indoor: bool = False):
         cam = bpy.context.scene.camera
         done = replace_plants(coll, place["plants"], tuple(cam.matrix_world.translation) if cam else None)
         coll["nb_kit_plants"] = json.dumps(done, ensure_ascii=False)
-    if place.get("furnish") and detail:
-        # (In a development.) Its boxes of furniture: the kit's models where its note says (blender/furnish.py).
-        from .furnish import furnish
+    if (place.get("furnish") or place.get("furnishAuto")) and detail:
+        # (In a development.) Its boxes of furniture: the kit's models where its note says, or (no word on them)
+        # where the tool tells them by their size (blender/furnish.py).
+        from .furnish import auto_entries, furnish
 
-        coll["nb_furnish"] = json.dumps(furnish(coll, place["furnish"]), ensure_ascii=False)
+        entries = place.get("furnish") or auto_entries(coll, place["furnishAuto"])
+        coll["nb_furnish"] = json.dumps(furnish(coll, entries), ensure_ascii=False)
     if place.get("props") and detail:
         # (In a development.) Its desks' tops: the kit's small things of use on them (blender/props.py).
         from .props import dress_desks

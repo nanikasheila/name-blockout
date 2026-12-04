@@ -82,6 +82,9 @@ class Asset:
     #: thing standing at atM goes and the kit's model stands in its box; with it, the model is set down there as it is.
     #: With sizeM, the model fills that box (m, stretched to it) at atM: a row of cupboards, a wall of drawers.
     furnish: tuple = ()
+    #: Whether its 素材.json says anything of its furniture (`furnish`, even an empty list: nothing to change). Without
+    #: a word the tool tells its boxes of furniture by their size and puts the kit's in (plan.furnish_kit).
+    furnishGiven: bool = False
 
     @property
     def needs_credit(self) -> bool:
@@ -198,6 +201,7 @@ def read_assets(folder: str | Path, usable_only: bool = True) -> tuple[list[Asse
                 for f in item.get("furnish") or []
                 if isinstance(f, dict) and isinstance(f.get("kit"), str) and isinstance(f.get("atM"), list) and len(f["atM"]) in (2, 3)
             ),
+            furnishGiven="furnish" in item,
             things=tuple(
                 {
                     "name": str(t["name"]),

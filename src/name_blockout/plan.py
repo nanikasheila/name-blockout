@@ -442,7 +442,35 @@ def _place_entry(asset, assets_dir, place: dict, kit: list[Asset] = ()) -> dict:
     furnish = place_furnish(asset, list(kit))
     if furnish:
         entry["furnish"] = furnish
+    elif not getattr(asset, "furnishGiven", False):
+        # No word on its furniture: the tool tells its boxes of furniture by their size and puts the kit's in
+        # (blender/furnish.auto_entries; the author does not name every thing in a picture, 2026-12-04).
+        auto = furnish_kit(list(kit))
+        if auto:
+            entry["furnishAuto"] = auto
     return entry
+
+
+#: For each kind of box of furniture the tool tells by its size (blender/furnish.ROLES), the kit's models to stand
+#: in for it, the first the kit has.
+FURNISH_MODELS = {
+    "sofa": ("kit:loungeDesignSofa", "kit:loungeSofa"),
+    "armchair": ("kit:loungeSofa",),
+    "chair": ("kit:chairCushion", "kit:chair"),
+    "table": ("kit:table", "kit:desk"),
+    "low_table": ("kit:tableRound", "kit:table"),
+}
+
+
+def furnish_kit(kit: list[Asset]) -> dict:
+    """The kit's models for the boxes of furniture the tool tells apart ({role: model entry}): those it has."""
+    by_name = {a.name: a for a in kit}
+    out = {}
+    for role, names in FURNISH_MODELS.items():
+        model = next((by_name[n] for n in names if n in by_name and len(by_name[n].sizeM) == 3), None)
+        if model is not None:
+            out[role] = {**_asset_entry(model, None), "sizeM": list(model.sizeM), "turnDeg": model.turnDeg}
+    return out
 
 
 def place_furnish(asset, kit: list[Asset]) -> list[dict]:

@@ -97,3 +97,50 @@ def test_things_standing_on_one_rug_are_each_their_own_piece():
     # Not one 6 m piece: the rug, the sofa (2.4 m, its back joined to its seat) and the chair with its leaves, each
     # apart.
     assert found == [(0.8, 0.82), (2.4, 0.8), (6.0, 0.01)]
+
+
+@needs_blender
+def test_with_no_word_on_its_furniture_the_tool_tells_its_boxes_by_their_size(tmp_path):
+    import bmesh
+    import bpy
+    from mathutils import Matrix
+
+    from name_blockout.blender.furnish import auto_entries
+
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    coll = bpy.data.collections.new("place")
+    bpy.context.scene.collection.children.link(coll)
+
+    def mesh(name, boxes):
+        bm = bmesh.new()
+        for (x, y, z), size in boxes:
+            bmesh.ops.create_cube(bm, size=1.0, matrix=Matrix.Translation((x, y, z)) @ Matrix.Diagonal((*size, 1.0)))
+        m = bpy.data.meshes.new(name)
+        bm.to_mesh(m)
+        obj = bpy.data.objects.new(name, m)
+        coll.objects.link(obj)
+        return obj
+
+    # A floor 12 × 12 m, and on it: a sofa 2.4 m long (its seat, its back on the north side: it faces south), an
+    # armchair with its back on the west (it faces east), a table (a top on four legs), a shelf 2 m tall (no seat,
+    # no table: left), and a box hung on a wall (off the floor: left).
+    mesh("floor", (((0.0, 0.0, -0.1), (12.0, 12.0, 0.2)),))
+    mesh(
+        "furniture",
+        (
+            ((0.0, 0.0, 0.2), (2.4, 0.9, 0.4)),
+            ((0.0, 0.35, 0.6), (2.4, 0.2, 0.4)),
+            ((-3.0, 0.0, 0.2), (0.85, 0.85, 0.4)),
+            ((-3.35, 0.0, 0.6), (0.15, 0.85, 0.4)),
+            ((3.0, 3.0, 0.72), (1.6, 0.8, 0.06)),
+            *(((3.0 + sx * 0.7, 3.0 + sy * 0.3, 0.345), (0.06, 0.06, 0.69)) for sx in (-1, 1) for sy in (-1, 1)),
+            ((-3.0, 4.0, 1.0), (1.0, 0.4, 2.0)),
+            ((0.0, 5.0, 1.5), (1.0, 0.4, 0.8)),
+        ),
+    )
+    models = {role: {"name": f"kit:{role}"} for role in ("sofa", "armchair", "chair", "table", "low_table")}
+    got = {e["note"]: e for e in auto_entries(coll, models)}
+    assert sorted(got) == ["armchair", "sofa", "table"]
+    assert got["sofa"]["atM"] == [0.0, 0.0] and abs(got["sofa"]["turnDeg"]) == 0.0 and got["sofa"]["sizeM"] == [2.4, 0.9, 0.8]
+    assert got["armchair"]["turnDeg"] == 90.0 and got["armchair"]["kit"] == "kit:armchair"
+    assert got["table"]["sizeM"] == [1.6, 0.8, 0.75] and got["table"]["turnDeg"] == 0.0

@@ -126,6 +126,106 @@ def furnish(coll, entries: list[dict]) -> list[dict]:
     return done
 
 
+#: The boxes of furniture the tool tells by their size (m: the longer side across, the shorter, the height), when the
+#: place's 素材.json says nothing of its furniture: what a quick place makes of a sofa, an armchair, a chair, a table
+#: and a low table. A seat has its back (its top higher on one side: SEAT_BACK) and faces away from it.
+ROLES = {
+    "sofa": ((1.4, 3.6), (0.65, 1.2), (0.55, 1.05)),
+    "armchair": ((0.6, 1.15), (0.6, 1.15), (0.55, 1.05)),
+    "chair": ((0.35, 0.65), (0.35, 0.65), (0.75, 1.15)),
+    "table": ((0.7, 2.6), (0.5, 1.3), (0.65, 0.82)),
+    "low_table": ((0.6, 1.8), (0.45, 1.4), (0.28, 0.52)),
+}
+SEATS = ("sofa", "armchair", "chair")
+#: A seat's back: its points in the top fifth of its height lie this far (a share of the half width) to one side.
+SEAT_BACK = 0.3
+#: A box of furniture is a few boxes (8 points each), up to this many: a model with more is the place's own detail.
+BOXES_MOST = 24
+#: …standing on the floor (its foot within this of the floor under its middle, m).
+ON_FLOOR_M = 0.05
+
+
+def _roles(lo, hi) -> list[str]:
+    """The kinds of furniture a box this size may be (ROLES), in ROLES' order."""
+    across, deep = sorted((hi.x - lo.x, hi.y - lo.y), reverse=True)
+    tall = hi.z - lo.z
+    return [r for r, ((a0, a1), (d0, d1), (h0, h1)) in ROLES.items() if a0 <= across <= a1 and d0 <= deep <= d1 and h0 <= tall <= h1]
+
+
+def _facing(points, lo, hi) -> tuple[float, float] | None:
+    """Which way a seat faces (a unit step on X or Y): away from its back, the side its top points lean to."""
+    top = [p for p in points if p.z >= lo.z + 0.8 * (hi.z - lo.z)]
+    if not top:
+        return None
+    half = ((hi.x - lo.x) / 2, (hi.y - lo.y) / 2)
+    mid = ((hi.x + lo.x) / 2, (hi.y + lo.y) / 2)
+    off = [(sum(p[k] for p in top) / len(top) - mid[k]) / max(half[k], 1e-6) for k in (0, 1)]
+    k = 0 if abs(off[0]) >= abs(off[1]) else 1
+    if abs(off[k]) < SEAT_BACK:
+        return None
+    return (-math.copysign(1.0, off[0]), 0.0) if k == 0 else (0.0, -math.copysign(1.0, off[1]))
+
+
+def auto_entries(coll, models: dict) -> list[dict]:
+    """The place's boxes of furniture told by their size (ROLES), each with the kit's model for it (`models`:
+    plan.furnish_kit) in its box, facing as it faces: furnish() entries."""
+    meshes = [
+        o for o in coll.all_objects if o.type == "MESH" and not o.get("nb_kit_plant") and not o.get("nb_natural") and not o.hide_render
+    ]
+    bpy.context.view_layer.update()
+    out = []
+    for obj in meshes:
+        mw = obj.matrix_world
+        for piece in pieces(obj):
+            n = len(piece["verts"])
+            if n % 8 or n > 8 * BOXES_MOST:
+                continue
+            lo, hi = piece["min"], piece["max"]
+            roles = [r for r in _roles(lo, hi) if r in models]
+            if not roles:
+                continue
+            mid = ((lo.x + hi.x) / 2, (lo.y + hi.y) / 2)
+            if not _stands(mid[0], mid[1], lo.z):
+                continue
+            # A seat has its back (and faces away from it; a sofa's back runs along its long side); a table has none.
+            facing = _facing([mw @ obj.data.vertices[i].co for i in piece["verts"]], lo, hi)
+            if facing is not None and facing[0] != 0.0 and hi.x - lo.x >= hi.y - lo.y:
+                roles = [r for r in roles if r != "sofa"]
+            if facing is not None and facing[1] != 0.0 and hi.y - lo.y > hi.x - lo.x:
+                roles = [r for r in roles if r != "sofa"]
+            role = next((r for r in roles if (r in SEATS) == (facing is not None)), None)
+            if role is None:
+                continue
+            turn = math.degrees(math.atan2(facing[0], -facing[1])) if facing is not None else 0.0
+            out.append(
+                {
+                    "kit": models[role]["name"],
+                    "atM": [round(mid[0], 3), round(mid[1], 3)],
+                    "turnDeg": round(turn, 1),
+                    "sizeM": [round(hi.x - lo.x, 3), round(hi.y - lo.y, 3), round(hi.z - lo.z, 3)],
+                    "model": models[role],
+                    "note": role,
+                }
+            )
+    return out
+
+
+def _stands(x: float, y: float, z: float) -> bool:
+    """Whether a thing whose foot is at height z stands on a floor at (x, y): an upward surface within ON_FLOOR_M
+    under its foot (not a box hung on a wall, or set on another)."""
+    scene = bpy.context.scene
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    at = z + 0.01
+    for _ in range(8):
+        hit, loc, normal, *_ = scene.ray_cast(depsgraph, Vector((x, y, at)), Vector((0.0, 0.0, -1.0)), distance=ON_FLOOR_M + 0.02)
+        if not hit:
+            return False
+        if normal.z >= 0.7:
+            return True
+        at = float(loc.z) - 1e-3
+    return False
+
+
 def _floor_under(x: float, y: float) -> float:
     """The floor under (x, y): the lowest upward surface looking down from 5 m (0 when none). The lowest, not the
     first: from above a room the first is its ceiling (r18: cupboards set on the office's ceiling, 4.4 m up)."""
