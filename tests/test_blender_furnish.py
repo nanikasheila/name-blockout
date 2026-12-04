@@ -66,3 +66,34 @@ def test_a_wall_of_cupboards_is_replaced_and_models_are_added_on_the_floor_not_t
     assert box(1) == ([7.75, 0.0, 0.8], [8.5, 0.45, 1.6])
     lo, hi = box(2)
     assert lo[2] == 0.0 and abs(hi[2] - 0.85) < 1e-3
+
+
+@needs_blender
+def test_things_standing_on_one_rug_are_each_their_own_piece():
+    import bmesh
+    import bpy
+    from mathutils import Matrix
+
+    from name_blockout.blender.people import pieces
+
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    # A rug 6 × 2.6 m, 1 cm thick, and on it a sofa (a seat and its back, touching: one thing) and a chair.
+    bm = bmesh.new()
+    for (x, y, z), size in (
+        ((0.0, 0.0, 0.005), (6.0, 2.6, 0.01)),
+        ((-1.0, 0.5, 0.25), (2.4, 0.9, 0.5)),
+        ((-1.0, 0.9, 0.6), (2.4, 0.2, 0.4)),
+        ((2.0, -0.5, 0.4), (0.8, 0.8, 0.8)),
+        # …and a plant on the chair: two flat leaves, touching each other and the chair (a leaf is flat, not a rug).
+        ((2.0, -0.5, 0.805), (0.3, 0.2, 0.01)),
+        ((2.25, -0.5, 0.815), (0.3, 0.2, 0.01)),
+    ):
+        bmesh.ops.create_cube(bm, size=1.0, matrix=Matrix.Translation((x, y, z)) @ Matrix.Diagonal((*size, 1.0)))
+    mesh = bpy.data.meshes.new("furniture")
+    bm.to_mesh(mesh)
+    obj = bpy.data.objects.new("furniture", mesh)
+    bpy.context.scene.collection.objects.link(obj)
+    found = sorted((round(p["max"].x - p["min"].x, 2), round(p["max"].z - p["min"].z, 2)) for p in pieces(obj))
+    # Not one 6 m piece: the rug, the sofa (2.4 m, its back joined to its seat) and the chair with its leaves, each
+    # apart.
+    assert found == [(0.8, 0.82), (2.4, 0.8), (6.0, 0.01)]

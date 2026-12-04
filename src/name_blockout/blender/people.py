@@ -16,6 +16,18 @@ UP_NZ = 0.7
 FLOOR_AREA_M2 = 6.0
 #: Pieces of one mesh whose boxes come this close (m) are one thing (a desk's top and its legs).
 TOUCH_M = 0.02
+#: …but a flat thing as wide as a rug (no taller than FLAT_M, at least FLAT_WIDE_M across) joins nothing by
+#: touching: the sofa, the chairs and the table standing on one rug are each their own thing (the aunt's living
+#: room: one rug made its suite one 7.75 m piece, too big to take out or to be one piece of furniture). A leaf is
+#: flat too, but small: a plant's leaves still make one plant (a trial without the width: a calathea taken from
+#: behind a head leaf by leaf, the rest of it and its pot left).
+FLAT_M = 0.03
+FLAT_WIDE_M = 1.0
+
+
+def _rug(p: dict) -> bool:
+    lo, hi = p["min"], p["max"]
+    return hi.z - lo.z <= FLAT_M and max(hi.x - lo.x, hi.y - lo.y) >= FLAT_WIDE_M
 
 
 def _box(points) -> tuple[Vector, Vector]:
@@ -65,10 +77,14 @@ def pieces(obj) -> list[dict]:
     order = sorted(range(k), key=lambda i: parts[i]["min"].x)
     for ai, a in enumerate(order):
         pa = parts[a]
+        if _rug(pa):
+            continue
         for b in order[ai + 1 :]:
             pb = parts[b]
             if pb["min"].x > pa["max"].x + TOUCH_M:
                 break
+            if _rug(pb):
+                continue
             if all(pb["min"][j] <= pa["max"][j] + TOUCH_M and pa["min"][j] <= pb["max"][j] + TOUCH_M for j in (1, 2)):
                 ra, rb = _find(group, a), _find(group, b)
                 if ra != rb:
