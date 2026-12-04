@@ -181,8 +181,13 @@ def test_a_room_s_floor_takes_the_lightest_tone_but_a_table_top_stays_white():
     assert (res[28:30] == 0.1).all() and (res[30:33, 10:20] == 0.0).all() and (res[:10] == 0.3).all()
     assert (res[10:28] == 0.0).all()  # not upward: as it was
     # A room already mostly in the lightest tone: its floor stays white (r10: 52–69 % of six rooms one 10 % sheet).
-    out[:20] = 0.1
+    out[:26] = 0.1
     assert (F.room_floor(out, up, keys, shown, (0.0, 0.1, 0.3, 0.5, 1.0))[28:30] == 0.0).all()
+    # A floor half the picture under white walls takes it (r20: "empty white squares 25 %" on seven rooms' floors).
+    out[:] = 0.0
+    half = np.zeros((h, w), dtype=np.int64)
+    half[20:] = 1
+    assert (F.room_floor(out, half > 0, half, shown, (0.0, 0.1, 0.3, 0.5, 1.0))[20:] == 0.1).all()
 
 
 def test_no_beta_in_a_head_or_a_balloon():

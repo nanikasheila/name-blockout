@@ -119,7 +119,8 @@ def test_beyond_the_foreground_a_boundary_counts_less_and_tones_take_over():
     # which is less than an outline counts (the finest line).
     assert got[0] == 1.0 and 0.5 * 0.5**FADE_POWER <= FINEST_DEPTH + 1e-9 and abs(got[1] - max(FINEST_DEPTH, OUTLINE_DEPTH * 0.25)) < 1e-4
     near, *_ = boundary_depths(z, thing, None, None, d_ref=8.0, deepest=5.0)
-    assert abs(float(near[20, 50]) - 0.5 * 0.8**FADE_POWER) < 1e-3
+    # (Or the outline it holds, by one power less: OUTLINE_DEPTH × 0.8².)
+    assert abs(float(near[20, 50]) - max(0.5 * 0.8**FADE_POWER, OUTLINE_DEPTH * 0.8 ** (FADE_POWER - 1))) < 1e-3
     # Farther still it is its outline that counts: the finest line up to OUTLINE_REACH foregrounds, then less.
     assert abs(got[2] - FINEST_DEPTH) < 1e-4 and abs(got[4] - FINEST_DEPTH * OUTLINE_REACH * 5 / 80) < 1e-5
     mm = widths(depth, 1.0)
@@ -184,15 +185,15 @@ def test_a_bush_on_the_ground_has_its_outline_though_nothing_is_behind_it():
 
 def test_a_natural_thing_has_no_outline_of_its_own_beyond_the_near_band():
     """A tree before the sky and a house before it, 40 m off: the house keeps its line, the tree is told by its
-    tones (the author: natural things by their shade rather than an outline). Within the near band a tree keeps the
-    finest line for its silhouette, never a thick one."""
+    tones (the author: natural things by their shade rather than an outline), near or far (r20: "no outline round a
+    natural thing")."""
     h, w = 60, 120
     z = np.full((h, w), 1.0, dtype=np.float32)
     thing = np.zeros((h, w), dtype=bool)
     natural = np.zeros((h, w), dtype=bool)
     thing[10:50, 10:50] = natural[10:50, 10:50] = True  # the tree
     thing[10:50, 70:110] = True  # the house
-    for near, tree_depth in ((40.0, 0.0), (10.0, FINEST_DEPTH)):
+    for near, tree_depth in ((40.0, 0.0), (10.0, 0.0)):
         z[thing] = near
         depth, *_ = boundary_depths(z, thing, None, None, d_ref=near, deepest=near, natural=natural)
         assert depth[10, 30] == approx(tree_depth) and depth[30, 10] == approx(tree_depth)
@@ -207,7 +208,7 @@ def test_a_natural_thing_has_no_outline_of_its_own_beyond_the_near_band():
 
 def test_a_crown_is_lined_round_its_silhouette_never_between_its_own_leaves():
     """A crown 8 m off against the sky, a clump of its leaves standing 1 m before the rest: the clump's edge
-    within the crown gets no line; the crown's edge against the sky keeps the finest."""
+    within the crown gets no line, nor the crown's edge against the sky (its shade tells it)."""
     h, w = 60, 60
     z = np.full((h, w), 1.0, dtype=np.float32)
     thing = np.zeros((h, w), dtype=bool)
@@ -217,7 +218,7 @@ def test_a_crown_is_lined_round_its_silhouette_never_between_its_own_leaves():
     natural = thing.copy()
     depth, *_ = boundary_depths(z, thing, None, None, d_ref=8.0, deepest=8.0, natural=natural)
     assert depth[34, 27] == 0.0 and depth[27, 34] == 0.0  # the clump's edge, inside the crown
-    assert depth[10, 30] == approx(FINEST_DEPTH)  # the crown against the sky
+    assert depth[10, 30] == 0.0  # the crown against the sky
 
 
 def test_a_thing_thinner_than_its_line_is_drawn_with_the_finest():
@@ -522,9 +523,10 @@ def test_the_report_tells_a_things_lines_apart_from_a_floors_joints():
     assert joints is not None and near is not None and near[0] > joints[0] and outlines is not None and outlines[0] >= near[0]
 
 
-def test_a_plants_line_is_round_its_mass_not_round_each_leaf():
-    """A pot plant before a wall: five leaves (strips) with gaps of 2 pixels between them. Closed into one mass,
-    only the mass's edge gets the finest line; leaf by leaf, every leaf's edge did."""
+def test_a_plant_has_no_line_round_its_mass_nor_its_leaves():
+    """A pot plant before a wall: five leaves (strips) with gaps of 2 pixels between them. No line round a leaf, nor
+    round the mass they close into (r20: "closed outlines round the leaves, white cut-outs"); the wall behind gets
+    none from the plant either."""
     from name_blockout.lines import natural_mass
 
     h, w = 60, 60
@@ -534,10 +536,6 @@ def test_a_plants_line_is_round_its_mass_not_round_each_leaf():
     for c in range(15, 45, 6):
         natural[15:45, c : c + 4] = True
         z[15:45, c : c + 4] = 3.0
-    leafwise, *_ = boundary_depths(z, thing, None, None, d_ref=2.0, deepest=6.0, natural=natural, fade_power=FADE_POWER_INDOOR)
     massed, *_ = boundary_depths(z, thing, None, None, d_ref=2.0, deepest=6.0, natural=natural, fade_power=FADE_POWER_INDOOR, mass_px=2)
-    assert natural_mass(natural, 2)[30, 19] and not natural[30, 19]  # the gap between two leaves closed
-    assert leafwise[30, 18] > 0 and massed[30, 18] == 0  # a leaf's edge at a gap: a line leaf by leaf, none massed
-    assert massed[30, 15] > 0 and massed[30, 42] > 0  # the mass's own edges (left, right) keep their line
-    # …and its top runs on across the gaps' mouths: one line, not a bit over each leaf.
-    assert (massed[15, 15:43] > 0).all()
+    assert natural_mass(natural, 2)[30, 19] and not natural[30, 19]  # the gap between two leaves closes
+    assert not (massed[10:50, 10:50] > 0).any()

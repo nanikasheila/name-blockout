@@ -332,12 +332,13 @@ def by_surface(values: np.ndarray, keys: np.ndarray, where: np.ndarray) -> np.nd
 #: seven with a white floor of 1–5 % ink under walls in 30 %, "the floor the lightest thing in the picture, the
 #: balance upside down"; the critics asked for 5–10 %).
 FLOOR_SHARE = 0.08
+FLOOR_WHITE_LEAST = 0.15
 
 
 def room_floor(out: np.ndarray, up: np.ndarray, keys: np.ndarray, shown: np.ndarray, steps=TONE_STEPS) -> np.ndarray:
     """`out` (densities) with the white of each upward face (`up`, by its surface `keys`) covering at least
     FLOOR_SHARE of the picture (`shown`) given the lightest tone; a top smaller than that (a table's, a shelf's) and
-    what is toned already as they were; none of it if that tone would cover more than ONE_TONE_MOST then."""
+    what is toned already as they were; none of it if less than FLOOR_WHITE_LEAST of the picture would be left white."""
     total = float(shown.sum())
     where = up & shown
     if total == 0 or not where.any():
@@ -348,9 +349,11 @@ def room_floor(out: np.ndarray, up: np.ndarray, keys: np.ndarray, shown: np.ndar
     s = np.asarray(steps, dtype=np.float32)
     index = to_steps(out, steps)
     white = big & (index == 0)
-    # …never making that tone the grey sheet spread_tones takes apart (r10: with the floor toned, the lightest tone
-    # covered 52–69 % of six rooms, "no white left"): over ONE_TONE_MOST of the picture, the floor stays white.
-    if float(((index == 1) & shown).sum() + white.sum()) > ONE_TONE_MOST * total:
+    # …never leaving the picture no white (r10: with the floor toned, the lightest tone covered 52–69 % of six rooms,
+    # "no white left"): with less than FLOOR_WHITE_LEAST of it white then, the floor stays white. (Not "that tone
+    # over ONE_TONE_MOST": a room's floor is often half of it, and with its walls white it stayed white, r20 "the
+    # floor's empty white squares 25 %", seven rooms.)
+    if float(((index == 0) & shown & ~white).sum()) < FLOOR_WHITE_LEAST * total:
         return out
     res = out.copy()
     res[white] = s[1]

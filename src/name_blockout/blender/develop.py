@@ -704,6 +704,10 @@ LEAF_MASS_PX = 4
 #: (r1's critic: "the shade side black or 40–50 % in one step, the light side white", not a dark lump).
 LEAF_MASS_LIT = 0.3
 LEAF_MASS_TONE = 0.45
+#: …and its side in the light the lightest tone, not the paper: with no line round a plant (lines.boundary_depths),
+#: a white side is cut out of the white wall behind it (r20: "closed outlines round the leaves, white inside, white
+#: cut-outs", four panels; "no outline on a natural thing, its shade in tones").
+LEAF_MASS_LIT_TONE = 0.1
 LEAF_FAR_LIGHTER = 0.7
 #: The clumps' cells are pushed about by a noise this many clumps wide, by up to this share of a clump.
 LEAF_PUSH_WIDE = 1.5
@@ -1332,6 +1336,10 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
         softer = leaf_softer(distance, line_info["foregroundM"])[..., None]
         black = leaf_black(leaves, in_light, clumps[..., 0], faces_down)
         black |= leaves & (contact < LEAF_CREVICE)
+        # (The black on the shade side alone: a crown's sunny side is its light, and black spots all over it read as a
+        # camouflage, r20 "black specks of 0.85–3.4 mm spread evenly over the 179 tone", four street panels.)
+        if sunny:
+            black &= ~in_light
         black = leaf_black_masses(black, plan["render"]["dpi"] / 25.4, leaves=leaves)
         # One step more: a leaf deep in the shade side's clumps is denser than the shade's tone.
         white = in_light & ~black & (lit[..., 0] > _srgb(LEAF_HIGH))
@@ -1371,10 +1379,12 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
         if massed.any():
             # Black only under the clumps (their faces turned down, out of the light): a pot plant indoors is mostly
             # in the lamps' shade, and the gaps' black of a tree outdoors would make it one black lump.
-            # The side turned to the lamps white, the rest one tone (LEAF_MASS_TONE), black under the clumps.
+            # The side turned to the lamps the lightest tone, the rest one tone (LEAF_MASS_TONE), black under the clumps.
             facing = lit[..., 0] > _srgb(LEAF_MASS_LIT)
             masses = shade_masses(massed & facing, massed & faces_down & ~facing, massed, depth=open_sky, black_most=LEAF_BLACK_MOST)
-            tone[massed, :3] = np.where(masses[massed] == 0, 1.0, np.where(masses[massed] == 2, 0.0, 1.0 - LEAF_MASS_TONE))[:, None]
+            tone[massed, :3] = np.where(
+                masses[massed] == 0, 1.0 - LEAF_MASS_LIT_TONE, np.where(masses[massed] == 2, 0.0, 1.0 - LEAF_MASS_TONE)
+            )[:, None]
             leaf_info["massed"] = round(float(massed.mean()), 4)
     if sun is not None:
         tone[..., :3] = top_lighter(tone[..., :3], tops & ~shadow & (tone[..., 3] > 0.5))
@@ -1462,17 +1472,20 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
         finished, finish_info["oneToneShare"] = spread_tones(finished, spread_where, lit_flat, distance, tones_of(touch), faces=surfaces)
         finish_info["oneToneShare"] = round(finish_info["oneToneShare"], 3)
         if light.get("key") == "interior":
-            # (Its floor not white under walls toned: finish.room_floor.)
-            floor_where = facing_up & ~leaves & ~tufted & ~massed
-            finished = room_floor(finished, floor_where, surfaces, tone[..., 3] > 0.5, tones_of(touch))
-            # A room's greys on a third of it at most: its middle distance the paper (finish.tone_budget). Its near
-            # things are those nearer than half its foreground (its whole near band, two foregrounds, is all of a
-            # room 6–12 m deep: T17, nothing lightened). (Outdoors the air does it, and the critics asked for more
-            # tone there, not less: r19, a house's walls white on 59 %.)
-            budget_faces = np.where(leaves | tufted | massed | far_band, -1, surfaces)
+            # A room's walls and ceiling greys on a third of it at most: its middle distance the paper
+            # (finish.tone_budget). Its near things are those nearer than half its foreground (its whole near band,
+            # two foregrounds, is all of a room 6–12 m deep: T17, nothing lightened). Its floor is not among them: the
+            # critics ask for the floor toned and the middle walls white (r20: "the floor's white squares 25 %, the
+            # walls all dots"). (Outdoors the air does it, and the critics asked for more tone there, not less: r19,
+            # a house's walls white on 59 %.)
+            budget_faces = np.where((upright | ceiling) & ~leaves & ~tufted & ~massed & ~far_band, surfaces, -1)
             near_m = ROOM_NEAR_SHARE * line_info["foregroundM"]
             finished, share = tone_budget(finished, tone[..., 3] > 0.5, standing_at, budget_faces, near_m, tones_of(touch))
             finish_info["toneShare"] = round(share, 3)
+            # (Its floor not white under walls toned: finish.room_floor; after the walls are lightened, so the
+            # lightest tone left to it.)
+            floor_where = facing_up & ~leaves & ~tufted & ~massed
+            finished = room_floor(finished, floor_where, surfaces, tone[..., 3] > 0.5, tones_of(touch))
     tone[..., :3] = (1.0 - finished)[..., None]
     if tone_keys is not None and contact_steps.any():
         # A foot's contact band is the next screen tone over its face's (CONTACT_DEEPER would fall on the same one).

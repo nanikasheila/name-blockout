@@ -127,8 +127,9 @@ FOLD_MM = 0.22
 FOLD_DEPTH = (FOLD_MM / W_MAX_MM) ** (1.0 / GAMMA)
 #: A thing's outline in the foreground, however shallow (a desk before the floor it stands on): a pen size over a
 #: fold's (r4: "the outlines and a floor's joints all 2 px: 63–91 % of the lines' pixels 0.17–0.25 mm"; the outline
-#: 0.3–0.4 mm, a fold 0.15–0.2 mm. r15: "the outline at least 3 × a joint's": a joint prints 0.17 mm).
-OUTLINE_MM = 0.35
+#: 0.3–0.4 mm, a fold 0.15–0.2 mm. r15: "the outline at least 3 × a joint's": a joint prints 0.17 mm. r20, at 0.35:
+#: "near, middle and far medians all 0.17–0.22 mm", asked "the near things' outline 0.4–0.5 mm").
+OUTLINE_MM = 0.45
 OUTLINE_DEPTH = (OUTLINE_MM / W_MAX_MM) ** (1.0 / GAMMA)
 #: A boundary pixel with fewer than this many boundary pixels in the 5 × 5 round it is a speck (a face smaller
 #: than a pixel), not a line.
@@ -350,20 +351,11 @@ def boundary_depths(
         # A joint is drawn with the finest line: never more (its own gap counts nothing), less with distance.
         depth = np.where(joint, FINEST_DEPTH * np.minimum(1.0, q * d_ref) ** 2, depth)
     if natural is not None:
-        # A natural thing is told by its shade, not by a line round it: its own boundaries get none, but in the
-        # near band the finest where it meets what is not natural (its silhouette against the sky, a wall, the
-        # ground): never between its own leaves and twigs (r17: "every leaf and twig outlined in 0.17 mm, 625 and
-        # 822 bits of line under 40 px in two crowns"; the author: "trees by their shade, not their outline").
-        # (The edge of its mass, `mass_px` its gaps closed: not every leaf before the wall behind, NATURAL_MASS_MM.)
-        mass = natural_mass(natural & thing, mass_px)
-        rim = np.zeros(q.shape, dtype=bool)
-        for dy, dx in _SHIFTS:
-            rim |= ~_shift(mass, dy, dx)
-        depth = np.where(thing & natural, np.where((z <= NEAR_M) & rim, np.minimum(depth, FINEST_DEPTH), 0.0), depth)
-        # Where the mass's edge crosses a closed gap, the line goes on across it (else the outline round a leafy
-        # plant comes in bits under FRAGMENT_MM and is taken out: a T11 trial, the pot plant with no outline at all).
-        across = thing & mass & ~natural & rim & (z <= NEAR_M)
-        depth = np.where(across, np.maximum(depth, FINEST_DEPTH), depth)
+        # A natural thing is told by its shade, not by a line round it: none of its boundaries get a line, not even
+        # its mass's edge (r17: "every leaf and twig outlined in 0.17 mm"; r20, its mass outlined: "closed outlines
+        # round the leaves, white inside, white cut-outs", four panels; the author: "trees by their shade, not their
+        # outline"). Its shade and the light side's tone tell it from what is behind (develop's leaf masses).
+        depth = np.where(thing & natural, 0.0, depth)
     depth[depth < 1e-3] = 0.0  # rounding on an even plane
     depth[(depth > 0) & (_count(depth > 0, 2) < SPECK_UNDER)] = 0.0
     return depth.astype(np.float32), d_ref, deepest
