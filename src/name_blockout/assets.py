@@ -10,7 +10,9 @@ same file; a later entry with the same name stands.
 
 Only 素材 free to use, also for work that is sold, are used: the license
 (an SPDX id such as "CC0-1.0" or "CC-BY-4.0", or "own" for one's own work)
-must be one of ALLOWED_LICENSES or of the file's allowLicenses. One with
+must be one of ALLOWED_LICENSES (CC0 and what is the same as it) or of the
+file's allowLicenses, which the author fills one by one (a credit to give,
+such as CC-BY: docs/requirements.md NB10.3, the author 2026-12-04). One with
 another license is left out (the check says so); one with none is used as
 one's own, and the check asks for it. What needs credit is listed with the
 take (credits).
@@ -25,10 +27,10 @@ from pathlib import Path
 ASSETS_FILE = "素材.json"
 KINDS = ("place", "thing", "panorama")
 
-#: Free, also for work that is sold, with at most a credit to give.
-ALLOWED_LICENSES = frozenset(
-    {"own", "CC0-1.0", "CC-BY-4.0", "CC-BY-3.0", "MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "Unlicense", "0BSD"}
-)
+#: Free, also for work that is sold, with nothing asked in return (CC0 and the same).
+#: Others (a credit to give: CC-BY, MIT…) only through 素材.json's allowLicenses,
+#: which the author fills one license at a time (2026-12-04 15:49 JST).
+ALLOWED_LICENSES = frozenset({"own", "CC0-1.0", "Unlicense", "0BSD"})
 #: Need the author named where the work is published.
 ATTRIBUTION_LICENSES = frozenset({"CC-BY-4.0", "CC-BY-3.0", "MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause"})
 _LICENSE_WORDS = {
@@ -88,6 +90,11 @@ def license_problem(asset: Asset, allowed=ALLOWED_LICENSES) -> str | None:
     """Why a 素材 may not be used (None: it may)."""
     if asset.license is None or asset.license in allowed:
         return None
+    if asset.license in ATTRIBUTION_LICENSES:
+        return (
+            f"素材「{asset.name}」のライセンス {asset.license} は CC0 と同じではありません（使いません）。"
+            "作者が OK したときだけ、素材.json の allowLicenses に足して使います"
+        )
     return f"素材「{asset.name}」のライセンス {asset.license} は、無料で商用にも使えるものの一覧にありません（使いません）"
 
 
