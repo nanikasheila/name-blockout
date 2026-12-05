@@ -492,7 +492,9 @@ def figure_spot(shot: dict, place: Place) -> str | None:
     if said is None:
         return None
     eye, words = said
-    new = [round(pos[0], 3), round(pos[1], 3), round(floor + eye, 3)]
+    # (Under the ceiling and what hangs from it: r30's eyes lifted over the people's heads.)
+    at = place.eye(pos[0], pos[1], floor, eye) if eye > pos[2] - floor else Vector((pos[0], pos[1], floor + eye))
+    new = [round(pos[0], 3), round(pos[1], 3), round(float(at.z), 3)]
     # (Not to a height that sets the people past a wall or a glass wall: r12 3831, the eye lifted from 1.5 m to
     # 2.52 m put two of them on the terrace past the glass. Their size is the drawing's own: a manga's people grow
     # and shrink, the room does not.)

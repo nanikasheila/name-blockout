@@ -181,6 +181,32 @@ def _kit_siblings_gone(obj) -> list[tuple]:
     return out
 
 
+def _take_resting(place, cache: dict, taken: list[tuple]) -> list[str]:
+    """Take out the movable things resting on the taken ones (people.rests_on: a bag on a desk taken out), and those
+    resting on them; what went, for the notes."""
+    said = []
+    while taken:
+        more = []
+        for obj in place:
+            if obj.name not in bpy.data.objects:
+                continue
+            if obj.name not in cache:
+                cache[obj.name] = pieces(obj)
+            on = [
+                p
+                for p in cache[obj.name]
+                if P.movable(p["min"], p["max"]) and any(P.rests_on(p["min"], p["max"], lo, hi) for lo, hi in taken)
+            ]
+            if on:
+                _delete(obj, [i for p in on for i in p["verts"]])
+                cache.pop(obj.name)
+                bpy.context.view_layer.update()
+                said.append(f"{_name(obj)}（{len(on)} 個、上に載っていた）")
+                more += [(p["min"], p["max"]) for p in on]
+        taken = more
+    return said
+
+
 def make_room(plan: dict, built: dict, shot: dict, named=()) -> list[dict]:
     """Take the place's movable things out of the rough's people's room; what was moved, what a head is behind, and
     where the feet are (the top view shows them). The author's own things stay, and the place's things of the kinds
@@ -207,6 +233,7 @@ def make_room(plan: dict, built: dict, shot: dict, named=()) -> list[dict]:
     for person in persons:
         entry: dict = {"id": person.id, "boxPx": [round(v, 1) for v in person.box]}
         feet_d = None
+        taken: list[tuple] = []
         if person.feet is not None:
             direction = Vector(cam.ray(person.feet)).normalized()
             top = Vector(cam.ray(((person.box[0] + person.box[2]) / 2, person.box[1]))).normalized()
@@ -238,6 +265,8 @@ def make_room(plan: dict, built: dict, shot: dict, named=()) -> list[dict]:
                         cache.pop(obj.name)
                         bpy.context.view_layer.update()
                         moved.append(f"{_name(obj)}（{len(gone)} 個）")
+                        taken += [(p["min"], p["max"]) for p in gone]
+                moved += _take_resting(place, cache, taken)
                 if moved:
                     entry["moved"] = moved
         if person.feet is None:
@@ -290,6 +319,7 @@ def make_room(plan: dict, built: dict, shot: dict, named=()) -> list[dict]:
             cache.pop(name)
             bpy.context.view_layer.update()
             entry.setdefault("moved", []).append(f"{_name(obj)}（{len(gone)} 個、顔の{'後ろ' if plantlike(obj) else '前'}）")
+            entry["moved"] += _take_resting(place, cache, [(p["min"], p["max"]) for p in gone])
             if plantlike(obj):
                 plants_gone += [(p["min"], p["max"]) for p in gone]
                 plants_gone += _kit_siblings_gone(obj)

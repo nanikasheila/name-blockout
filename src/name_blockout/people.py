@@ -259,6 +259,19 @@ def movable(box_min, box_max) -> bool:
     return max(box_max[0] - box_min[0], box_max[1] - box_min[1]) <= MOVABLE_M and box_max[2] - box_min[2] <= 2.0
 
 
+#: A thing whose bottom is this near a taken thing's top (m), its middle over it, rests on it and goes with it (r30:
+#: "two desks missing, a bag floating at 0.65–0.9 m with nothing under it", 3862).
+RESTING_M = 0.05
+
+
+def rests_on(box_min, box_max, base_min, base_max) -> bool:
+    """Whether a thing (its box) rests on a base (its box): its bottom at the base's top, its middle over it."""
+    if abs(box_min[2] - base_max[2]) > RESTING_M:
+        return False
+    mx, my = (box_min[0] + box_max[0]) / 2, (box_min[1] + box_max[1]) / 2
+    return base_min[0] <= mx <= base_max[0] and base_min[1] <= my <= base_max[1]
+
+
 def people_words(found: list[dict]) -> str:
     """The note for the take: what was moved for whom, and what stands in front of a head."""
     words = []

@@ -357,6 +357,22 @@ def test_a_things_own_black_behind_a_head_is_a_tone_there():
     assert out[1, 1] == F.CLEAR_DARK and out[8, 1] == 1.0 and out[1, 6] == 0.3
 
 
+def test_a_black_thing_behind_a_head_is_cleared_in_its_own_shape():
+    """r30: square grey patches on a black van where the rough's heads are. The van's side (one surface) is cleared
+    whole; a surface the box only grazes (under CLEAR_SURFACE_SHARE of it) and one outside the box are kept."""
+    keys = np.full((40, 40), -1, dtype=np.int64)
+    keys[10:30, 0:30] = 1  # the van's side
+    keys[30:40, 0:40] = 2  # the road, black too, the box over a corner of it
+    keys[0:10, 30:40] = 3  # far off
+    black = keys >= 0
+    clear = F.clear_of(keys.shape, [[5, 5, 12, 31]])
+    whole = F.whole_clear(clear, keys, black)
+    assert whole[10:30, 0:30].all()
+    assert not whole[30:40].any() and not whole[0:10, 30:40].any()
+    out = F.lighten_clear(np.ones((40, 40), dtype=np.float32), whole, black)
+    assert (out[10:30, 0:30] == F.CLEAR_DARK).all() and out[35, 35] == 1.0
+
+
 def test_a_scatter_of_leaf_black_is_gathered_into_masses():
     """At 10 px a mm: 2 px black chips over a clump (two in three black, with white chips between) are gathered:
     where they are dense, one mass; a thin scatter (one chip in nine) goes."""

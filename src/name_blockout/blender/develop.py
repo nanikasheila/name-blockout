@@ -66,6 +66,7 @@ from ..finish import (
     to_steps,
     tone_budget,
     value_steps,
+    whole_clear,
 )
 from ..groundmarks import KIND_CODES, laid_streets
 from ..groundmarks import counts as mark_counts
@@ -1608,9 +1609,12 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
         open_wide, surfaces, upright, beta_where, plan["render"]["dpi"] / 25.4, faces=light.get("key") == "interior"
     )
     clear = clear_of(beta.shape, plan["develop"].get("clear"))
-    beta &= ~clear
+    # (Whole surfaces, not the boxes: finish.whole_clear.)
+    beta &= ~whole_clear(clear, surfaces, beta)
     # (A thing's own black there too: a screen tone, finish.lighten_clear.)
-    tone[..., :3] = (1.0 - lighten_clear(1.0 - tone[..., 0], clear, (tone[..., 3] > 0.5) & ~leaves & ~far_band))[..., None]
+    own = (tone[..., 3] > 0.5) & ~leaves & ~far_band
+    own_black = own & (tone[..., 0] <= 0.02)
+    tone[..., :3] = (1.0 - lighten_clear(1.0 - tone[..., 0], whole_clear(clear, surfaces, own_black), own))[..., None]
     tone[beta, :3] = 0.0
     finish_info["betaShare"] = round(float(beta.mean()), 4)
     files["トーン"] = _save(out_dir / "トーン.png", tone)

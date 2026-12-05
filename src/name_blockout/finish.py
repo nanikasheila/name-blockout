@@ -670,6 +670,26 @@ def lighten_clear(density: np.ndarray, clear: np.ndarray, where: np.ndarray) -> 
     return out
 
 
+#: A surface this share of it or more inside the heads' and balloons' boxes is cleared whole (finish.whole_clear).
+CLEAR_SURFACE_SHARE = 0.02
+
+
+def whole_clear(clear: np.ndarray, keys: np.ndarray, where: np.ndarray, least: float = CLEAR_SURFACE_SHARE) -> np.ndarray:
+    """The surfaces (`keys`, where `where`) that `clear` (clear_of's boxes) takes CLEAR_SURFACE_SHARE of, whole: a
+    black thing behind a head is cleared in its own shape, not cut by the head's box (r30: "square grey patches on the
+    black van, edges straight, nothing to do with its body", 3804 3850, two groups of critics)."""
+    out = np.zeros_like(clear)
+    inside = where & (keys >= 0)
+    if not (inside & clear).any():
+        return out
+    ids, inverse = np.unique(keys[inside], return_inverse=True)
+    counts = np.bincount(inverse)
+    hit = np.bincount(inverse, weights=clear[inside].astype(np.float64))
+    taken = ids[hit >= np.maximum(1.0, least * counts)]
+    out[inside] = np.isin(keys[inside], taken)
+    return out
+
+
 def clear_of(shape: tuple[int, int], boxes) -> np.ndarray:
     """The pixels inside `boxes` (x0, y0, x1, y1 px): the rough's heads and the balloons, where no ベタ goes (r2: "a
     black box behind the face, 21 % of the head's box black: it fights the figure's outline")."""

@@ -446,11 +446,31 @@ SIT_WORDS = ("座", "腰掛", "腰か", "椅子に", "ソファ", "正座", "着
 HEAD_TOP_M = {"stand": 1.65, "sit": 1.25}
 HEAD_NEAR_M = 0.6
 HEAD_EYE_SLACK_M = 0.05
+#: …and heads seen under the eye level put the eye over them: how far a person with no feet in the panel stands is
+#: told by how wide it is drawn (its shoulders, SHOULDER_M), and the eye is its head's top plus that far × the sine
+#: of the angle it is seen down at (the median over the people), when that is HEAD_UNDER_SLACK_M or more over the
+#: eye (r30: four rooms' eyes at 1.5 m, their rough's people's heads seen 13–28° down, "the rough draws the camera
+#: over their heads": a reviewer's blocker in 3794, 3811, 3818 and 3827).
+SHOULDER_M = 0.45
+HEAD_UNDER_SLACK_M = 0.3
+
+
+def shoulders_far(cam, box) -> float | None:
+    """How far (m, along the ray) a person drawn `box` wide (px) at its head's height stands, its shoulders
+    SHOULDER_M across; None when its width says nothing."""
+    x0, y0, x1, y1 = box
+    mid = y0 + min(y1 - y0, x1 - x0) / 2
+    a, b = np.asarray(cam.ray((x0, mid)), float), np.asarray(cam.ray((x1, mid)), float)
+    across = math.acos(max(-1.0, min(1.0, float(a @ b / (np.linalg.norm(a) * np.linalg.norm(b))))))
+    if across <= 1e-6:
+        return None
+    return SHOULDER_M / (2 * math.tan(across / 2))
 
 
 def heads_eye(shot: dict, eye: float) -> tuple[float, str] | None:
-    """The eye's height (over its floor) the rough's people's heads seen over the eye level allow, with the words
-    saying so; None when the eye is under it already (or no head is over the eye level)."""
+    """The eye's height (over its floor) the rough's people's heads say, with the words saying so: under the heads
+    seen over the eye level, or over the heads of people with no feet seen under it (by how wide they are drawn);
+    None when the eye is where they say already (or no head says)."""
     from .camera import CameraError, fit_camera
     from .checks import _shot_words
     from .instruction import frame_of
@@ -467,14 +487,30 @@ def heads_eye(shot: dict, eye: float) -> tuple[float, str] | None:
     seated = any(w in _shot_words(shot) for w in SIT_WORDS)
     top_m = HEAD_TOP_M["sit" if seated else "stand"]
     most = math.inf
+    under = []
     for person in people_of(shot, frame_of(shot["frame"])):
-        x0, y0, x1, _y1 = person.box
+        x0, y0, x1, y1 = person.box
         r = cam.ray(((x0 + x1) / 2, y0))
         up = math.atan2(r[2], math.hypot(r[0], r[1]))
         if up > 0:
             most = min(most, top_m - HEAD_NEAR_M * math.tan(up))
-    if not math.isfinite(most) or eye <= most + HEAD_EYE_SLACK_M:
-        return None
+        elif person.feet is None:
+            far = shoulders_far(cam, (x0, y0, x1, y1))
+            if far is not None:
+                under.append(top_m + far * math.sin(-up))
+    if math.isfinite(most) or not under:
+        if not math.isfinite(most) or eye <= most + HEAD_EYE_SLACK_M:
+            return None
+    else:
+        low = float(np.median(under))
+        if low < eye + HEAD_UNDER_SLACK_M:
+            return None
+        new = min(low, FIGURE_EYE_RANGE[1])
+        words = (
+            f"ラフの人物の頭がアイレベルより下に見える（{'座った人' if seated else '立った人'}の頭 {top_m}m、"
+            f"肩の幅 {SHOULDER_M}m で見た遠さから）ので、カメラの高さを床から {eye:.2f}m → {new:.2f}m に"
+        )
+        return new, words
     new = max(FIGURE_EYE_RANGE[0], most)
     words = (
         f"ラフの人物の頭がアイレベルより上に見える（{'座った人' if seated else '立った人'}の頭 {top_m}m、"

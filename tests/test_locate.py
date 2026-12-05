@@ -511,6 +511,41 @@ def test_heads_seen_over_the_eye_level_put_the_eye_under_them(monkeypatch):
     assert heads_eye(shot, max(0.3, most) - 0.1) is None
 
 
+def test_heads_seen_under_the_eye_level_put_the_eye_over_them(monkeypatch):
+    """r30: four rooms' eyes at 1.5 m, their rough's people's heads seen 13–28° down, "the rough draws the camera over
+    their heads". A person with no feet, its shoulders SHOULDER_M across, says how far it stands and so the eye."""
+    import json
+    import math
+    from pathlib import Path
+
+    import name_blockout.people as people_mod
+    from name_blockout.camera import fit_camera
+    from name_blockout.locate import FIGURE_EYE_RANGE, HEAD_TOP_M, heads_eye, shoulders_far
+
+    data = json.loads((Path(__file__).parent.parent / "examples" / "two-point" / "指示.json").read_text(encoding="utf-8"))
+    shot = data["shots"][0]
+    shot["camera"]["positionM"] = [0.0, -8.0, 1.5]
+    cam = fit_camera(shot)
+    w, h = cam.width, cam.height
+    low = None
+    for y in range(int(h) - 1, 0, -1):
+        r = cam.ray((w * 0.5, y))
+        if math.atan2(r[2], math.hypot(r[0], r[1])) < -math.radians(8):
+            low = y
+            break
+    assert low is not None
+    box = (w * 0.45, low * 0.9, w * 0.55, h)
+    person = people_mod.Person(id="r1", box=box, feet=None, head=(box[0], box[1], box[2], box[1] + 0.2 * (h - box[1])))
+    monkeypatch.setattr(people_mod, "people_of", lambda *_a, **_k: [person])
+    r = cam.ray(((box[0] + box[2]) / 2, box[1]))
+    down = -math.atan2(r[2], math.hypot(r[0], r[1]))
+    want = min(HEAD_TOP_M["stand"] + shoulders_far(cam, box) * math.sin(down), FIGURE_EYE_RANGE[1])
+    got = heads_eye(shot, 1.5)
+    assert got is not None and abs(got[0] - want) < 1e-6 and "アイレベルより下" in got[1]
+    # Over them already: nothing to say.
+    assert heads_eye(shot, want) is None
+
+
 def test_feet_outside_the_eyes_room_count_against_a_spot():
     inside, _ = L.feet_score(2, 0, 2)
     half_out, parts = L.feet_score(1, 0, 2, outside=1)

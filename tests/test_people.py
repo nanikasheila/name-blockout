@@ -360,3 +360,14 @@ def test_the_people_someone_who_read_the_rough_gave_come_first():
     # Feet a desk hides: no feet, though the box ends inside the panel.
     behind = P.people_of({**shot, "rough": {"people": [{"boxMm": [150, 40, 170, 80], "feet": False}]}}, frame)
     assert len(behind) == 1 and behind[0].feet is None
+
+
+def test_a_thing_resting_on_a_taken_one_goes_with_it():
+    """r30 3862: two desks taken out of a person's way, a bag left floating at 0.65–0.9 m over the floor."""
+    from name_blockout.people import rests_on
+
+    desk = ((6.4, 5.7, 0.0), (7.1, 6.3, 0.72))
+    assert rests_on((6.6, 5.9, 0.72), (6.85, 6.1, 0.97), *desk)
+    # Beside it, or over it but not on it (a lamp hanging over the desk): it stays.
+    assert not rests_on((7.3, 5.9, 0.72), (7.5, 6.1, 0.97), *desk)
+    assert not rests_on((6.6, 5.9, 1.6), (6.85, 6.1, 1.9), *desk)
