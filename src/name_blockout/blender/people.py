@@ -313,13 +313,14 @@ def make_room(plan: dict, built: dict, shot: dict, named=()) -> list[dict]:
                         before[obj.name].append(piece)
                     break
         plants_gone = []
+        lifted: list[tuple] = []
         for name, gone in before.items():
             obj = bpy.data.objects[name]
             _delete(obj, [i for p in gone for i in p["verts"]])
             cache.pop(name)
             bpy.context.view_layer.update()
             entry.setdefault("moved", []).append(f"{_name(obj)}（{len(gone)} 個、顔の{'後ろ' if plantlike(obj) else '前'}）")
-            entry["moved"] += _take_resting(place, cache, [(p["min"], p["max"]) for p in gone])
+            lifted += [(p["min"], p["max"]) for p in gone]
             if plantlike(obj):
                 plants_gone += [(p["min"], p["max"]) for p in gone]
                 plants_gone += _kit_siblings_gone(obj)
@@ -339,6 +340,10 @@ def make_room(plan: dict, built: dict, shot: dict, named=()) -> list[dict]:
                     cache.pop(obj.name)
                     bpy.context.view_layer.update()
                     entry.setdefault("moved", []).append(f"{_name(obj)}（鉢 {len(pots)} 個）")
+        # What rested on them, once they are all out (r31 3862: taken one object at a time, a bag on a desk went
+        # with the desk while the desk's own pieces, from the mesh as it was, were still to go).
+        if lifted:
+            entry["moved"] += _take_resting(place, cache, lifted)
         # A head behind things nearer than the feet.
         if feet_d is not None:
             covered, names = 0, set()
