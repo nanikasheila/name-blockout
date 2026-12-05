@@ -12,6 +12,7 @@ from name_blockout.lines import (
     FOREGROUND_MIN_INDOOR_M,
     FOREGROUND_MIN_M,
     LINE_CAP_POWER,
+    LINE_CAP_POWER_INDOOR,
     MID_TONE,
     OUTLINE_DEPTH,
     OUTLINE_MM,
@@ -503,11 +504,12 @@ def test_in_a_room_a_thing_two_foregrounds_off_keeps_an_outline_a_size_over_the_
     room, *_ = boundary_depths(z, thing, None, None, d_ref=2.0, deepest=100.0, fade_power=FADE_POWER_INDOOR)
     street, *_ = boundary_depths(z, thing, None, None, d_ref=2.0, deepest=100.0, fade_power=FADE_POWER)
     assert (
-        abs(float(room[20, 30]) - min(OUTLINE_DEPTH * 0.5, 0.5**LINE_CAP_POWER)) < 1e-4
+        abs(float(room[20, 30]) - min(OUTLINE_DEPTH * 0.5, 0.5**LINE_CAP_POWER_INDOOR)) < 1e-4
         and abs(float(street[20, 30]) - max(FINEST_DEPTH, min(OUTLINE_DEPTH * 0.25, 0.5**LINE_CAP_POWER))) < 1e-4
     )
-    assert widths(room, 1.0)[20, 30] == approx(min(OUTLINE_MM * 0.5**0.5, W_MAX_MM * 0.5 ** (LINE_CAP_POWER / 2)))
-    assert widths(room, 1.0)[20, 30] > 0.2
+    assert widths(room, 1.0)[20, 30] == approx(min(OUTLINE_MM * 0.5**0.5, W_MAX_MM * 0.5 ** (LINE_CAP_POWER_INDOOR / 2)))
+    # (r24: the middle band's outlines 0.25–0.3 mm, not the finest.)
+    assert widths(room, 1.0)[20, 30] >= 0.25
 
 
 def test_the_report_tells_a_things_lines_apart_from_a_floors_joints():

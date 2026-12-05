@@ -133,6 +133,11 @@ OUTLINE_MM = 0.45
 #: The widest a line may be at a distance: the foreground over the distance to this power, as a boundary's depth
 #: (W_MAX_MM at the foreground; twice the foreground off 0.21 mm, three times the finest).
 LINE_CAP_POWER = 3.0
+#: …and in a room by the square, as its boundaries fade (FADE_POWER_INDOOR): a room is a few foregrounds deep, and
+#: by the cube a desk three foregrounds off had the finest line round it (r24: "the middle band's lines all 0.169
+#: mm, 95 % at 0.169–0.208 mm" in seven rooms, "the outline and a shelf's divisions the same width, a CAD drawing";
+#: they asked the middle outlines 0.25–0.3 mm). Twice the foreground off 0.3 mm, three times 0.2 mm.
+LINE_CAP_POWER_INDOOR = 2.0
 OUTLINE_DEPTH = (OUTLINE_MM / W_MAX_MM) ** (1.0 / GAMMA)
 #: A boundary pixel with fewer than this many boundary pixels in the 5 × 5 round it is a speck (a face smaller
 #: than a pixel), not a line.
@@ -354,11 +359,12 @@ def boundary_depths(
         # A joint is drawn with the finest line: never more (its own gap counts nothing), less with distance.
         depth = np.where(joint, FINEST_DEPTH * np.minimum(1.0, q * d_ref) ** 2, depth)
     # However deep its boundary, a line is no wider than its distance allows: from the foreground on, by the
-    # LINE_CAP_POWER of the foreground over the distance (at least the finest line). The near things' lines are then
+    # LINE_CAP_POWER of the foreground over the distance (in a room LINE_CAP_POWER_INDOOR; at least the finest line). The near things' lines are then
     # the widest, the middle distance's thinner and the far's the finest. (r21: "middle 0.273 mm over near 0.195
     # mm", "far 0.20 mm as wide as the middle 0.193 mm": a thing in the middle distance against a far wall had a deeper
     # boundary than the near things against the floor they stand on.)
-    depth = np.minimum(depth, np.maximum(np.minimum(1.0, q * d_ref) ** LINE_CAP_POWER, FINEST_DEPTH))
+    cap_power = LINE_CAP_POWER_INDOOR if fade_power <= FADE_POWER_INDOOR else LINE_CAP_POWER
+    depth = np.minimum(depth, np.maximum(np.minimum(1.0, q * d_ref) ** cap_power, FINEST_DEPTH))
     if natural is not None:
         # A natural thing is told by its shade, not by a line round it: none of its boundaries get a line, not even
         # its mass's edge (r17: "every leaf and twig outlined in 0.17 mm"; r20, its mass outlined: "closed outlines
