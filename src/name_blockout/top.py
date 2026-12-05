@@ -86,11 +86,16 @@ def _horizon_ray(c: dict, u: float):
     return _unit2(c["ray"](u, c["size"][1] / 2))
 
 
-def _rect(centre, size, along: str):
+def _rect(centre, size, along: str, turn_deg: float | None = None):
+    """A thing's footprint: its box along X or Y, or turned on the top view by `turn_deg` (counter-clockwise from
+    +X, as the scene turns it: r7, a van parked at 38° along its drive drawn square to the axes)."""
     w, d = size[0], size[1]
+    x, y = centre[0], centre[1]
+    if turn_deg is not None:
+        c, s = math.cos(math.radians(turn_deg)), math.sin(math.radians(turn_deg))
+        return [[x + a * c - b * s, y + a * s + b * c] for a, b in ((-w / 2, -d / 2), (w / 2, -d / 2), (w / 2, d / 2), (-w / 2, d / 2))]
     if along == "Y":
         w, d = d, w
-    x, y = centre[0], centre[1]
     return [[x - w / 2, y - d / 2], [x + w / 2, y - d / 2], [x + w / 2, y + d / 2], [x - w / 2, y + d / 2]]
 
 
@@ -109,7 +114,7 @@ def _thing(item: dict, kind: str, camera_at) -> dict:
         "baseM": round(centre[2], 3),
         "sizeM": [round(v, 3) for v in size],
         "along": p.get("along", "X"),
-        "footprintM": [[round(v, 3) for v in q] for q in _rect(centre, size, p.get("along", "X"))],
+        "footprintM": [[round(v, 3) for v in q] for q in _rect(centre, size, p.get("along", "X"), item.get("turnDeg"))],
         "distanceM": round(math.hypot(centre[0] - camera_at[0], centre[1] - camera_at[1]), 2),
         "band": item.get("band", "near"),
     }
@@ -136,6 +141,15 @@ def _outline_points(o: dict) -> list:
     return [q for ring in rings for q in ring] if rings else o["footprintM"]
 
 
+def _within(q, pos, reach: float) -> list:
+    """`q` (x, y), brought in along its bearing from `pos` to `reach` at the most."""
+    dx, dy = q[0] - pos[0], q[1] - pos[1]
+    d = math.hypot(dx, dy)
+    if d <= reach:
+        return [q[0], q[1]]
+    return [round(pos[0] + dx * reach / d, 3), round(pos[1] + dy * reach / d, 3)]
+
+
 def build_top(plan: dict, outlines: list[dict] | None = None, cut: dict | None = None) -> dict:
     """The top view of a plan as data. `outlines`: what a place holds (measure.footprints: "name", "footprintM",
     "ringsM", "sectionM", "heightM", "ground"); `cut`: where the place is cut as a floor plan (measure.indoor_cut),
@@ -147,6 +161,16 @@ def build_top(plan: dict, outlines: list[dict] | None = None, cut: dict | None =
     pos = c["position"]
     w, h = c["size"]
     things = [_thing(o, "object", pos) for o in plan.get("objects", [])] + [_thing(f, "figure", pos) for f in plan.get("figures", [])]
+    # The rough's people where their feet are (blender/people.py), as figures.
+    for p in plan.get("people") or []:
+        if p.get("feetM"):
+            placed = {"centreM": [p["feetM"][0], p["feetM"][1], 0.0], "sizeM": [0.5, 0.5, 1.6]}
+            things.append(_thing({"id": p["id"], "label": f"ラフの人物 {p['id']}", "placed": placed}, "figure", pos))
+        elif p.get("guessM"):
+            # (Cut by the panel's edge: where its head says, a standing person's height over the floor.)
+            placed = {"centreM": [p["guessM"][0], p["guessM"][1], 0.0], "sizeM": [0.5, 0.5, 1.6]}
+            label = f"ラフの人物 {p['id']}（頭から）"
+            things.append(_thing({"id": p["id"], "label": label, "placed": placed}, "figure", pos))
     room = plan.get("room")
     outlines = outlines or []
 
@@ -179,6 +203,10 @@ def build_top(plan: dict, outlines: list[dict] | None = None, cut: dict | None =
         reach = min(reach, max(MIN_REACH, cut["roomReachM"] * BEYOND))
 
     ground_z = (plan.get("ground") or {}).get("z", 0.0)
+    # The floor the camera stands over (blender/measure.floor_under), when the place has one: its eye's height and
+    # where its view meets the ground are from there (a lower drive under a garden's level).
+    if plan.get("cameraFloorM") is not None and plan["cameraFloorM"] < pos[2]:
+        ground_z = float(plan["cameraFloorM"])
     seen_ground = []
     border = (
         [(w * i / BORDER_STEPS, 0.0) for i in range(BORDER_STEPS)]
@@ -197,6 +225,25 @@ def build_top(plan: dict, outlines: list[dict] | None = None, cut: dict | None =
         d = math.hypot(r[0], r[1]) * t if t is not None and t > 0 else reach
         d = min(d, reach)
         seen_ground.append([round(pos[0] + along[0] * d, 3), round(pos[1] + along[1] * d, 3)])
+
+    if plan.get("seenFloorM"):
+        # As the scene shows it (blender/measure.py): ended by the walls and what stands in the way.
+        seen_ground = plan["seenFloorM"]
+        if cut and cut.get("roomReachM"):
+            # Indoors, within the room's reach: the ground seen through a window (the town laid round a room, 450 m
+            # off) is not the room's floor (r25: "a 20 × 10 m room 49 × 24 px, 1 cell 50 m, the furniture's names
+            # over each other", two office panels).
+            seen_ground = [_within(q, pos, reach) for q in seen_ground]
+
+    # Up and down: the picture's top and bottom edges (their middles) above or below the level, and how far off the
+    # ground they meet it (the top's None when it is over the horizon): what of the place can show at all.
+    elevations, meets = [], []
+    for v in (0.0, float(h)):
+        r = c["ray"](w / 2.0, v)
+        across = math.hypot(r[0], r[1])
+        elevations.append(round(math.degrees(math.atan2(r[2], across)), 1))
+        t = (ground_z - pos[2]) / r[2] if r[2] < -1e-9 else None
+        meets.append(round(across * t, 1) if t is not None and t > 0 else None)
 
     def bearing(d):
         return round(math.degrees(math.atan2(d[1], d[0])) % 360, 2) if d else None
@@ -222,6 +269,9 @@ def build_top(plan: dict, outlines: list[dict] | None = None, cut: dict | None =
             "lensMm": round(cam["lensMm"], 1),
             "viewDeg": view,
             "edgesDeg": [bearing(left), bearing(right)],
+            "upDownDeg": elevations,
+            "groundFromM": meets[1],
+            "groundToM": meets[0],
             "levelDir": [round(level[0], 5), round(level[1], 5)],
         },
         "reachM": round(reach, 2),
@@ -276,10 +326,25 @@ def _around(made: dict | None, place_unread: bool) -> dict | None:
 def camera_words(top: dict) -> str:
     cam = top["camera"]
     tilt = cam["tiltDeg"]
-    look = "水平" if abs(tilt) < 0.5 else (f"見下ろし {tilt:.0f}°" if tilt > 0 else f"見上げ {-tilt:.0f}°")
+    # (The body's tilt: what makes the upright lines meet. With a shift the picture's middle looks elsewhere: said
+    # apart, r11: "見下ろし 36° but the view runs +4° to −23°".)
+    look = "水平" if abs(tilt) < 0.5 else (f"カメラの傾き 見下ろし {tilt:.0f}°" if tilt > 0 else f"カメラの傾き 見上げ {-tilt:.0f}°")
+    if cam.get("upDownDeg") and abs(tilt) >= 0.5:
+        middle = sum(cam["upDownDeg"]) / 2
+        if abs(middle + tilt) >= 2.0:
+            look += f"（縦の線が集まる角。レンズシフトで画の中心は {middle:+.0f}°）"
     view = f"・横の画角 {cam['viewDeg']:.0f}°" if cam.get("viewDeg") else ""
     x, y = cam["positionM"]
-    return f"カメラ: 位置 ({x:.1f}, {y:.1f})・向き {round(cam['headingDeg']) % 360}°・高さ {cam['heightM']:.2f} m・{cam['lensMm']:.0f} mm・{look}{view}"
+    words = f"カメラ: 位置 ({x:.1f}, {y:.1f})・向き {round(cam['headingDeg']) % 360}°・高さ {cam['heightM']:.2f} m・{cam['lensMm']:.0f} mm・{look}{view}"
+    if cam.get("upDownDeg"):
+        up, down = cam["upDownDeg"]
+        words += f"・縦は上端 {up:+.0f}°〜下端 {down:+.0f}°"
+        start, end = cam.get("groundFromM"), cam.get("groundToM")
+        if start is None:
+            words += "（地面は写らない）"
+        else:
+            words += f"（地面は {start:.1f} m 先から" + (f" {end:.1f} m 先まで）" if end is not None else "地平線まで）")
+    return words
 
 
 def thing_words(t: dict) -> str:
@@ -545,6 +610,9 @@ def to_svg(top: dict) -> str:
             rings = o.get("ringsM") or ([o["footprintM"]] if len(o["footprintM"]) >= 3 else [])
             if rings:
                 look = 'fill="#fafafa" stroke="#a8a8a8" stroke-width="0.8"' if cut else 'fill="#ececec" stroke="#7d7d7d" stroke-width="1"'
+                if cut and cut.get("cutM") is not None and o["heightM"][1] < cut["cutM"]:
+                    # (What stands under the cut, plainly: its edge is what the eye meets on the floor.)
+                    look = 'fill="#f2f2f2" stroke="#555" stroke-width="1.2"'
                 out.append(f'<path d="{rings_path(rings)}" fill-rule="evenodd" {look}/>')
             for line in o.get("sectionM") or []:
                 if len(line) >= 2:
@@ -640,7 +708,12 @@ def to_svg(top: dict) -> str:
                     means = place_word(o["name"]).split("（")[0]
                     if not any(m == means and math.hypot(mx - x, my - y) < SAME_NAME_PX for m, x, y in named):
                         named.append((means, mx, my))
-                        out.append(name(mx, my + 4, place_word(o["name"])))
+                        label = place_word(o["name"])
+                        if cut and cut.get("cutM") is not None and o["heightM"][1] < cut["cutM"]:
+                            # Under the cut (a dais, a low shelf, a desk): how high, from the floor (r11: "the top
+                            # view draws the walls and the desks, not the dais 0.2 m high the panel shows").
+                            label += f"・高さ {o['heightM'][1] - cut.get('floorM', 0.0):.1f} m"
+                        out.append(name(mx, my + 4, label))
                     break
 
     # The camera: where it stands, and its angle of view.

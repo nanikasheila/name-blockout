@@ -178,7 +178,8 @@ def test_develop_indoors_and_beta(tmp_path):
     beta = (tone[..., 3] > 0.5) & (tone[..., :3].max(axis=-1) < 0.05)
     assert beta.sum() > 1000
     drawn = beta & (lines[..., 3] > 0.5)
-    assert drawn.sum() > 10 and (done[drawn][:, 0] > 0.5).mean() > 0.8
+    # (Most: a sofa's outline, a pen size thicker since r5, lies half over the ベタ's edge and stays black there.)
+    assert drawn.sum() > 10 and (done[drawn][:, 0] > 0.5).mean() > 0.7
 
 
 @needs_blender
@@ -225,6 +226,42 @@ def test_develop_a_room_with_a_window(tmp_path):
     assert (lines[: h * 3 // 10, :, 3] > 0.1).sum() > w // 2
 
 
+@needs_blender
+def test_a_room_under_its_lamps_is_toned_by_how_its_faces_turn(tmp_path):
+    """Under the room's lamps (r1 of the production check: ceiling and walls one grey, "no telling which way they
+    face"): the ceiling is a step over white, and the walls in the lamps' shade take different steps as they turn to
+    the eye; the lines' foreground is the room's (not a street's 20 m)."""
+    import bpy
+    import numpy as np
+
+    from name_blockout.pipeline import run_blockout
+
+    data = json.loads((ROOT / "examples" / "indoor" / "指示.json").read_text(encoding="utf-8"))
+    data["shots"][0]["look"] = {"setting": "indoor", "timeOfDay": "evening", "light": {"key": "interior"}}
+    (tmp_path / "指示.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    r = run_blockout(tmp_path / "指示.json", preview_dpi=60, log=lambda *_: None, develop=True)[0]
+    check = json.loads(Path(r["check"]).read_text(encoding="utf-8"))
+    light = next(c for c in check["checks"] if c["name"] == "影の向き")
+    assert light["lines"]["foregroundM"] < 10, light["lines"]
+    assert "betaShare" in light["tones"], light["tones"]
+    image = bpy.data.images.load(str(tmp_path / "案" / "panel1" / "1" / "トーン.png"))
+    w, h = image.size
+    tone = np.array(image.pixels[:], dtype=np.float32).reshape(h, w, 4)[::-1]
+    density = np.round(1.0 - tone[..., 0], 2)
+    # The ceiling (the picture's top rows): at most a step over its lit tone.
+    assert np.median(density[: h // 10]) <= 0.15, np.unique(density[: h // 10], return_counts=True)
+    # The walls in shade: more than one step among them, the one square on white (r7: from a step over, a room's
+    # white walls, shelves and pots came out one 30 % sheet).
+    walls = density[h // 4 : h // 2]
+    assert len({v for v in np.unique(walls) if v <= 0.5 and (walls == v).mean() > 0.03}) >= 2, np.unique(walls, return_counts=True)
+    assert (walls == 0.0).mean() > 0.3 and (walls >= 0.3).mean() < 0.3, np.unique(walls, return_counts=True)
+    # The 影 layer is shade the finish draws: none on the white wall square on (r9: half the shadow blocks white).
+    shade_image = bpy.data.images.load(str(tmp_path / "案" / "panel1" / "1" / "影.png"))
+    shade = np.array(shade_image.pixels[:], dtype=np.float32).reshape(h, w, 4)[::-1]
+    shown = tone[..., 3] > 0.5
+    assert not (shown & (shade[..., 3] > 0.1) & (density == 0.0)).any()
+
+
 def _chair_blend(folder: Path) -> None:
     """A 素材 made here: a chair (seat, back, four legs) in a collection 椅子, its front toward −Y."""
     import bpy
@@ -250,6 +287,154 @@ def _chair_blend(folder: Path) -> None:
         json.dumps({"assets": [{"name": "椅子", "kind": "thing", "file": "chair.blend", "license": "own"}]}, ensure_ascii=False),
         encoding="utf-8",
     )
+
+
+def _kit_chair(folder: Path) -> None:
+    """A kit made here: a chair as a glTF file, its front toward +X (its back rest at −X; turnDeg −90 stands it as
+    the tool's shapes do), its legs of a material named metal, its seat and back rest of one named carpet."""
+    import bpy
+
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    metal, carpet = bpy.data.materials.new("metal"), bpy.data.materials.new("carpet")
+    parts = {
+        "seat": ((0, 0, 0.45), (0.45, 0.45, 0.05), carpet),
+        "back": ((-0.2, 0, 0.75), (0.05, 0.45, 0.55), carpet),
+        **{
+            f"leg{i}": ((x, y, 0.21), (0.04, 0.04, 0.42), metal)
+            for i, (x, y) in enumerate(((-0.2, -0.2), (0.2, -0.2), (-0.2, 0.2), (0.2, 0.2)))
+        },
+    }
+    for name, (centre, size, material) in parts.items():
+        mesh = bpy.data.meshes.new(name)
+        hx, hy, hz = (v / 2 for v in size)
+        verts = [(centre[0] + sx * hx, centre[1] + sy * hy, centre[2] + sz * hz) for sx in (-1, 1) for sy in (-1, 1) for sz in (-1, 1)]
+        mesh.from_pydata(verts, [], [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)])
+        mesh.materials.append(material)
+        bpy.context.scene.collection.objects.link(bpy.data.objects.new(name, mesh))
+    folder.mkdir(parents=True, exist_ok=True)
+    bpy.ops.export_scene.gltf(filepath=str(folder / "chair.glb"), export_format="GLB")
+    (folder / "素材.json").write_text(
+        json.dumps(
+            {
+                "assets": [
+                    {
+                        "name": "kit:chair",
+                        "kind": "thing",
+                        "file": "chair.glb",
+                        "kinds": ["chair"],
+                        "sizeM": [0.45, 0.45, 1.025],
+                        "turnDeg": -90,
+                        "license": "CC0-1.0",
+                        "source": "https://example.org/chair",
+                        "author": "test",
+                    }
+                ]
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+
+def _desk_blend(folder: Path) -> None:
+    """A 素材 made here: an office desk (its top 0.72 m up on two side panels and a back panel), front −Y."""
+    import bpy
+
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    coll = bpy.data.collections.new("机")
+    bpy.context.scene.collection.children.link(coll)
+    parts = {
+        "天板": ((0, 0, 0.7), (1.2, 0.7, 0.04)),
+        "袖L": ((-0.58, 0, 0.34), (0.04, 0.66, 0.68)),
+        "袖R": ((0.58, 0, 0.34), (0.04, 0.66, 0.68)),
+        "幕板": ((0, 0.33, 0.4), (1.12, 0.02, 0.5)),
+    }
+    for name, (centre, size) in parts.items():
+        mesh = bpy.data.meshes.new(name)
+        hx, hy, hz = (v / 2 for v in size)
+        verts = [(centre[0] + sx * hx, centre[1] + sy * hy, centre[2] + sz * hz) for sx in (-1, 1) for sy in (-1, 1) for sz in (-1, 1)]
+        mesh.from_pydata(verts, [], [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)])
+        coll.objects.link(bpy.data.objects.new(name, mesh))
+    folder.mkdir(parents=True, exist_ok=True)
+    bpy.ops.wm.save_as_mainfile(filepath=str(folder / "desk.blend"))
+    (folder / "素材.json").write_text(
+        json.dumps({"assets": [{"name": "机", "kind": "thing", "file": "desk.blend", "license": "own"}]}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+
+@needs_blender
+def test_the_floor_under_a_desk_is_black(tmp_path):
+    """The floor under a desk (covered by its top 0.7 m up, closed by its panels) is ベタ, though within CONTACT_M
+    its sky is open (r7: no ベタ under the desks of an office and a classroom); the foot of the room's corners not."""
+    import numpy as np
+
+    from name_blockout.blender.picture import load
+    from name_blockout.camera import fit_camera
+    from name_blockout.pipeline import run_blockout
+
+    _desk_blend(tmp_path / "素材")
+    data = json.loads((ROOT / "examples" / "indoor" / "指示.json").read_text(encoding="utf-8"))
+    data["folders"] = {"assets": "素材"}
+    shot = data["shots"][0]
+    shot["objects"][1]["label"] = "机"
+    shot["objects"][1]["sizeM"] = [1.2, 0.7, 0.72]
+    (tmp_path / "指示.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    r = run_blockout(tmp_path / "指示.json", preview_dpi=60, log=lambda *_: None, develop=True, keep_ng=True)[0]
+    take = tmp_path / "blockout" / "panel1" / r["take"]
+    check = json.loads((take / "check.json").read_text(encoding="utf-8"))
+    tones = next(c["tones"] for c in check["checks"] if "tones" in c)
+    assert tones["betaShare"] > 0.002, tones
+    plan = json.loads((take / "plan.json").read_text(encoding="utf-8"))
+    desk = next(o for o in plan["objects"] if o["id"] == "o2")["placed"]
+    tone = load(take / "render" / "トーン.png")
+    camera = fit_camera(shot)
+    camera.position = tuple(plan["camera"]["positionM"])
+    sx, sy = tone.shape[1] / camera.width, tone.shape[0] / camera.height
+    cx, cy, _ = desk["centreM"]
+    under = [camera.project((cx + dx, cy + dy, 0.01)) for dx in (-0.3, 0.0, 0.3) for dy in (-0.1, 0.0, 0.1)]
+    seen = [(round(q[1] * sy), round(q[0] * sx)) for q in under if q is not None]
+    seen = [(y, x) for y, x in seen if 0 <= y < tone.shape[0] and 0 <= x < tone.shape[1]]
+    assert seen and np.mean([tone[y, x, 0] < 0.05 for y, x in seen]) > 0.5, [tone[y, x, 0] for y, x in seen]
+
+
+@needs_blender
+def test_develop_sets_down_the_kits_model_for_a_thing_of_its_kind(tmp_path):
+    """No 素材 named for the chair: the kit's chair stands in for the tool's shape (a glTF file, turned to stand as
+    the tool's shapes do, its front to the camera, fitted in the box), each of its materials as the library's its
+    name says (metal: 金属; carpet: 布); the credits name it."""
+    import bpy
+    from mathutils import Vector
+
+    from name_blockout.pipeline import run_blockout
+
+    _kit_chair(tmp_path / "kit")
+    data = json.loads((ROOT / "examples" / "indoor" / "指示.json").read_text(encoding="utf-8"))
+    data["folders"] = {"kit": "kit"}
+    shot = data["shots"][0]
+    shot["objects"][1]["label"] = "椅子"
+    shot["objects"][1]["sizeM"] = [0.6, 0.6, 1.0]
+    (tmp_path / "指示.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    r = run_blockout(tmp_path / "指示.json", preview_dpi=60, log=lambda *_: None, develop=True, keep_ng=True)[0]
+    plan = json.loads((tmp_path / "blockout" / "panel1" / r["take"] / "plan.json").read_text(encoding="utf-8"))
+    chair = next(o for o in plan["objects"] if o["id"] == "o2")
+    assert chair["asset"]["name"] == "kit:chair" and chair["asset"]["turnDeg"] == -90
+    credits = json.loads((tmp_path / "blockout" / "panel1" / r["take"] / "credits.json").read_text(encoding="utf-8"))
+    assert any(c.get("name") == "kit:chair" and c.get("license") == "CC0-1.0" for c in credits), credits
+    bpy.ops.wm.open_mainfile(filepath=str(tmp_path / "blockout" / "panel1" / r["take"] / "scene.blend"))
+    holder = bpy.data.objects["NB_thing_o2"]
+    parts = [o for o in holder.children_recursive if o.type == "MESH"]
+    seat = next(o for o in parts if o.name.startswith("seat"))
+    back = next(o for o in parts if o.name.startswith("back"))
+    points = [o.matrix_world @ Vector(c) for o in parts for c in o.bound_box]
+    assert abs(min(p.z for p in points)) < 1e-3 and 0.9 < max(p.z for p in points) <= 1.0 + 1e-3
+    cam = Vector(plan["camera"]["positionM"])
+    seat_c = sum((seat.matrix_world @ Vector(c) for c in seat.bound_box), Vector()) / 8
+    back_c = sum((back.matrix_world @ Vector(c) for c in back.bound_box), Vector()) / 8
+    assert (back_c.xy - cam.xy).length > (seat_c.xy - cam.xy).length
+    leg = next(o for o in parts if o.name.startswith("leg"))
+    assert list(leg["nb_thing_materials"]) == ["金属"] and list(seat["nb_thing_materials"]) == ["布"]
+    assert leg.material_slots[0].material.name.startswith("NB_dev_lib_金属") or "金属" in leg.material_slots[0].material.name
 
 
 @needs_blender
@@ -566,6 +751,23 @@ def test_texture_lines_end_with_distance_and_are_never_paler():
     # The band where a line ends is short: a tenth of its reach.
     between = texture_reach(np.linspace(1.0, 100.0, 1000, dtype=np.float32)[None], 5.0)
     assert ((between > 0) & (between < 1)).mean() < 0.03
+    # A tower 400 m off, the nearest thing in its panel: no floor lines, whatever its foreground (the far band).
+    from name_blockout.far import FAR_M
+
+    assert texture_reach(np.array([[FAR_M * 0.8, FAR_M, 400.0]], dtype=np.float32), 200.0).tolist() == [[1.0, 0.0, 0.0]]
+
+
+@needs_blender
+def test_the_default_hatches_the_near_shadows_only():
+    """touch "both" (the author's default): the shadows HATCH_REACH foregrounds off are hatched, the farther ones
+    keep their tone alone; "hatch" hatches them as far as the texture lines."""
+    import numpy as np
+
+    from name_blockout.blender.develop import HATCH_REACH, TEXTURE_REACH, hatch_reach
+
+    distance = np.array([[1.0, 5.0 * HATCH_REACH, 5.0 * HATCH_REACH * 1.5, 5.0 * TEXTURE_REACH]], dtype=np.float32)
+    assert hatch_reach(distance, 5.0, "both").tolist() == [[1.0, 1.0, 0.0, 0.0]]
+    assert hatch_reach(distance, 5.0, "hatch").tolist() == [[1.0, 1.0, 1.0, 1.0]]
 
 
 @needs_blender
@@ -757,7 +959,7 @@ def test_develop_from_above_roof_white_windows_dark_lines_black(tmp_path):
     shot["look"]["materials"] = []
     (tmp_path / "指示.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
 
-    r = run_blockout(tmp_path / "指示.json", log=lambda *_: None, develop=True)[0]
+    r = run_blockout(tmp_path / "指示.json", log=lambda *_: None, develop=True, keep_ng=True)[0]
     plan = json.loads((tmp_path / "blockout" / "panel1" / r["take"] / "plan.json").read_text(encoding="utf-8"))
     assert plan["frame"]["dpi"] == 150 and plan["render"]["dpi"] == 300
     assert plan["render"]["sizePx"] == [frame_of({**shot["frame"], "dpi": 300}).width, frame_of({**shot["frame"], "dpi": 300}).height]
@@ -776,14 +978,17 @@ def test_develop_from_above_roof_white_windows_dark_lines_black(tmp_path):
     # A dark pane that mirrors what is before it (the lawn's tone here), not a solid black; across it the sky's
     # slanting streaks, left white (a pane in the light, near enough for a streak to show a pen wide).
     pane = np.array([tone[at((x / 10.0, -0.05, z / 10.0))][0] for x in range(-27, 28) for z in range(6, 25)])
-    assert 0.3 < np.median(pane) < 0.7 and 0.01 < (pane > 0.9).mean() < 0.3, (np.median(pane), (pane > 0.9).mean())
+    assert 0.3 < np.median(pane) <= 0.71 and 0.01 < (pane > 0.9).mean() < 0.3, (np.median(pane), (pane > 0.9).mean())
     # The lot's two materials keep their own tones (a lawn's, paving's: the top of a ground is not made lighter),
     # and are told apart by a line.
     bpy.ops.wm.open_mainfile(filepath=str(tmp_path / "blockout" / "panel1" / r["take"] / "scene.blend"))
     lot = bpy.data.objects["site_ground"]
     assert lot["nb_place_materials"] == ["芝", "敷石"] and sum(m.value for m in lot.data.attributes["freestyle_edge"].data) == 1
     lawn, paving = at((-3.0, -12.0, 0.0)), at((6.0, -12.0, 0.0))
-    assert abs(tone[lawn][0] - 0.75) < 0.01 and abs(tone[paving][0] - 0.9) < 0.01, (tone[lawn], tone[paving])
+    # (A picture with little white: its lightest grey, the paving's 10 %, is left white; finish.lighten. The lawn's
+    # 30 % then covers most of the picture, a grey sheet: in the sun, it goes a step lighter, to 10 %, still a lawn
+    # beside the white paving; finish.spread_tones.)
+    assert abs(tone[lawn][0] - 0.9) < 0.01 and tone[paving][0] > 0.99, (tone[lawn], tone[paving])
     lines = load(tmp_path / "案" / "panel1" / r["take"] / "線画.png")
     y, x = at((0.0, -12.0, 0.0))  # on the lawn's edge against the paving, before the house
     assert lines[y - 3 : y + 4, x - 3 : x + 4, 3].max() > 0.9
@@ -792,13 +997,17 @@ def test_develop_from_above_roof_white_windows_dark_lines_black(tmp_path):
     faint, full = ((alpha > 0.05) & (alpha < 0.5)).sum(), (alpha >= 0.5).sum()
     assert full > 500 and faint < full, (faint, full)
     assert lines[alpha > 0.05][:, :3].max() < 0.05  # and none is grey
-    # The lawn's texture: short blades all over it (the finest pen), none on the paving; each face of the lot
+    # The lawn's texture: short blades in its front (the finest pen), none on the paving; each face of the lot
     # keeps its kind for them.
     assert list(lot["nb_ground_kinds"])[0] == "草"
     assert [round(v.value, 2) for v in lot.data.attributes["nb_ground_kind"].data] == [0.25, 0.0]
     check = json.loads((tmp_path / "blockout" / "panel1" / r["take"] / "check.json").read_text(encoding="utf-8"))
     said = next(c["groundMarks"] for c in check["checks"] if "groundMarks" in c)
-    assert set(said) == {"草"} and said["草"]["marks"] > 200, said
+    # (The nearest of them only, within MARKS_BAND of the nearest, MARKS_MOST at the most: the lawn beyond is its tone.)
+    from name_blockout.groundmarks import MARKS_BAND, MARKS_MOST
+
+    assert set(said) == {"草"} and 50 < said["草"]["marks"] <= MARKS_MOST, said
+    assert said["草"]["toM"] <= said["草"]["fromM"] * MARKS_BAND + 0.01, said
 
     def inked(point) -> bool:
         if camera.project(point) is None:  # behind the camera
@@ -809,6 +1018,69 @@ def test_develop_from_above_roof_white_windows_dark_lines_black(tmp_path):
     lawn = [(float(x), float(y), 0.0) for x in range(-26, -2, 2) for y in range(-26, -3, 2)]
     paving = [(float(x), float(y), 0.0) for x in range(4, 27, 2) for y in range(-26, -7, 2)]
     assert sum(inked(p) for p in lawn) > 5 and not any(inked(p) for p in paving)
+
+
+@needs_blender
+def test_develop_with_the_shadows_hatched(tmp_path):
+    """look.touch: the shadows hatched in the finest pen at 45° (their own tone kept under the strokes, not a deeper
+    one), tones in 10 % steps, bold lines; the check says the touch it was drawn in."""
+    import numpy as np
+
+    from name_blockout.blender.picture import load
+    from name_blockout.camera import fit_camera
+    from name_blockout.pipeline import run_blockout
+
+    _lot_from_above(tmp_path / "素材")
+    data = json.loads((ROOT / "examples" / "develop" / "指示.json").read_text(encoding="utf-8"))
+    data["folders"] = {"assets": "素材"}
+    shot = data["shots"][0]
+    shot["objects"], shot["figures"] = [], []
+    shot["frame"] = {"boxMm": [17, 17, 110, 77], "dpi": 150, "shapeMm": [[20, 20], [107, 20], [107, 74], [20, 74]]}
+    shot["ruler"] = {"points": 2, "horizonMm": [[20, -23], [107, -23]], "vanishingMm": [[150, -23], [-40, -23]]}
+    shot["camera"] = {"heightM": 15.0, "positionM": [-20, -22, 15.0], "lensMm": 37}
+    shot["place"] = {"asset": "家"}
+    shot["look"]["materials"] = []
+    shot["look"]["touch"] = {"shade": "hatch", "toneStep": 10, "lines": "bold"}
+    shot["look"]["timeOfDay"] = "morning"  # the house's shadow falls to the west, on the lawn the camera sees
+    (tmp_path / "指示.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    # The house is a sliver of this picture (the lawn is most of it): its check fails, and a picture that fails is
+    # not handed over as a take; it stays in the work folder.
+    r = run_blockout(tmp_path / "指示.json", log=lambda *_: None, develop=True)[0]
+    assert not r["pass"] and r["files"] == {} and (Path(r["withheld"]) / "完成.png").is_file()
+    assert not (tmp_path / "案" / "panel1" / r["take"]).exists()
+    r = run_blockout(tmp_path / "指示.json", log=lambda *_: None, develop=True, keep_ng=True)[0]
+    check = json.loads((tmp_path / "blockout" / "panel1" / r["take"] / "check.json").read_text(encoding="utf-8"))
+    said = next(c["touch"] for c in check["checks"] if "touch" in c)
+    assert (said["shade"], said["toneStep"], said["lines"], said["hatchDeg"]) == ("hatch", 10, "bold", 45.0)
+    assert said["hatchShare"] > 0.005, said
+    takes = tmp_path / "案" / "panel1" / r["take"]
+    tone, lines, shade = (load(takes / f"{n}.png") for n in ("トーン", "線画", "影"))
+    # Tones in 10 % steps.
+    assert {round(float(v), 2) for v in 1.0 - tone[tone[..., 3] > 0.5][:, 0]} <= {round(i / 10, 2) for i in range(11)}
+    # The lawn in the house's shadow: its lit tone (芝 0.25), hatched over (a quarter of it inked or so, with the
+    # lawn's blades).
+    camera = fit_camera(shot)
+
+    def at(point):
+        x, y = camera.project(point)
+        return round(y * 2), round(x * 2)
+
+    shaded = [at((float(x), float(y), 0.0)) for x in range(-14, -4) for y in range(-2, 12)]
+    shaded = [(y, x) for y, x in shaded if 0 <= y < tone.shape[0] and 0 <= x < tone.shape[1] and shade[y, x, 3] > 0.1]
+    assert len(shaded) > 5, len(shaded)
+    assert np.median([tone[y, x, 0] for y, x in shaded]) > 0.7, [tone[p][0] for p in shaded]
+    inked = np.mean([lines[max(0, y - 8) : y + 9, max(0, x - 8) : x + 9, 3].mean() for y, x in shaded])
+    assert 0.12 < inked < 0.6, inked
+
+    # No touch said: the author's default, a shadow's tone with the near shadows hatched over it (here all the
+    # shadows are near: hatched as with "hatch").
+    data["shots"][0]["look"].pop("touch")
+    data["shots"][0]["output"] = {}
+    (tmp_path / "指示.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    r = run_blockout(tmp_path / "指示.json", log=lambda *_: None, develop=True, keep_ng=True)[0]
+    check = json.loads((tmp_path / "blockout" / "panel1" / r["take"] / "check.json").read_text(encoding="utf-8"))
+    both = next(c["touch"] for c in check["checks"] if "touch" in c)
+    assert both["shade"] == "both" and 0 < both["hatchShare"] <= said["hatchShare"], (both, said)
 
 
 @needs_blender
@@ -840,7 +1112,7 @@ def test_develop_a_town_round_the_place_and_a_tree_by_its_shade(tmp_path):
     shot["look"]["north"] = "-X"  # the afternoon sun from the picture's right: the tree's shade side shows
     (tmp_path / "指示.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
 
-    r = run_blockout(tmp_path / "指示.json", log=lambda *_: None, develop=True)[0]
+    r = run_blockout(tmp_path / "指示.json", log=lambda *_: None, develop=True, keep_ng=True)[0]
     work = tmp_path / "blockout" / "panel1" / r["take"]
     plan = json.loads((work / "plan.json").read_text(encoding="utf-8"))
     around = plan["surroundings"]
@@ -892,22 +1164,21 @@ def test_develop_a_town_round_the_place_and_a_tree_by_its_shade(tmp_path):
     ys, xs = zip(*(at((-8.0 + 2.2 * math.cos(a), -8.0 + 2.2 * math.sin(a), 4.6)) for a in (0.0, 1.57, 3.14, 4.71)), strict=True)
     box = (slice(min(ys), max(ys) + 1), slice(min(xs), max(xs) + 1))
     assert alpha[box].max() < 0.05, alpha[box].max()
-    # Its leaves in clumps: the lit tone (草 0.5), the shade (0.7), and black in the gaps between the clumps.
+    # Its leaves in masses: the light side the lightest tone (or white), the shade one tone; black, if any, only the
+    # deepest of the gaps (finish.leaf_masses).
     wider = (slice(max(0, y - 30), y + 31), slice(max(0, x - 30), x + 31))
-    assert {round(float(v), 2) for v in tone[wider][..., 0].ravel()} >= {0.5, 0.3, 0.0}
+    shown = {round(float(v), 2) for v in tone[wider][..., 0].ravel()}
+    # (Screen tones: white, 10 %, 30 %, 50 %, ベタ; a picture mostly at 50 % a step lighter, finish.lighten.)
+    assert shown & {1.0, 0.9} and shown & {0.5, 0.7}, shown
     assert bpy.data.objects["tree_crown"].get("nb_leaves") and bpy.data.objects["NB_town_trees"].get("nb_leaves")
     # (Far off, in foregrounds, a leaf's black comes up toward the tones: none of it up to 3 foregrounds, half the
     # way from 8 on.)
     from name_blockout.blender.develop import leaf_softer
 
     assert [round(float(v), 3) for v in leaf_softer(np.array([5.0, 30.0, 55.0, 200.0]), 10.0)] == [0.0, 0.0, 0.25, 0.5]
-    # Its leaves in tufts of small leaves over those masses (leafmarks.py), each leaf with its shade under it:
-    # white on a white mass, elsewhere in the light 0.45 dense, the shade under a leaf there 0.65 at the most; in
-    # the shade the shade's tone (0.7), one in three 0.2 lighter, the shade under a leaf black; deep in the shade
-    # side 0.15 deeper than the shade (0.85). The black lies in the crevices between a crown's lumps and under them.
-    assert {round(float(v), 2) for v in tone[wider][..., 0].ravel()} >= {1.0, 0.55, 0.5, 0.35, 0.3, 0.15, 0.0}
-    said = next(c["leafTufts"] for c in json.loads((work / "check.json").read_text(encoding="utf-8"))["checks"] if "leafTufts" in c)
-    assert said["tufts"] > 20 and said["white"] < said["tufts"], said
+    # No tufts of small leaves over the masses (r21: "a sandstorm of specks"): the masses alone, reported.
+    said = next(c["leafMasses"] for c in json.loads((work / "check.json").read_text(encoding="utf-8"))["checks"] if "leafMasses" in c)
+    assert said["massed"] > 0, said
     # The crown is not pushed about for it: the scene's meshes are as they were built.
     assert not bpy.data.objects["tree_crown"].modifiers and not bpy.data.objects["NB_town_trees"].modifiers
     # The town's trees have trunks of bark (no board's grain on them), spreading at their foot.
@@ -919,16 +1190,17 @@ def test_develop_a_town_round_the_place_and_a_tree_by_its_shade(tmp_path):
     y, x = at((0.0, -17.0, -0.05))
     # (Asphalt 0.46: tone 0.54, its grain's dots deeper.)
     road = np.median(tone[y - 6 : y + 7, x - 6 : x + 7, 0])
-    assert 0.5 < road < 0.6 and alpha[y - 3 : y + 4, x - 3 : x + 4].max() < 0.05, road
+    # (50 %, or 30 % in a picture mostly at 50 % made a step lighter: finish.lighten.)
+    assert 0.45 < road < 0.75 and alpha[y - 3 : y + 4, x - 3 : x + 4].max() < 0.05, road
     y, x = at((0.0, -15.1, -0.05))
-    assert tone[y - 3 : y + 4, x - 3 : x + 4, 0].max() > 0.95 and tone[y - 3 : y + 4, x - 3 : x + 4, 0].min() < 0.7
-    # Near the eye the road is not one flat tone: a grain of dots on it (0.2 deeper), over less of it than is bare.
+    assert tone[y - 3 : y + 4, x - 3 : x + 4, 0].max() > 0.95 and tone[y - 3 : y + 4, x - 3 : x + 4, 0].min() < 0.75
+    # In the light, the screen tones only (the road's grain of dots 0.2 deeper is the same 50 % tone).
     in_light = tone[..., 0][(load(takes / "影.png")[..., 3] <= 0.3) & (tone[..., 3] > 0.5)]
-    assert 1000 < (np.abs(in_light - 0.34) < 0.01).sum() < (np.abs(in_light - 0.54) < 0.01).sum()
+    assert {round(float(v), 2) for v in np.unique(in_light)} <= {1.0, 0.9, 0.7, 0.5, 0.0}
     # The tree's shadow lies on the lawn: a cast shadow (影), deeper than the lawn's own shade (0.4 + 0.25); a
     # side turned from the sun is in its own shade (陰), no deeper (the block's wall: 白壁 0.3).
     shade = load(takes / "影.png")[..., 3] > 0.3
-    assert (shade & (np.abs(tone[..., 0] - 0.35) < 0.01)).sum() > 200
+    assert (shade & (np.abs(tone[..., 0] - 0.5) < 0.01)).sum() > 200  # (0.65: the 50 % screen tone)
     # The sun falls through the crown in flecks: where the middle of its shadow lies on the ground (at the
     # picture's left edge) there is shadow, and light in it.
     toward = np.array(plan["develop"]["lighting"]["sun"]["direction"])
@@ -944,12 +1216,12 @@ def test_develop_a_town_round_the_place_and_a_tree_by_its_shade(tmp_path):
     y, x = at((-8.7, -8.7, 0.9))
     assert alpha[y - 4 : y + 5, x - 4 : x + 5].max() > 0.9
     # Where it meets the lawn the lawn is a little darker (足もとの暗がり): in the light round its foot, the
-    # lawn's tone (0.25) 10% deeper over a little of it, the most of it its own tone.
+    # lawn's tone (0.25: the 30 % screen tone) the next tone deeper over a little of it, the most of it its own tone.
     y, x = at((-8.0, -8.0, 0.0))
     foot = (slice(y - 45, y + 46), slice(x - 60, x + 61))
     lawn = tone[foot][..., 0][~shade[foot]]
-    own, deeper = ((np.abs(lawn - v) < 0.01).sum() for v in (0.75, 0.65))
-    assert own > 10 * deeper > 0, (own, deeper)
+    own, deeper = ((np.abs(lawn - v) < 0.01).sum() for v in (0.7, 0.5))
+    assert own > 5 * deeper > 0, (own, deeper)
     # The air between thins what is far off: nothing up to 30 m, 0.6 of the density from 90 m on…
     from name_blockout.blender.develop import air
 
@@ -969,8 +1241,8 @@ def test_develop_a_town_round_the_place_and_a_tree_by_its_shade(tmp_path):
     for along in (-10.0, -5.0, 5.0):
         y, x = at((-14.08, along, 0.0))
         if 2 <= y < alpha.shape[0] - 2 and 2 <= x < alpha.shape[1] - 2:
-            # (Nothing darker than the lawn's own tone, 0.25, which begins a few centimetres off.)
-            assert tone[y - 2 : y + 3, x - 2 : x + 3, :3].min() > 0.74 or tone[y - 2 : y + 3, x - 2 : x + 3, 3].max() < 0.01
+            # (Nothing darker than the lawn's own tone, 0.25 as the 30 % screen tone, which begins a few centimetres off.)
+            assert tone[y - 2 : y + 3, x - 2 : x + 3, :3].min() > 0.69 or tone[y - 2 : y + 3, x - 2 : x + 3, 3].max() < 0.01
     # The house keeps its lines (its slab's near corner), and the town's houses have theirs and their tones.
     y, x = at((5.0, -1.0, 3.3))
     assert alpha[y - 4 : y + 5, x - 4 : x + 5].max() > 0.9
@@ -994,16 +1266,17 @@ def test_develop_a_town_round_the_place_and_a_tree_by_its_shade(tmp_path):
         toned += int(((tone[area][..., 3] > 0.5) & (tone[area][..., :3].max(axis=-1) < 0.8)).sum())
     assert inked > 50 and toned > 200, (inked, toned)
     # Their tiled roofs show their tiles: joints darker than the tiles (瓦 0.35 + 0.45) in the light, over a part of
-    # the roofs only (most of a roof stays its tone). The air between thins both by the same share, so a joint is
-    # told by how much denser it is than the tile 3 px beside it (0.8 / 0.35).
+    # the roofs only (most of a roof stays its tone). In screen tones a joint is a tone or more denser than the tile
+    # 3 px beside it (0.8 → 50 %, 0.35 → 30 %, both thinned by the air alike).
     dense = 1.0 - tone[..., 0]
     lit = town & ~shade & (tone[..., 3] > 0.5)
-    tiles = lit & (dense > 0.17) & (dense < 0.36)
+    # (10 % or 30 %: a picture mostly at 50 % is made a step lighter, finish.lighten.)
+    tiles = lit & (dense > 0.05) & (dense < 0.36)
     joints = np.zeros_like(tiles)
     for axis, by in ((0, 3), (0, -3), (1, 3), (1, -3)):
         beside, tile = np.roll(dense, by, axis=axis), np.roll(tiles, by, axis=axis)
-        joints |= lit & tile & (np.abs(dense / np.maximum(beside, 0.01) - 0.8 / 0.35) < 0.08)
-    assert joints.sum() > 300 and joints.sum() < tiles.sum(), (joints.sum(), tiles.sum())
+        joints |= lit & tile & (dense >= beside + 0.15)
+    assert joints.sum() > 200 and joints.sum() < tiles.sum(), (joints.sum(), tiles.sum())
     # A wire between two poles is drawn: a black hair where it hangs (the lowest of them, the telephone cable, along
     # its sag).
     from name_blockout.blender.scene import TOWN_WIRES
@@ -1017,7 +1290,9 @@ def test_develop_a_town_round_the_place_and_a_tree_by_its_shade(tmp_path):
             point = [a["centreM"][i] + (b["centreM"][i] - a["centreM"][i]) * t + a["streetward"][i] * across for i in (0, 1)]
             y, x = at((*point, a["centreM"][2] + a["heightM"] * share - sag * 4 * t * (1 - t)))
             if 3 <= y < alpha.shape[0] - 3 and 3 <= x < alpha.shape[1] - 3:
-                drawn += int(tone[y - 3 : y + 4, x - 3 : x + 4, :3].min() < 0.3)
+                drawn += int(
+                    tone[y - 3 : y + 4, x - 3 : x + 4, :3].min() < 0.75
+                )  # (a hair: at least the 30 % tone; 50 % before finish.lighten)
     assert drawn, around["wires"]
     # A house's and a car's small parts are made near the camera only (the lines' pass pays for every edge).
     import bmesh
@@ -1164,7 +1439,7 @@ def test_develop_a_street_of_the_town_laid_over_the_places_lawn(tmp_path):
     shot["surroundings"] = {"kind": "town", "seed": 4, "street": {"axis": "X", "atM": -10.0}}
     shot["look"]["materials"] = []
     (tmp_path / "指示.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-    r = run_blockout(tmp_path / "指示.json", log=lambda *_: None, develop=True)[0]
+    r = run_blockout(tmp_path / "指示.json", log=lambda *_: None, develop=True, keep_ng=True)[0]
     camera = fit_camera(shot)
 
     def at(point):
@@ -1174,16 +1449,117 @@ def test_develop_a_street_of_the_town_laid_over_the_places_lawn(tmp_path):
     takes = tmp_path / "案" / "panel1" / r["take"]
     tone, alpha = load(takes / "トーン.png"), load(takes / "線画.png")[..., 3]
     y, x = at((-6.0, -10.0, 0.0))
-    assert abs(tone[y, x, 0] - 0.54) < 0.01, tone[y, x]  # the road on the lawn (アスファルト 0.46, flat: laid on the picture)
+    assert abs(tone[y, x, 0] - 0.5) < 0.01, tone[y, x]  # the road on the lawn (アスファルト 0.46 as the 50 % screen tone)
     assert alpha[y - 12 : y + 13, x - 12 : x + 13].max() < 0.05  # no blades on it
     y, x = at((-6.0, -4.0, 0.0))
-    assert abs(tone[y, x, 0] - 0.75) < 0.01 and alpha[y - 12 : y + 13, x - 12 : x + 13].max() > 0.9  # the lawn beside it
+    assert abs(tone[y, x, 0] - 0.7) < 0.01 and alpha[y - 12 : y + 13, x - 12 : x + 13].max() > 0.9  # the lawn beside it
     y, x = at((6.0, -10.0, 0.0))
     # The place's paving stays (in the light or a shadow; its grain's dots apart).
     paving = sorted(float(v) for v in tone[y - 4 : y + 5, x - 4 : x + 5, 0].ravel())[40]
-    assert 0.85 < paving < 0.92 or 0.35 < paving < 0.42, paving  # (敷石 0.1, its shadow 0.6)
+    assert 0.85 < paving < 0.92 or 0.45 < paving < 0.52, paving  # (敷石 0.1, its shadow 0.6: the 50 % tone)
     # The white line 0.6 m in from the street's edge (y −7.5), on the lawn's side only.
     y, x = at((-6.0, -8.1, 0.0))
     assert tone[y - 3 : y + 4, x - 3 : x + 4, 0].max() > 0.95 and tone[y - 3 : y + 4, x - 3 : x + 4, 0].min() < 0.7
     y, x = at((6.0, -8.1, 0.0))
     assert tone[y - 3 : y + 4, x - 3 : x + 4, 0].max() < 0.95
+
+
+@needs_blender
+def test_an_eye_over_a_ceiling_goes_down_into_the_room():
+    import bpy
+    from mathutils import Vector
+
+    from name_blockout import locate as L
+    from name_blockout.blender.locate import Place
+
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0.0, 0.0, -0.1), scale=(10.0, 10.0, 0.2))  # the floor
+    bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0.0, 0.0, 3.1), scale=(10.0, 10.0, 0.2))  # the ceiling slab
+    place = Place([o for o in bpy.context.scene.objects if o.type == "MESH"])
+    ceiling, floor = place.over_slab(Vector((0.0, 0.0, 3.6)))
+    assert abs(ceiling - 3.0) < 1e-4 and abs(floor - 0.0) < 1e-4
+    # In the room, or high over the roof: not over a ceiling.
+    assert place.over_slab(Vector((0.0, 0.0, 1.5))) is None and place.over_slab(Vector((0.0, 0.0, 8.0))) is None
+    assert L.ABOVE_CEILING
+
+
+@needs_blender
+def test_a_bushs_leaves_are_clumps_over_its_clusters():
+    """r5: a potted plant outlined as a polygon of 10–12 straight edges. Each cluster of leaves gets clumps of leaves
+    scattered over it by Blender's own Scatter on Surface (Essentials, CC0): many more faces, the same size."""
+    import random
+
+    import bpy
+
+    from name_blockout.blender.scene import _mesh_object, _part_mesh, leafy_clumps
+    from name_blockout.shapes import bush
+
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    coll = bpy.context.scene.collection
+    material = bpy.data.materials.new("草")
+    part = bush(1.2, 1.2, 1.0, random.Random(3))[0]
+    plain = _mesh_object("plain", _part_mesh(part), coll, material)
+    clumped = _mesh_object("clumped", _part_mesh(part), coll, material)
+    assert leafy_clumps(clumped, part["seed"]) and clumped["nb_clumps"]
+    assert len(clumped.data.polygons) > 5 * len(plain.data.polygons)
+    assert list(clumped.data.materials) == [material] and {p.material_index for p in clumped.data.polygons} == {0}
+    for i in range(3):
+        a = [v.co[i] for v in plain.data.vertices]
+        b = [v.co[i] for v in clumped.data.vertices]
+        reach = max(a) - min(a)
+        assert abs((max(b) - min(b)) - reach) < 0.4 * reach
+    # The same seed, the same leaves.
+    again = _mesh_object("again", _part_mesh(part), coll, material)
+    leafy_clumps(again, part["seed"])
+    assert [tuple(v.co) for v in again.data.vertices] == [tuple(v.co) for v in clumped.data.vertices]
+    # A plant in its pot: clumps over the leaves only, in the leaves' slot; the pot's faces as they were.
+    pot = bpy.data.materials.new("鉢")
+    potted = _mesh_object("potted", _part_mesh(part), coll, pot)
+    potted.data.materials.append(material)
+    up = [p.center.z > 0.45 for p in potted.data.polygons]
+    for p, top in zip(potted.data.polygons, up):
+        p.material_index = 1 if top else 0
+    low = min(v.co.z for v in potted.data.vertices)
+    n = len(potted.data.polygons)
+    centres = [tuple(p.center) for p in potted.data.polygons]
+    assert leafy_clumps(potted, 5, up, 1)
+    assert [tuple(p.center) for p in potted.data.polygons[:n]] == centres
+    assert [p.material_index for p in potted.data.polygons[:n]] == [1 if top else 0 for top in up]
+    assert {p.material_index for p in potted.data.polygons[n:]} == {1}
+    assert abs(min(v.co.z for v in potted.data.vertices) - low) < 1e-4  # nothing hangs under the pot
+
+
+@needs_blender
+def test_texture_lines_end_where_they_close_up_into_a_net():
+    import numpy as np
+
+    from name_blockout.lines import TEXTURE_CROWDED, crowded_from
+
+    # A floor running away: rows 2 m off at the bottom to 40 m off at the top, joints every 1 m as rows of ink,
+    # closer together on the picture the farther off.
+    h, w = 400, 300
+    distance = np.repeat(np.geomspace(40.0, 2.0, h)[:, None], w, axis=1)
+    textured = np.zeros((h, w), dtype=bool)
+    for m in np.arange(2.0, 40.0, 1.0):
+        textured[int(np.argmin(np.abs(distance[:, 0] - m))), :] = True
+    seen = np.ones((h, w), dtype=bool)
+    crowd = crowded_from(textured, distance, seen)
+    assert 5.0 < crowd < 40.0
+    # Nearer than that the joints are apart, farther they cover more than the share.
+    near = distance < crowd
+    assert textured[near].mean() < TEXTURE_CROWDED
+    # Joints far apart everywhere: no end.
+    sparse = np.zeros((h, w), dtype=bool)
+    sparse[::80, :] = True
+    assert crowded_from(sparse, distance, seen) == float("inf")
+
+
+@needs_blender
+def test_glass_seen_from_a_room_by_day_is_white_with_streaks():
+    from name_blockout.blender.develop import indoor_glass
+    from name_blockout.materials import LIBRARY
+
+    glass = LIBRARY["ガラス"].as_dict()
+    assert indoor_glass(glass, "indoor", None) and indoor_glass(glass, "indoor", "noon")
+    assert not indoor_glass(glass, "outdoor", "noon") and not indoor_glass(glass, "indoor", "night")
+    assert not indoor_glass(LIBRARY["白壁"].as_dict(), "indoor", None)

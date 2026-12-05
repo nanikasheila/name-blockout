@@ -228,17 +228,28 @@ def fit_figure(camera: Camera, target, height_m: float = DEFAULT_FIGURE_M, floor
 
 
 def camera_height_from_figure(camera: Camera, target, height_m: float) -> float | None:
-    """For a level camera: the eye height that makes a person of `height_m` standing in `target` as tall as drawn.
+    """The eye height that makes a person of `height_m` standing in `target` (px box: head at its top, feet at its
+    bottom) as tall as drawn, for a camera of any tilt.
 
-    The horizon crosses every standing person at the camera's height, so
-    height = person × (feet − horizon) / (feet − head), rows measured at the person.
+    Both rays leave the eye at the same height h; the feet's reaches the floor a level distance d = h / tan(down_f)
+    away, and the head's passes over it at h + d·tan(up_h). So
+    person = h·(1 − tan(up_h)/tan(up_f)), with up the rays' angles above level (the feet's below it: up_f < 0).
+    Level, this is person × (feet − horizon) / (feet − head), rows measured at the person. None when the feet are
+    not below the eye's level.
     """
-    if camera.mode != "level":
-        return None
     x0, y0, x1, y1 = target
-    rows = camera.horizon_rows()
-    x = (x0 + x1) / 2
-    horizon = rows[0] + (rows[1] - rows[0]) * x / camera.width
     if y1 - y0 < 1:
         return None
-    return height_m * (y1 - horizon) / (y1 - y0)
+    x = (x0 + x1) / 2
+
+    def slope(row: float) -> float:
+        r = camera.ray((x, row))
+        return r[2] / max(math.hypot(r[0], r[1]), 1e-9)
+
+    feet, head = slope(y1), slope(y0)
+    if feet > -1e-6:
+        return None
+    k = 1.0 - head / feet
+    if k <= 1e-6:
+        return None
+    return height_m / k

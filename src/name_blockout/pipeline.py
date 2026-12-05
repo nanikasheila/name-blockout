@@ -10,9 +10,11 @@ import shutil
 import time
 from pathlib import Path
 
+from .camera import CameraError
 from .checks import check_shot, is_buildable
 from .instruction import read_instruction
 from .look import KEY_LABELS
+from .people import people_words
 from .plan import build_develop_plan, build_plan, folder_of, instruction_dir
 from .requirement import current, effective, read_requirement
 from .scope import redo_scope
@@ -65,7 +67,11 @@ def _made_by_other(work: Path, mode: str) -> bool:
 TIME_WORDS = {"dawn": "明け方", "morning": "朝", "noon": "昼", "afternoon": "午後", "evening": "夕方", "dusk": "日暮れ", "night": "夜"}
 WEATHER_WORDS = {"clear": "晴れ", "cloudy": "くもり", "overcast": "どんより", "rain": "雨", "snow": "雪", "fog": "霧", "haze": "かすみ"}
 #: The plan notes the take's one-line note carries: the room, the window the light comes from, the 素材 swapped in.
-TAKE_NOTES = ("部屋 ", "窓の光は", "素材に差し替え")
+#: At least this share of a developed picture is drawn (lines or tones), or the check fails.
+DRAWN_LEAST = 0.04
+#: With a place (素材) given, at least this share of the picture shows it, or the check fails: the place is missed.
+PLACE_LEAST = 0.1
+TAKE_NOTES = ("部屋 ", "窓の光は", "素材に差し替え", "ラフの人物")
 
 
 def light_words(light: dict) -> str:
@@ -96,14 +102,19 @@ def run_blockout(
     render: bool = True,
     log=print,
     develop: bool = False,
+    keep_ng: bool = False,
 ) -> list[dict]:
     """The design phase (Blockout) for the shots; with `develop`, the development: the same camera and layout, with
-    the light and materials (by default only the shots whose stage is develop)."""
+    the light and materials (by default only the shots whose stage is develop). A development whose check fails is
+    not handed over as a take (its pictures stay in the work folder), unless `keep_ng`."""
     import bpy
 
+    from .blender import locate as blocate
     from .blender import measure as bmeasure
+    from .blender import people as bpeople
     from .blender import render as brender
     from .blender import scene as bscene
+    from .locate import scene_place
 
     mode = "develop" if develop else "blockout"
 
@@ -124,6 +135,10 @@ def run_blockout(
         req = read_requirement(folder, raw["id"])
         version = current(req)
         shot, replaced = effective(raw, (version or {}).get("answers", {}))
+        # No place of its own: the place of its scene (the tool's assumption).
+        shot, from_scene = scene_place(data, shot)
+        if from_scene:
+            log(f"{label}: {from_scene}")
         findings = check_shot(data, shot, instruction_dir(instruction_path))
         if not is_buildable(findings, shot["id"]) and not force:
             reports.append(
@@ -138,7 +153,18 @@ def run_blockout(
             log(f"{label}: {'変更' if develop else '設計に関わる変更'}がないので組み直しません（{scope['redo']}）")
             continue
         started = time.time()
-        plan = (build_develop_plan if develop else build_plan)(data, shot, instruction_path, preview_dpi)
+        # A place without the camera's spot in it: the tool finds one (a guess the author can move on the top view);
+        # indoors or out from the place where nobody said.
+        shot, located = blocate.fill_spot(data, shot, instruction_path)
+        if located:
+            log(f"{label}: {located['words']}")
+        try:
+            plan = (build_develop_plan if develop else build_plan)(data, shot, instruction_path, preview_dpi)
+        except CameraError as e:
+            # One panel's ruler does not stop the others.
+            reports.append({"shot": shot["id"], "label": label, "status": "blocked", "why": str(e)})
+            log(f"{label}: {e}")
+            continue
         number = take or (shot.get("output") or {}).get("take") or next_take(folder, shot["id"])
         if not take and _made_by_other(folder / WORK_DIR / shot["id"] / number, mode):
             # The instruction's take holds the other phase's pictures: keep them, and draw this one as a new take.
@@ -146,6 +172,21 @@ def run_blockout(
         work = folder / WORK_DIR / shot["id"] / number
         takes_dir = folder / TAKES_DIR / shot["id"] / number
         built = bscene.build(plan)
+        # Room for the rough's people: the place's movable things out of where they stand.
+        from .checks import named_things
+
+        named = {k for k, _ in named_things(data, shot)}
+        cleared = bpeople.clear_near(plan, built, shot, named)
+        if cleared:
+            plan["notes"].append("ラフにない物がカメラのすぐ前でコマを大きくふさぐので外した: " + "・".join(cleared))
+            log(f"{label}: {plan['notes'][-1]}")
+        people = bpeople.make_room(plan, built, shot, named)
+        if people:
+            plan["people"] = people
+            said = people_words(people)
+            if said:
+                plan["notes"] += said.split("。")
+                log(f"{label}: {said}")
         if built.get("around"):
             # The town as built: what stands beyond the place's things (the plan had it clear of the author's only).
             plan["surroundings"] = built["around"]
@@ -155,22 +196,64 @@ def run_blockout(
         write_json(work / "plan.json", plan)
         # The same layout from straight above (俯瞰図/<コマ>.svg, and beside the take's files), a place's contents in it.
         cut = bmeasure.indoor_cut(plan["camera"]["positionM"]) if built.get("place") else None
+        if built.get("place"):
+            plan["cameraFloorM"] = bmeasure.floor_under(plan["camera"]["positionM"])
+        if built.get("place"):
+            plan["seenFloorM"] = bmeasure.seen_floor(plan, cut["floorM"] if cut else None)
         outlines = bmeasure.footprints(built["place"], cut["cutM"] if cut else None) if built.get("place") else None
         write_top(folder, plan, outlines, also=work, cut=cut)
         write_json(work / "measured.json", measured)
         write_json(work / "check.json", result)
         files = {}
+        withheld = False
         if render and develop:
             from .blender import develop as bdevelop
 
             rendered, light_check = bdevelop.develop_passes(plan, built, work / "render")
+            drawn = light_check.pop("drawnShare", None)
+            place_share = light_check.pop("placeShare", None)
             result["checks"].append({"name": "影の向き", "value": None, "unit": "words", **light_check})
             result["pass"] = result["pass"] and light_check["pass"]
+            if drawn is not None:
+                # A picture that is almost all white paper tells nothing of where it is, however right its lines.
+                enough = drawn >= DRAWN_LEAST
+                result["checks"].append(
+                    {
+                        "name": "描き込み",
+                        "value": drawn,
+                        "unit": "share",
+                        "pass": enough,
+                        **({} if enough else {"note": f"絵の {100 - drawn * 100:.0f}% が白い紙のまま（場所か物の指示が要る）"}),
+                    }
+                )
+                result["pass"] = result["pass"] and enough
+            if place_share is not None:
+                # A picture of the place that does not show it (a camera turned off a tower, aimed above a room).
+                seen = place_share >= PLACE_LEAST
+                result["checks"].append(
+                    {
+                        "name": "場所の写り",
+                        "value": place_share,
+                        "unit": "share",
+                        "pass": seen,
+                        **(
+                            {}
+                            if seen
+                            else {"note": f"場所の素材が絵の {place_share * 100:.0f}% にしか写っていない（カメラの向きか位置を確かめる）"}
+                        ),
+                    }
+                )
+                result["pass"] = result["pass"] and seen
             write_json(work / "check.json", result)
-            takes_dir.mkdir(parents=True, exist_ok=True)
-            for name, path in rendered.items():
-                shutil.copyfile(path, takes_dir / f"{name}.png")
-                files[name] = f"{TAKES_DIR}/{shot['id']}/{number}/{name}.png"
+            if result["pass"] or keep_ng:
+                takes_dir.mkdir(parents=True, exist_ok=True)
+                for name, path in rendered.items():
+                    shutil.copyfile(path, takes_dir / f"{name}.png")
+                    files[name] = f"{TAKES_DIR}/{shot['id']}/{number}/{name}.png"
+            else:
+                # A picture that fails its check is not a background to hand over (r6: a panel whose place showed on
+                # 10 % of it, a wall across the speaker's head, went out as a take). It stays in the work folder.
+                withheld = True
         elif render:
             rendered = brender.render_passes(plan, work / "render", passes=plan["render"]["passes"])
             takes_dir.mkdir(parents=True, exist_ok=True)
@@ -195,7 +278,7 @@ def run_blockout(
             note += "。クレジット: " + " / ".join(credits)
         if plan.get("credits"):
             write_json(work / "credits.json", plan["credits"])
-            if render:
+            if render and files:
                 write_json(takes_dir / "credits.json", plan["credits"])
         if files:
             add_take(
@@ -234,7 +317,11 @@ def run_blockout(
             "files": files,
             "note": note,
             "seconds": round(time.time() - started, 2),
+            **({"withheld": str(work / "render")} if withheld else {}),
         }
         reports.append(report)
-        log(f"{label}: 案{number} {note}（{report['seconds']} 秒）")
+        if withheld:
+            log(f"{label}: 照合 NG なので案にしません（絵は {work / 'render'}、--keep-ng で案にする）。{note}")
+        else:
+            log(f"{label}: 案{number} {note}（{report['seconds']} 秒）")
     return reports

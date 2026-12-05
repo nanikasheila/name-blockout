@@ -32,7 +32,9 @@ name-studio などのネームの道具と name-blockout の間の約束です�
 | `stage` | `blockout`（設計だけ）か `develop`（本番まで） | 開発 |
 | `requirement` | 要求の版・確定かどうか・仮に置いた値（name-blockout の `要求/` と同じ形）。`answered` は、書いたアプリで作者が答えた（おまかせにした）問いの path の一覧で、`check` はそれをもう聞かない（値を決めた問いは、その値を項目に書く） | — |
 | `frame` | 描く範囲 `boxMm`（コマの外接矩形＋塗り足し 3mm、紙面の中）・`dpi`・`sizePx`（四捨五入、書いてあれば照合）・コマの形 `shapeMm`・裁ち切り `openEdges` | 設計 |
-| `intent` | 背景なし `none`・背景の指示 `brief`・カメラの言葉 `camera`（eye/low/high、定規がないとき）・演出メモ・セリフ・ページのメモ | 設計（`none`・`brief`・`camera`）、ほかは人が読むだけ |
+| `intent` | 背景なし `none`・背景の指示 `brief`・カメラの言葉 `camera`（eye/low/high、定規がないとき）・演出メモ・セリフ・ページのメモ・そのページのシーン `scene`（題 `title`・物語の時 `storyTime`・あらすじ `summary`） | 設計（`none`・`brief`・`camera`、`scene` は場所の手がかり）、ほかは人が読むだけ |
+| `balloons` | セリフのある吹き出しの枠 `[{"boxMm": [x0, y0, x1, y1]}]`（紙面の mm）。ラフの人物と見分けるのに使う | 開発 |
+| `rough` | ネームのラフ: 線のまとまり `groupsMm`（`[x0, y0, x1, y1]` の並び、name-studio がしっぽの向きに使う人物の見つけ方）。人物の立つ所をあけ、カメラの場所選びに使う（[phases.md](phases.md) のラフの人物） | 開発 |
 | `ruler` | 透視の定規: `points`（0〜3）・アイレベル `horizonMm`（コマの左右の辺の上の 2 点）・消失点 `vanishingMm`（1・2 はアイレベルの上、3 は縦の線が集まる点）・XYZ の線 `guidesMm` | 設計 |
 | `camera` | 定規からは決まらないこと: 高さ `heightM`・場所の中の位置 `positionM`・立ち位置の名前 `spot`・レンズ `lensMm`（消失点が 2 つ以上なら定規から決まる）と、書いた道具の計算 `hint` | 設計（`hint` は照合だけ） |
 | `place` | 場所: 素材の名前 `asset`、消失点 1・2 が場所の座標のどの向きか `axes`（例 `["+X", "+Y"]`）、中の物を動かす `moves`（`[{"object": "VAN", "positionM": [8.4, -18.7, 0], "turnDeg": 90}]`）、描かない物 `hide`（名前か名前の頭） | 設計 |
@@ -41,7 +43,7 @@ name-studio などのネームの道具と name-blockout の間の約束です�
 | `far` | 遠景の層（奥から）: 全天球の画像 `panorama`（素材の名前 `asset`・回す角度 `turnDeg`）、道具が作る街並み `skyline`・山並み `mountains`・木立 `trees`（距離 `distanceM`・高さの幅 `heightM`・種 `seed`） | 設計 |
 | `surroundings` | 場所のまわり: `kind`（`town` 市街地・`open` 何も置かない）・種 `seed`・カメラからどこまで作るか `reachM`（なければ絵に見える地面の先まで）・街の道 `street`（向き `axis` X/Y・1 本が通る所 `atM`・幅 `widthM`）・メモ `note` | 設計 |
 | `room` | 屋内の部屋: 天井の高さ `heightM`・窓 `windows`（壁 `wall` back/left/right/front・幅・高さ・床からの高さ `sillM`・ずれ `offsetM`）。屋内なら道具が作る。`false` で作らない | 設計 |
-| `look` | 開発の見た目: 時間帯 `timeOfDay`・日付・緯度経度・北の向き・天気・光の狙い `light`・材質の割り当て `materials` | 開発 |
+| `look` | 開発の見た目: 時間帯 `timeOfDay`・日付・緯度経度・北の向き・天気・光の狙い `light`・材質の割り当て `materials`・漫画のタッチ `touch` | 開発 |
 | `render` | 描き出し: 出すもの `passes`（完成・線画・トーン・遠景・影）・下見の解像度 `previewDpi` | 開発 |
 | `output` | 書く案の番号 `take`（なければ次の番号） | — |
 
@@ -69,6 +71,18 @@ name-blockout は定規から、ピンホールのカメラを次のように決
 | `setting` | 屋外 outdoor・屋内 indoor。なければ言葉（ソファ・部屋・机など）から仮に決める |
 | `light.key` | 光の向きの狙い（順光 front・逆光 back・左から side-left・右から side-right・真上 top、窓から window・天井の明かり interior・街灯 street）。屋外で時間帯があれば照合に使い、なければその向きに光を置く。屋内はこの明かりで照らす（既定は天井） |
 | `materials` | `[{"target": 物の id か "ground", "material": ライブラリの名前}]` |
+| `touch` | このコマだけの漫画のタッチ（下の `work.touch` より優先、項目ごと） |
+
+漫画のタッチ（`work.touch` で作品全体、`look.touch` でコマごと。`touch.py`）:
+
+| 項目 | 中身 |
+| --- | --- |
+| `lines` | 線の太さ: 細め fine（×0.7）・ふつう normal・太め bold（×1.4）。いちばん深い境界の線（0.5 mm）にかかり、いちばん細いペン（0.15 mm）は変わらない |
+| `toneStep` | トーンの段階: 5 か 10（%）。仕上げのトーンはこの段階だけになる（`finish.py`） |
+| `shade` | 影: トーン tone（影は濃いトーン）・ハッチング hatch（影はその物の日なたのトーンの上に、いちばん細いペンの平行線）・両方 both。葉の影はいつもトーン、遠景はハッチングしない |
+| `hatchDeg`・`hatchMm` | ハッチングの傾き（度、紙面で右上がりが正、既定 45）と間隔（mm、0.3〜2、既定 0.6） |
+
+使ったタッチは `check.json` の 影の向き › touch（ハッチングした割合 hatchShare も）に書きます。
 
 数値への直し方と描き出しは [phases.md](phases.md#開発本番に近づける)。
 

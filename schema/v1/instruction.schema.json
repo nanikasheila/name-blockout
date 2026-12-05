@@ -34,16 +34,18 @@
         "title": { "type": "string" },
         "paperMm": { "$ref": "#/$defs/size" },
         "binding": { "enum": ["right", "left", "scroll"] },
-        "worldBrief": { "description": "世界の設定（場所・建物・物）。", "type": "string" }
+        "worldBrief": { "description": "世界の設定（場所・建物・物）。", "type": "string" },
+        "touch": { "description": "作品全体の漫画のタッチ（どのコマも同じ手で）。", "$ref": "#/$defs/touch" }
       },
       "additionalProperties": false
     },
     "folders": {
-      "description": "作業フォルダー（背景のフォルダー。案/ と依頼/ がある）と素材のフォルダー（素材.json がある）。相対ならこのファイルのあるフォルダーから。",
+      "description": "作業フォルダー（背景のフォルダー。案/ と依頼/ がある）と素材のフォルダー（素材.json がある）、キットのフォルダー（name-blockout kit で 素材.json を書いた CC0 の物。なければ環境変数 NAME_BLOCKOUT_KIT）。相対ならこのファイルのあるフォルダーから。",
       "type": "object",
       "properties": {
         "background": { "type": "string" },
-        "assets": { "type": "string" }
+        "assets": { "type": "string" },
+        "kit": { "type": "string" }
       },
       "additionalProperties": false
     },
@@ -55,6 +57,18 @@
   },
   "additionalProperties": false,
   "$defs": {
+    "touch": {
+      "description": "漫画のタッチ。線の太さ（いちばん深い境界の線。いちばん細いペン 0.15 mm は変わらない）、トーンの段階（%）、影をトーンで・ハッチングで・両方で、ハッチングの傾き（度、紙面で右上がりが正）と間隔（mm）。なければ normal・5・tone・45・0.6。",
+      "type": "object",
+      "properties": {
+        "lines": { "enum": ["fine", "normal", "bold"] },
+        "toneStep": { "enum": [5, 10] },
+        "shade": { "enum": ["tone", "hatch", "both"] },
+        "hatchDeg": { "type": "number" },
+        "hatchMm": { "type": "number", "minimum": 0.3, "maximum": 2.0 }
+      },
+      "additionalProperties": false
+    },
     "point": {
       "type": "array",
       "items": { "type": "number" },
@@ -164,7 +178,17 @@
             "camera": { "description": "カメラの言葉（定規がないとき）。eye＝目の高さ、low＝あおり、high＝俯瞰。", "enum": ["eye", "low", "high"] },
             "memo": { "description": "演出メモ。", "type": "string" },
             "dialogue": { "type": "array", "items": { "type": "string" } },
-            "pageMemo": { "type": "string" }
+            "pageMemo": { "type": "string" },
+            "scene": {
+              "description": "そのページのシーン（ネームの物語の帯）。",
+              "type": "object",
+              "properties": {
+                "title": { "type": "string" },
+                "storyTime": { "description": "物語の中のいつ（例: 1日目 朝）。", "type": "string" },
+                "summary": { "type": "string" }
+              },
+              "additionalProperties": false
+            }
           },
           "additionalProperties": false
         },
@@ -186,6 +210,7 @@
           "properties": {
             "heightM": { "description": "カメラ（目）の高さ。地面＝0。", "type": "number" },
             "positionM": { "description": "場所の座標でのカメラの位置。", "$ref": "#/$defs/vec3" },
+            "keep": { "description": "positionM をそのまま使う（人が立てない位置でも道具が動かさない）。", "type": "boolean" },
             "spot": { "description": "場所の中の立ち位置の名前（素材の note にあるもの）。", "type": "string" },
             "lensMm": { "description": "レンズ（36mm センサーを長い辺に）。消失点 2 つ以上なら定規から決まるので書かない。", "type": "number", "exclusiveMinimum": 0 },
             "hint": {
@@ -262,6 +287,7 @@
                 "minItems": 2,
                 "maxItems": 3
               },
+              "turnDeg": { "description": "俯瞰図で決めた向き（Z まわりの度。素材の +X、作る形の幅の向きが 0°）。positionM と一緒に書くと、カメラの向きによらずこの向きに置く（斜めの車路に停めた車）。", "type": "number" },
               "axis": { "description": "物の辺が向かう消失点（1 か 2）。なければ場の線と同じ（1）。", "enum": [1, 2] },
               "facing": { "description": "向きの言葉（横向き・正面・斜め・ドアをこちら に など）。", "type": "string" },
               "show": { "description": "見せたい面（開いたドア・正面の看板 など）。", "type": "string" },
@@ -305,6 +331,22 @@
             },
             "additionalProperties": false
           }
+        },
+        "balloons": {
+          "description": "コマのセリフのフキダシ（紙面 mm の範囲）。人物とセリフの邪魔をしないかの点検に使う。",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["boxMm"],
+            "properties": { "boxMm": { "$ref": "#/$defs/box" } },
+            "additionalProperties": false
+          }
+        },
+        "rough": {
+          "description": "ネームのラフの線のまとまり（触れ合う線をまとめた範囲、紙面 mm）。多くは人物。人の立つ所・顔の後ろの点検に使う。",
+          "type": "object",
+          "properties": { "groupsMm": { "type": "array", "items": { "$ref": "#/$defs/box" } } },
+          "additionalProperties": false
         },
         "figures": {
           "description": "人物（あたりの人形）。頭から足までの範囲で、カメラの高さの点検にも使う。",
@@ -428,6 +470,7 @@
               },
               "additionalProperties": false
             },
+            "touch": { "description": "このコマだけのタッチ（作品全体の touch より優先。項目ごとに）。", "$ref": "#/$defs/touch" },
             "materials": {
               "description": "材質の割り当て（材質のライブラリの名前）。3D の材質と漫画での描き方（線の描き込み・トーン・ベタ）を組で持つ。",
               "type": "array",

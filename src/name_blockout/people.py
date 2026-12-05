@@ -1,0 +1,256 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""人のための場所: the people of the name's rough, and room for them in the picture.
+
+A background is drawn for the people in front of it. The name's rough says where they are (shot.rough: the
+rough's strokes grouped where they touch, as name-studio finds the figures for the tails) and where they speak
+(shot.balloons). A picture that puts a chair's back over a face, a sofa under a standing man's feet or a desk
+through a standing girl is not a place people can be in, however right its perspective is.
+
+So, from the rough's groups (in numbers only; Blender casts the rays, blender/people.py):
+
+  - a group whose bottom is inside the panel (not cut by its lower edge) stands there: its feet are the middle of
+    its bottom, on the floor the ray through them meets where the group is a person's size (PERSON_M: the ray
+    through its top, over the feet, is that high; a figure drawn 2.9 m off is not standing on a floor 6.5 m off, nor
+    on the lawn outside the window 87 m off), and when no floor along the ray gives a person's size, that is said
+    (the camera or the rough does not fit the place);
+  - a group much wider than tall (ASPECT_MOST: a line of words written by hand), or a stroke's thin box (a
+    line), is no person;
+  - round those feet, a person's room (ROOM_M): the place's movable things in it (a chair, a desk, a sofa: small
+    enough to be moved, the author's own things kept) are taken out of the picture, and said so;
+  - a person's head (the top HEAD_SHARE of the group): what stands between the eye and the person over it (nearer
+    than the feet by IN_FRONT_M) is reported, by how much of the head it covers;
+  - the camera's spot (locate.py) is chosen with the feet in mind: on the floor, with room round them.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+#: A person's room round the feet (m, radius), and how tall (m) it reaches.
+ROOM_M = 0.3
+BODY_M = 1.6
+#: A thing larger than this (m, its longest side across) is the place's structure (a wall, a floor, a counter):
+#: not moved for a person.
+MOVABLE_M = 2.6
+#: A group this close to the panel's lower edge (share of the panel's height) has its feet cut off.
+CUT_SHARE = 0.03
+#: A group smaller than this (share of the panel's height) is no person (a cup, a hand's prop, a stray mark).
+LEAST_SHARE = 0.18
+#: A group wider than this (share of the panel's width) is the rough's whole picture (people and the background
+#: sketched together), not one person: it is left out.
+WIDE_SHARE = 0.5
+#: A person (standing or sitting, a child or a grown-up) is this tall (m), from the floor to the top of the head:
+#: widely, for a manga draws people larger or smaller than life (the author, 2026-12-03: figure-size-is-expression).
+PERSON_M = (0.6, 2.8)
+#: A person cut by the panel's lower edge (no feet: a bust, a close-up) is near the eye: the movable things the
+#: rays through its head and body meet this near (m) clutter it, before or behind it (r11: a chair's back and a box
+#: where two close figures' heads and shoulders are drawn).
+CUT_FIGURE_REACH_M = 4.0
+#: A group this many times as wide as it is tall is a line of words, not a person; one under THIN_MOST as wide as
+#: it is tall is a line.
+ASPECT_MOST = 1.6
+THIN_MOST = 0.12
+#: Groups in one row of writing overlap in height by this share of the smaller one's at least.
+ROW_OVERLAP = 0.7
+#: …and are about as tall (the smaller at least this share of the taller): letters of one hand.
+ROW_ALIKE = 0.7
+#: The head: the top of a group, as a share of its height (at most HEAD_MOST of the panel's height).
+HEAD_SHARE = 0.3
+HEAD_MOST = 0.35
+#: In front of a person: nearer than the feet by this (m).
+IN_FRONT_M = 0.6
+#: A plant this far (m) behind a standing figure's feet, seen where its body is, goes too (a pot plant at its back
+#: reads as part of it).
+PLANT_BEHIND_M = 1.5
+#: A head covered this much (share of its rays) by things in front is reported.
+COVERED_SHARE = 0.25
+#: Rays through a head, across × down; through a body.
+HEAD_RAYS = (8, 6)
+BODY_RAYS = (4, 12)
+#: A body hidden this much (share of its rays) by things in front that the rough does not show is reported.
+HIDDEN_SHARE = 0.4
+
+
+@dataclass
+class Person:
+    id: str
+    box: tuple[float, float, float, float]  # px in the panel's picture (the shot's frame)
+    feet: tuple[float, float] | None  # px; None when cut by the panel's lower edge
+    head: tuple[float, float, float, float]  # px: the top of the group
+
+    def head_points(self, across: int = HEAD_RAYS[0], down: int = HEAD_RAYS[1]) -> list[tuple[float, float]]:
+        x0, y0, x1, y1 = self.head
+        return [(x0 + (i + 0.5) / across * (x1 - x0), y0 + (j + 0.5) / down * (y1 - y0)) for j in range(down) for i in range(across)]
+
+    def body_points(self, across: int = BODY_RAYS[0], down: int = BODY_RAYS[1]) -> list[tuple[float, float]]:
+        """Points over the middle half of the group's width, top to bottom (a figure's body, not the air by it)."""
+        x0, y0, x1, y1 = self.box
+        x0, x1 = x0 + (x1 - x0) / 4, x1 - (x1 - x0) / 4
+        return [(x0 + (i + 0.5) / across * (x1 - x0), y0 + (j + 0.5) / down * (y1 - y0)) for j in range(down) for i in range(across)]
+
+
+def _inside_share(a, b) -> float:
+    """How much of box a is inside box b."""
+    w = max(0.0, min(a[2], b[2]) - max(a[0], b[0]))
+    h = max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
+    area = max(1e-9, (a[2] - a[0]) * (a[3] - a[1]))
+    return w * h / area
+
+
+def _same_row(a, b) -> bool:
+    """Two groups (x0, y0, x1, y1) side by side in one line of writing: their heights overlap by most of the smaller
+    one's, they are about as tall, and the gap between them is under the taller one's height."""
+    ha, hb = a[3] - a[1], b[3] - b[1]
+    overlap = min(a[3], b[3]) - max(a[1], b[1])
+    gap = max(a[0], b[0]) - min(a[2], b[2])
+    alike = min(ha, hb) >= ROW_ALIKE * max(ha, hb)
+    return alike and overlap >= ROW_OVERLAP * min(ha, hb) and gap <= max(ha, hb)
+
+
+def writing(groups) -> set[int]:
+    """The groups (indexes) that are words written by hand in the panel: a group as wide as a line of words
+    (ASPECT_MOST), and the groups in a row with it (one letter of a word on its own is narrow enough to be a
+    figure: r2, a note "ストラオバの…" written in the panel read as a person 6.3 m tall)."""
+    words = {i for i, g in enumerate(groups) if g[2] - g[0] > ASPECT_MOST * (g[3] - g[1])}
+    grown = True
+    while grown:
+        grown = False
+        for i, g in enumerate(groups):
+            if i not in words and any(_same_row(g, groups[j]) for j in words):
+                words.add(i)
+                grown = True
+    return words
+
+
+def people_of(shot: dict, frame) -> list[Person]:
+    """The people the rough shows in a shot's panel (frame: instruction.Frame), right to left as the rough gives them."""
+    groups = (shot.get("rough") or {}).get("groupsMm") or []
+    balloons = [frame.px_box([b["boxMm"][:2], b["boxMm"][2:]]) for b in shot.get("balloons") or [] if b.get("boxMm")]
+    words = writing(groups)
+    out = []
+    for i, g in enumerate(groups):
+        if i in words:
+            continue
+        a, b = frame.px((g[0], g[1])), frame.px((g[2], g[3]))
+        x0, y0 = max(0.0, a[0]), max(0.0, a[1])
+        x1, y1 = min(float(frame.width), b[0]), min(float(frame.height), b[1])
+        if x1 - x0 < 1 or y1 - y0 < LEAST_SHARE * frame.height or x1 - x0 > WIDE_SHARE * frame.width:
+            continue
+        if x1 - x0 > ASPECT_MOST * (y1 - y0) or x1 - x0 < THIN_MOST * (y1 - y0):
+            continue
+        if any(_inside_share((x0, y0, x1, y1), q) > 0.6 for q in balloons):
+            continue  # the words of a balloon written by hand
+        cut = y1 >= frame.height * (1.0 - CUT_SHARE)
+        head = (x0, y0, x1, y0 + min((y1 - y0) * HEAD_SHARE, frame.height * HEAD_MOST))
+        out.append(Person(id=f"r{len(out) + 1}", box=(x0, y0, x1, y1), feet=None if cut else ((x0 + x1) / 2, y1), head=head))
+    return out
+
+
+def height_over(eye, feet, top_ray) -> float:
+    """How tall (m) a figure whose feet are at `feet` (world, on a floor) is, by the ray from `eye` through its top
+    (`top_ray`): the height of that ray right over the feet."""
+    dx, dy = feet[0] - eye[0], feet[1] - eye[1]
+    across = top_ray[0] * top_ray[0] + top_ray[1] * top_ray[1]
+    if across < 1e-9:
+        return float("inf")
+    t = (dx * top_ray[0] + dy * top_ray[1]) / across
+    return eye[2] + t * top_ray[2] - feet[2]
+
+
+#: A figure cut by the panel's lower edge (no feet) is taken to stand where the ray through its top is this high
+#: over the eye's floor (BODY_M: a standing person's head), for the top view only: where the rough puts it, to check
+#: the camera and the things before it by (r25: "the rough's people are shown in the top view of 1 panel of 7", "a
+#: figure cut at the waist placed 5–6.8 m off where its head says 1.5–2.5 m"). Not farther than this (m).
+GUESS_MOST_M = 30.0
+
+
+#: A movable thing of the place this near the eye (m) that fills this share of the panel or more is taken out, when
+#: a rough is drawn: a sofa's back over a third of the picture is no thing the rough asked for (r26 3811: "a sofa
+#: back fills 47-100 % across, 1-82 % down, not in the rough", a figure group that spans the panel; the camera 1.9 m
+#: behind it).
+NEAR_CLUTTER_M = 2.5
+NEAR_CLUTTER_SHARE = 0.25
+#: …counted on a grid of this many rays across and down the panel.
+NEAR_CLUTTER_RAYS = 20
+
+
+def head_cut(box, height: float) -> bool:
+    """Whether a figure's box (x0, y0, x1, y1, px) meets the panel's top (within CUT_SHARE of its `height`): its top
+    is the frame's, not the head's."""
+    return box[1] <= CUT_SHARE * height
+
+
+def cut_feet(eye, top_ray, floor_z: float, body: float = BODY_M):
+    """Where (world x, y, z on the floor) a figure with no feet stands, if its top (the ray `top_ray` from `eye`) is
+    `body` over the floor at `floor_z`; None when the ray never comes down to that height ahead (a head over the eye
+    seen level or from below) or does so beyond GUESS_MOST_M."""
+    if top_ray[2] >= -1e-6:
+        return None
+    t = (floor_z + body - eye[2]) / top_ray[2]
+    across = (top_ray[0] ** 2 + top_ray[1] ** 2) ** 0.5
+    if t <= 0.0 or t * across > GUESS_MOST_M:
+        return None
+    return (eye[0] + t * top_ray[0], eye[1] + t * top_ray[1], floor_z)
+
+
+def a_person(height: float) -> bool:
+    return PERSON_M[0] <= height <= PERSON_M[1]
+
+
+def in_room(feet_xy, box_min, box_max, floor_z: float, room: float = ROOM_M, body: float = BODY_M) -> bool:
+    """Whether a thing (its box, world m) stands in the room of a person whose feet are at feet_xy on floor_z."""
+    dx = max(box_min[0] - feet_xy[0], 0.0, feet_xy[0] - box_max[0])
+    dy = max(box_min[1] - feet_xy[1], 0.0, feet_xy[1] - box_max[1])
+    if dx * dx + dy * dy > room * room:
+        return False
+    return box_max[2] > floor_z + 0.05 and box_min[2] < floor_z + body
+
+
+def movable(box_min, box_max) -> bool:
+    """A thing small enough to be moved out of a person's way (not a wall, a floor, a built-in counter)."""
+    return max(box_max[0] - box_min[0], box_max[1] - box_min[1]) <= MOVABLE_M and box_max[2] - box_min[2] <= 2.0
+
+
+def people_words(found: list[dict]) -> str:
+    """The note for the take: what was moved for whom, and what stands in front of a head."""
+    words = []
+    for p in found:
+        if p.get("moved") and p.get("feetM"):
+            words.append(
+                f"ラフの人物 {p['id']} の立つ所（{p['feetM'][0]:.1f}, {p['feetM'][1]:.1f}）m から {'・'.join(p['moved'])} を外した"
+            )
+        elif p.get("moved"):
+            words.append(f"ラフの人物 {p['id']} の頭のまわりから {'・'.join(p['moved'])} を外した")
+        if p.get("heightM") is not None and not p.get("feetM"):
+            words.append(
+                f"ラフの人物 {p['id']} の大きさが場所と合わない（足元に見える床に立つと身長 {p['heightM']:.1f} m。カメラの高さか向き、またはラフの大きさを確かめる）"
+            )
+        if p.get("onThing"):
+            words.append(f"ラフの人物 {p['id']} の足が {p['onThing']} の上にある")
+        if p.get("headCovered", 0) >= COVERED_SHARE:
+            words.append(f"ラフの人物 {p['id']} の顔の前に {'・'.join(p['inFront'])}（顔の {p['headCovered'] * 100:.0f}%）")
+        elif p.get("bodyCovered", 0) >= HIDDEN_SHARE:
+            words.append(f"ラフの人物 {p['id']} の体の {p['bodyCovered'] * 100:.0f}% が手前の {'・'.join(p['bodyInFront'])} に隠れる")
+    return "。".join(words)
+
+
+#: A pot under a plant: its top within this (m) of the plant's foot, below it by up to POT_DEEP_M, and its middle
+#: within the plant's spread (and this much round it).
+POT_TOP_M = 0.3
+POT_DEEP_M = 0.15
+POT_ROUND_M = 0.15
+POT_TALL_M = 1.2
+
+
+def pot_under(lo, hi, plant_lo, plant_hi) -> bool:
+    """Whether a piece (its box `lo`–`hi`) is the pot a plant (its box) stands in: small, its top at the plant's
+    foot, its middle under the plant."""
+    if (
+        hi[2] - lo[2] > POT_TALL_M
+        or max(hi[0] - lo[0], hi[1] - lo[1]) > max(plant_hi[0] - plant_lo[0], plant_hi[1] - plant_lo[1]) + 2 * POT_ROUND_M
+    ):
+        return False
+    if not plant_lo[2] - POT_DEEP_M <= hi[2] <= plant_lo[2] + POT_TOP_M:
+        return False
+    mx, my = (lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2
+    return plant_lo[0] - POT_ROUND_M <= mx <= plant_hi[0] + POT_ROUND_M and plant_lo[1] - POT_ROUND_M <= my <= plant_hi[1] + POT_ROUND_M

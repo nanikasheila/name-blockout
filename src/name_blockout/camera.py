@@ -179,7 +179,53 @@ def ruler_px(shot: dict, frame: Frame | None = None):
     a, b = (frame.px(p) for p in ruler["horizonMm"])
     vanishing = [frame.px(p) for p in ruler.get("vanishingMm") or []]
     points = int(ruler.get("points", len(vanishing)))
+    if points >= 3 and len(vanishing) >= 3:
+        settled = settle_third_point((a, b), vanishing, frame.longer)
+        if settled is not None:
+            vanishing = [vanishing[0], vanishing[1], settled[0], *vanishing[3:]]
     return points, (a, b), vanishing
+
+
+#: A hand-drawn third point too near the eye level is moved out to give at least this lens (35mm-equivalent mm).
+WIDEST_SETTLED_LENS_MM = 20.0
+
+
+def settle_third_point(horizon, vanishing, longer: float):
+    """A third vanishing point drawn too near the eye level, moved out along its own vertical until the three
+    points make an acute triangle (the only kind a camera can give), for at least WIDEST_SETTLED_LENS_MM.
+
+    By hand the third point is easily put a little too near: then where the heights of the triangle meet (where
+    the camera looks) falls beyond it and no camera gives the three at once. The eye level and the first two
+    points (the ground the people stand on) are kept as drawn; only the third (how fast the verticals close)
+    moves. Returns (the new point, how far it moved in px), or None when it needs no move — or when no move
+    helps (the third point not between the first two along the eye level: that ruler is refused as before)."""
+    (a, b) = horizon
+    roll = math.atan2(b[1] - a[1], b[0] - a[0])
+    cos, sin = math.cos(roll), math.sin(roll)
+    s = lambda p: p[0] * cos + p[1] * sin  # noqa: E731
+    t = lambda p: -p[0] * sin + p[1] * cos  # noqa: E731
+    th = t(a)
+    s1, s2, s3, t3 = s(vanishing[0]), s(vanishing[1]), s(vanishing[2]), t(vanishing[2])
+    if abs(t3 - th) < 1e-6:
+        return None
+    product = -(s3 - s1) * (s3 - s2)  # > 0 when the third point lies between the first two
+    if product <= 0:
+        return None
+    reach = abs(t3 - th)
+    if reach * reach > product * (1 + 1e-6):
+        # Acute already (the heights meet between the eye level and the third point).
+        pt_off = product / reach
+        if pt_off * (reach - pt_off) > 1:
+            return None
+    focal_min = WIDEST_SETTLED_LENS_MM * longer / SENSOR_MM
+    if focal_min * focal_min >= product:
+        return None
+    new_reach = product / math.sqrt(product - focal_min * focal_min)
+    if new_reach <= reach:
+        return None
+    side = 1.0 if t3 > th else -1.0
+    nt = th + side * new_reach
+    return (s3 * cos - nt * sin, s3 * sin + nt * cos), new_reach - reach
 
 
 def fit_camera(shot: dict, frame: Frame | None = None) -> Camera | None:
@@ -192,6 +238,16 @@ def fit_camera(shot: dict, frame: Frame | None = None) -> Camera | None:
     vanishing = vanishing[: max(0, min(3, points))] if points else []
     width, height, longer = frame.width, frame.height, frame.longer
     notes: list[str] = []
+    raw = (shot.get("ruler") or {}).get("vanishingMm") or []
+    if len(vanishing) >= 3 and len(raw) >= 3:
+        drawn = frame.px(raw[2])
+        moved = math.hypot(vanishing[2][0] - drawn[0], vanishing[2][1] - drawn[1])
+        if moved > 0.5:
+            mm = moved * 25.4 / frame.dpi
+            notes.append(
+                f"消失点 3 がアイレベルに近すぎて 3 点が鋭角の三角形にならないので、消失点 3 を縦に {mm:.0f}mm 離して描く"
+                f"（アイレベルと消失点 1・2 はネームのまま。縦の線の集まり方が少しゆるくなる）"
+            )
 
     if math.hypot(b[0] - a[0], b[1] - a[1]) < 1e-6:
         raise CameraError("アイレベルの 2 点が同じ場所にあります")
@@ -292,6 +348,92 @@ def fit_camera(shot: dict, frame: Frame | None = None) -> Camera | None:
     else:
         camera.position = (0.0, 0.0, float(cam.get("heightM", DEFAULT_HEIGHT_M)))
     return camera
+
+
+#: An aimed camera's first axis is at least this far (degrees) from straight ahead: nearer, one point (no second).
+AIM_ONE_POINT_DEG = 1.0
+
+
+def aim_ruler(frame: Frame, eye, target, lens_mm: float | None = None) -> tuple[dict, list[str]]:
+    """A ruler (and place.axes) for a panel with none, whose camera stands at `eye` and looks at `target` (m): a
+    level camera turned toward the target, the target in the picture's middle, the eye level raised or lowered
+    (a shifted lens: uprights stay upright) to bring it there. The first axis is the world axis on the right of
+    straight ahead (0–90°), its vanishing point right of the middle and the second one left of it."""
+    dx, dy = target[0] - eye[0], target[1] - eye[1]
+    across = math.hypot(dx, dy)
+    if across < 1e-6:
+        raise CameraError("カメラの真下（真上）を向くカメラは定規なしでは作れません")
+    heading = math.degrees(math.atan2(dy, dx))
+    drop = math.atan2(eye[2] - target[2], across)
+    focal = (lens_mm or DEFAULT_LENS_MM) * frame.longer / SENSOR_MM
+    cx, cy = frame.width / 2, frame.height / 2
+    row = cy - focal * math.tan(drop)
+    names = {0: "+X", 90: "+Y", 180: "-X", 270: "-Y"}
+    # The axis whose direction is 0–90° right of straight ahead (clockwise from the heading).
+    first = next(a for a in (0, 90, 180, 270) if 0.0 <= (heading - a) % 360.0 < 90.0)
+    off = (heading - first) % 360.0
+    second = (first + 90) % 360
+    horizon = [frame.mm((0.0, row)), frame.mm((float(frame.width), row))]
+    if off < AIM_ONE_POINT_DEG or off > 90.0 - AIM_ONE_POINT_DEG:
+        # Straight down one axis: one point, at the middle.
+        axis = first if off < 45.0 else second
+        ruler = {"points": 1, "horizonMm": horizon, "vanishingMm": [frame.mm((cx, row))]}
+        axes = [names[axis], names[(axis + 90) % 360]]
+    else:
+        t = math.radians(off)
+        ruler = {
+            "points": 2,
+            "horizonMm": horizon,
+            "vanishingMm": [frame.mm((cx + focal * math.tan(t), row)), frame.mm((cx - focal / math.tan(t), row))],
+        }
+        axes = [names[first], names[second]]
+    words = [
+        f"定規がないので、カメラを場所の中心 ({target[0]:.0f}, {target[1]:.0f}, {target[2]:.0f}) m へ向けた（仮）: "
+        f"向き {heading % 360:.0f}°・見下ろし {math.degrees(drop):.0f}°（縦の線はまっすぐのまま、アイレベルを"
+        f"{'上' if row < cy else '下'}へ {abs(cy - row) * 25.4 / frame.dpi:.0f} mm ずらす）"
+    ]
+    return {"ruler": ruler, "axes": axes}, words
+
+
+#: A camera above a place with nothing to say where it stands (no ruler, no spot: 「上から見ると…」 at 229 m) looks
+#: down at it from the side its things face (−Y), turned AIM_DOWN_HEADING_DEG between the axes (two vanishing points
+#: on the eye level, the third below), far enough off for the place to take AIM_DOWN_FILL of the picture's width,
+#: and no steeper than AIM_DOWN_MOST_DEG (straight down has no eye level). r6: such a camera looked level at the sky
+#: and drew 99 % white paper.
+AIM_DOWN_HEADING_DEG = 45.0
+AIM_DOWN_FILL = 0.8
+AIM_DOWN_MOST_DEG = 65.0
+
+
+def aim_down(frame: Frame, target, reach: float, height: float, lens_mm: float | None = None) -> tuple[list[float], dict, list[str]]:
+    """The spot, the ruler (three points: the camera tilted down) and place.axes for a camera `height` m up looking down
+    at a place whose things' middle is `target` and which reaches `reach` m from it across."""
+    focal = (lens_mm or DEFAULT_LENS_MM) * frame.longer / SENSOR_MM
+    half = math.atan(frame.width / 2 / focal)
+    far = reach / AIM_DOWN_FILL / math.tan(half)
+    rise = height - target[2]
+    if rise <= 0:
+        raise CameraError("見下ろすカメラが場所の物より低い")
+    across = max(math.sqrt(max(far * far - rise * rise, 0.0)), rise / math.tan(math.radians(AIM_DOWN_MOST_DEG)))
+    heading = math.radians(90.0 - AIM_DOWN_HEADING_DEG)  # toward +Y, turned between +X and +Y
+    eye = [target[0] - across * math.cos(heading), target[1] - across * math.sin(heading), height]
+    pitch = math.atan2(rise, across)
+    cx, cy = frame.width / 2, frame.height / 2
+    row = cy - focal * math.tan(pitch)
+    # The level axes' vanishing points on the eye level (their direction's right / forward in the camera), Z's below.
+    vp_x = cx + focal * math.tan(heading) / math.cos(pitch)
+    vp_y = cx - focal / math.tan(heading) / math.cos(pitch)
+    vp_z = (cx, cy + focal / math.tan(pitch))
+    ruler = {
+        "points": 3,
+        "horizonMm": [frame.mm((0.0, row)), frame.mm((float(frame.width), row))],
+        "vanishingMm": [frame.mm((vp_x, row)), frame.mm((vp_y, row)), frame.mm(vp_z)],
+    }
+    words = [
+        f"定規もカメラの位置もないので、高さ {height:.0f} m から場所（中心 ({target[0]:.0f}, {target[1]:.0f}) m・"
+        f"半径 {reach:.0f} m）を見下ろす（仮）: 位置 ({eye[0]:.0f}, {eye[1]:.0f}) m・見下ろし {math.degrees(pitch):.0f}°・3 点透視"
+    ]
+    return [round(v, 3) for v in eye], {"ruler": ruler, "axes": ["+X", "+Y"]}, words
 
 
 def _axes_from(first_world, first_cam, second_world, second_cam, up_cam):

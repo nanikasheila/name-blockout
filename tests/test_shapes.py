@@ -126,3 +126,19 @@ def test_a_tree_forks_into_boughs_under_an_open_crown():
     assert min(p["c"][2] - p["s"][2] / 2 for p in leaves) > fork * 0.9
     # The same seed, the same tree.
     assert parts == fit(BUILDERS["tree"](w, d, h, random.Random(3)), w, d, h)
+
+
+def test_a_potted_plant_is_a_pot_with_leaves_in_it():
+    """植木・観葉植物: a pot (made: it keeps its lines) with a shrub's leaves standing in it, not a tree (木)."""
+    from name_blockout.shapes import kind_of, shape_of
+    from name_blockout.sizes import usual_size
+
+    assert kind_of({"label": "植木"}) == kind_of({"label": "観葉植物"}) == "plant"
+    size = usual_size("観葉植物")
+    parts, how = shape_of({"label": "観葉植物", "id": "p"}, size)
+    assert how == "plant"
+    pot = next(p for p in parts if p["name"] == "鉢")
+    leaves = [p for p in parts if p.get("material") == "草"]
+    assert pot["material"] == "コンクリート" and leaves
+    assert min(p["c"][2] - p["s"][2] / 2 for p in leaves) >= pot["s"][2] * 0.5
+    assert max(p["c"][2] + p["s"][2] / 2 for p in parts) <= size[2] + 1e-6

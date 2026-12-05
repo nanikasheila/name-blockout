@@ -20,7 +20,7 @@ from pathlib import Path
 import bpy
 
 from ..far import BANDS, LINE_SCALE
-from ..lines import fold_mm
+from ..lines import DIST_CODE_M, DIST_CODES, DIST_KNOTS_M, fold_mm
 from .scene import PREFIX, holdout_material
 
 #: A pen's widths, in mm on the page (a 0.2 mm outline, 0.13 mm inside it, as a background's fine liners), and
@@ -59,6 +59,26 @@ def _style(name: str, color, thickness: float, length_min: float):
     return style
 
 
+def _distance_coded(style) -> None:
+    """A texture line's colour as its distance from the camera (lines.DIST_CODES: develop.py takes out the lines
+    Freestyle draws through a nearer surface, then blackens them)."""
+    mod = style.color_modifiers.new("NB_distance", type="DISTANCE_FROM_CAMERA")
+    mod.blend = "MIX"
+    mod.influence = 1.0
+    mod.range_min = 0.0
+    mod.range_max = DIST_CODE_M
+    ramp = mod.color_ramp
+    ramp.interpolation = "LINEAR"
+    elements = ramp.elements
+    while len(elements) > 1:
+        elements.remove(elements[-1])
+    elements[0].position = 0.0
+    elements[0].color = (0.0, 0.0, 0.0, 1.0)
+    for knot, code in zip(DIST_KNOTS_M[1:], DIST_CODES[1:]):
+        e = elements.new(float(knot / DIST_CODE_M))
+        e.color = (float(code), float(code), float(code), 1.0)
+
+
 def _freestyle(scene, dpi: float, texture_from: float | None = None):
     """The line sets. For a Blockout: every thing's outline and edges, one pen pair per distance band. For a
     development (`texture_from`: its foreground's distance): only the folds and the texture lines (creases,
@@ -87,6 +107,8 @@ def _freestyle(scene, dpi: float, texture_from: float | None = None):
             if texture_from:
                 width = max(0.75, fold_mm() * dpi / 25.4)
             style = _style(f"NB_style_{group}", (0, 0, 0) if texture_from else GROUND_LINE, width, width * 3)
+            if texture_from:
+                _distance_coded(style)
             ls = _lineset(fs, f"NB_lines_{group}", coll, style)
             ls.select_crease = True
             ls.select_edge_mark = True
@@ -103,6 +125,7 @@ def _freestyle(scene, dpi: float, texture_from: float | None = None):
             # whole strokes here, where a picture's pixels would dot them.
             width = max(0.75, fold_mm() * dpi / 25.4)
             style = _style(f"NB_style_{group}_texture", (0, 0, 0), width, max(3.0, inner * MIN_STROKE_WIDTHS))
+            _distance_coded(style)
             marks = _lineset(fs, f"NB_lines_{group}_texture", coll, style)
             marks.select_silhouette = False
             marks.select_external_contour = False

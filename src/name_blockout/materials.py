@@ -15,6 +15,7 @@ the words of their names (GUESSES), else DEFAULT.
 
 from __future__ import annotations
 
+import re
 from dataclasses import asdict, dataclass
 
 
@@ -91,9 +92,19 @@ def mirrors(material: dict, setting: str | None, time_of_day: str | None) -> boo
     return material.get("name") == GLASS and not material.get("beta") and by_day and (setting or "outdoor") == "outdoor"
 
 
+#: Wood in a room, under its lamps: a light tone, and a screen tone deeper out of their light (finish.lamp_shade
+#: steps it). With the street's wood (0.3) the lamps' shade made the chairs' backs and the desks' sides 50 %, the
+#: blackboard's own tone (r16, four evaluators: "the chairs' backs, the legs, the desks' sides and the blackboard
+#: all one 50 % dot: no telling the materials apart"; "wood 20–30 %, the blackboard 50–60 %").
+WOOD = "木"
+WOOD_INDOOR = (0.1, 0.3)
+
+
 def seen(material: dict, setting: str | None, time_of_day: str | None) -> dict:
-    """A material's tones as they show in this light: glass by day by the side it is seen from; the rest as the
-    library has them."""
+    """A material's tones as they show in this light: glass by day by the side it is seen from; wood in a room
+    lighter (WOOD_INDOOR); the rest as the library has them."""
+    if material.get("name") == WOOD and not material.get("beta") and setting == "indoor":
+        return {**material, "tone": WOOD_INDOOR[0], "shadowTone": WOOD_INDOOR[1]}
     if material.get("name") != GLASS or material.get("beta") or time_of_day in NO_DAYLIGHT:
         return material
     tones = GLASS_BY_DAY.get(setting or "outdoor")
@@ -138,6 +149,7 @@ GUESSES = {
     "カーテン": "布",
     "冷蔵庫": "金属",
     "テレビ": "黒い塗装",
+    "黒板": "黒い塗装",
 }
 GROUND = "ground"
 #: A room's walls and ceiling (room.py).
@@ -178,6 +190,10 @@ PLACE_WORDS = {
     "tyre": "黒い塗装",
     "wheel": "黒い塗装",
     "rubber": "黒い塗装",
+    # (A blackboard is the classroom's ベタ: r9 "no black in the classroom: not even the blackboard".)
+    "blackboard": "黒い塗装",
+    "chalkboard": "黒い塗装",
+    "黒板": "黒い塗装",
     "leaf": "草",
     "leaves": "草",
     "foliage": "草",
@@ -213,9 +229,18 @@ PLACE_WORDS = {
     "solar": "ガラス",
     "water": "水",
     "fabric": "布",
+    "carpet": "布",
+    "cushion": "布",
+    "pillow": "布",
+    "dirt": "土",
+    "soil": "土",
     "cloth": "布",
     "sofa": "布",
     "curtain": "布",
+    # (The things the tool hangs on a room's walls: walldress.py.)
+    "paper": "白壁",
+    "cork": "木",
+    "黒い塗装": "黒い塗装",
     "葉": "草",
     "茂み": "草",
     "植栽": "草",
@@ -248,9 +273,28 @@ FINE_WORDS = ("solar", "louver", "louvre", "grating", "grille", "mesh", "ソー�
 CELL_WORDS = ("solar", "pv_panel", "photovoltaic", "ソーラー", "太陽光")
 
 
+#: Whole words (between _ . - and spaces) of a made pot: a potted plant's pot is no leaf, whatever "plant" its
+#: name also holds (potted_plant_04_pot).
+POT_WORDS = ("pot", "vase", "planter")
+
+
+#: Whole words (digits dropped) of a screen: one that is off (its name says so), or a television's or a monitor's,
+#: is black glass, ベタ (r14: a living room's screen "white in one panel, black in the next, black with a white
+#: square in the third", its material guessed a white wall).
+SCREEN_WORDS = ("screen", "monitor", "display", "tv", "television", "モニター", "テレビ", "画面")
+SCREEN_DARK_WORDS = ("off", "tv", "television", "monitor")
+#: …but not what it stands on or in (a TV stand, a monitor arm).
+SCREEN_FURNITURE = ("stand", "table", "cabinet", "rack", "shelf", "board", "arm", "unit", "台", "棚")
+
+
 def guess_part(*names: str) -> str:
     """A place's part's material from its names (the object's, its material's): the longest word found, else DEFAULT."""
     text = " ".join(n for n in names if n).lower()
+    if names and any(w in POT_WORDS for w in re.split(r"[_.\-\s]+", (names[0] or "").lower())):
+        return "コンクリート"
+    words = {re.sub(r"\d+", "", w) for w in re.split(r"[_.\-\s]+", (names[0] or "").lower())}
+    if words & set(SCREEN_WORDS) and words & set(SCREEN_DARK_WORDS) and not words & set(SCREEN_FURNITURE):
+        return "黒い塗装"
     found = [w for w in PLACE_WORDS if w in text]
     if found:
         return PLACE_WORDS[max(found, key=len)]

@@ -19,9 +19,12 @@ from .camera import DEFAULT_HEIGHT_M, CameraError, fit_camera, hint_differences
 from .far import panorama_width_needed
 from .imagesize import image_size
 from .instruction import frame_of, pixels
+from .locate import OUTSIDE, areas_of
 from .look import KEY_LABELS, PLACES, indoor_words, lighting, norths_for_key, setting_of
 from .materials import DEFAULT, LIBRARY, guess
+from .people import WIDE_SHARE, people_of
 from .plan import folder_of, instruction_dir, targets, vanishing_axes
+from .shapes import KINDS, NOT_KINDS, kind_of
 from .sizes import usual_size
 from .solve import DEFAULT_FIGURE_M, camera_height_from_figure, fit_box
 from .town import KIND_LABELS as TOWN_LABELS
@@ -55,6 +58,120 @@ def question(text: str, options: list[tuple[str, dict | None]], recommended: int
         "recommended": recommended,
         **({"why": why} if why else {}),
     }
+
+
+def _bigrams(text: str) -> set[str]:
+    t = "".join(ch for ch in text if not ch.isspace())
+    return {t[i : i + 2] for i in range(len(t) - 1)}
+
+
+def _shot_words(shot: dict) -> str:
+    intent = shot.get("intent") or {}
+    scene = intent.get("scene") or {}
+    scene_words = " ".join(str(v) for v in scene.values()) if isinstance(scene, dict) else str(scene)
+    return " ".join(
+        [str(intent.get(k) or "") for k in ("brief", "pageMemo")] + [scene_words] + [str(v) for v in intent.get("dialogue") or []]
+    )
+
+
+def guess_places(data: dict, shot: dict, places: list) -> list[str]:
+    """The place 素材 a shot most likely is in, best first: the one its words name (the page's memo, the scene, the
+    lines: 「局長」 for NEKTAR局長室), and the one the shot before it on the same page is in."""
+    words = _bigrams(_shot_words(shot))
+    before = None
+    for other in data.get("shots") or []:
+        if other is shot or other.get("id") == shot.get("id"):
+            break
+        if other.get("page") == shot.get("page") and (other.get("place") or {}).get("asset"):
+            before = other["place"]["asset"]
+
+    def score(a) -> float:
+        name = _bigrams(a.name)
+        return 3.0 * len(name & words) / max(1, len(name)) + (2.0 if a.name == before else 0.0)
+
+    ranked = sorted(places, key=lambda a: -score(a))
+    return [a.name for a in ranked]
+
+
+def guess_area(shot: dict, areas: list[dict]) -> int:
+    """The option to recommend for where a shot's camera stands: the area its words name, else おまかせ (the last)."""
+    words = _shot_words(shot)
+    for i, a in enumerate(areas):
+        if a["name"] and a["name"] in words:
+            return i
+    return len(areas) + 1
+
+
+#: The things a shot's words can name that the rough then shows as a thing of its own (a prop, not the setting: 家 in
+#: 叔母の家 is the place). r5: a van named in the lines (「早く乗ってください」) and in the work's brief stood in no
+#: picture, and the check of the eye level and vanishing points said OK.
+PROP_KINDS = ("van", "car", "truck", "bus", "sofa", "chair", "table", "bed", "shelf", "cabinet", "tv", "bench", "counter", "stairs")
+VEHICLE_KINDS = ("van", "truck", "bus", "car")
+#: Words that put someone in or at a vehicle without naming it: the work's own vehicle (its brief), else a car.
+IN_VEHICLE_WORDS = ("車中", "車内", "運転席", "助手席", "後部座席")
+RIDE_WORDS = ("乗っ", "乗る", "乗り", "乗れ", "乗せ", "車中", "車内", "運転", "発車", "出発", "発進")
+#: Words that bring someone in from elsewhere over a screen (a call, a broadcast): the place's screen (tv), when its
+#: words name no other (r11: the director talking from a screen on the living room's wall, out of two panels: the
+#: scene's 「局長の連絡」 named no screen).
+CALL_WORDS = ("連絡", "通信", "通話", "中継", "テレビ電話", "ビデオ通話", "映っ", "映る", "映し")
+
+
+def _kinds_in(text: str) -> dict[str, str]:
+    for word in NOT_KINDS:
+        text = text.replace(word, " ")
+    found: dict[str, str] = {}
+    for kind in PROP_KINDS:
+        words = [w for w in KINDS[kind] if w in text]
+        if words:
+            found[kind] = max(words, key=len)
+    # 車 inside バン's own words (救急車) is the van, not a second car.
+    if "car" in found and any(k in found for k in VEHICLE_KINDS if k != "car") and found["car"] == "車":
+        del found["car"]
+    return found
+
+
+def own_words(shot: dict) -> str:
+    """A shot's own words (its brief, its lines), not its page's memo or its scene shared with other panels."""
+    intent = shot.get("intent") or {}
+    return " ".join([str(intent.get("brief") or "")] + [str(v) for v in intent.get("dialogue") or []])
+
+
+def named_things(data: dict, shot: dict) -> list[tuple[str, str]]:
+    """The props a shot's words name (kind, word) that its objects do not hold: its lines, its scene, its page's memo;
+    a ride (乗って, 車中) the work's vehicle (the first its brief names)."""
+    words = _shot_words(shot)
+    found = _kinds_in(words)
+    generic = found.get("car") == "車" and not any(k in found for k in VEHICLE_KINDS if k != "car")
+    if generic or (not any(k in found for k in VEHICLE_KINDS) and any(w in words for w in RIDE_WORDS)):
+        # 車 alone, or a ride: the work's own vehicle when its brief names one (逃亡用バン).
+        brief = _kinds_in(str((data.get("work") or {}).get("worldBrief") or ""))
+        kind = next((k for k in VEHICLE_KINDS if k in brief), "car")
+        found.pop("car", None)
+        found[kind] = brief.get(kind, KINDS[kind][0])
+    if "tv" not in found and any(w in words for w in CALL_WORDS):
+        found["tv"] = "画面"
+    held = {kind_of(o) for o in shot.get("objects") or []} | set(shot.get("unseen") or [])
+    return [(k, w) for k, w in found.items() if k not in held]
+
+
+def thing_box(shot: dict, frame) -> list[float] | None:
+    """Where the rough draws a thing (mm on the paper): its largest group that is not a person nor the whole picture;
+    None when there is none (the author marks it in the name)."""
+    groups = [g for g in (shot.get("rough") or {}).get("groupsMm") or [] if len(g) == 4]
+    if not groups:
+        return None
+    people = [p.box for p in people_of(shot, frame)]
+
+    def a_person(g) -> bool:
+        a, b = frame.px((g[0], g[1])), frame.px((g[2], g[3]))
+        return any(box_iou((a[0], a[1], b[0], b[1]), q) > 0.5 for q in people)
+
+    def area(g) -> float:
+        return (g[2] - g[0]) * (g[3] - g[1])
+
+    # (Not a group as wide as the rough's whole picture: people, stairs and a van all in one.)
+    things = [g for g in groups if not a_person(g) and (g[2] - g[0]) <= WIDE_SHARE * (frame.box[2] - frame.box[0])]
+    return [round(float(v), 2) for v in max(things, key=area)] if things else None
 
 
 def check_shot(data: dict, shot: dict, base: Path | None = None) -> list[dict]:
@@ -266,15 +383,16 @@ def check_shot(data: dict, shot: dict, base: Path | None = None) -> list[dict]:
                 out.append(
                     finding(
                         "figure.height",
-                        "warn",
+                        "info",
                         shot,
                         f"figures/{fig['id']}",
-                        f"人物「{fig.get('name', fig['id'])}」（{height}m）の大きさからはカメラの高さ {h:.2f}m ですが、{given_h}m と指示されています（人物の頭の位置かカメラの高さが合わない）",
+                        f"人物「{fig.get('name', fig['id'])}」（{height}m）の大きさからはカメラの高さ {h:.2f}m ですが、{given_h}m と指示されています"
+                        "（漫画の表現で人物の大きさを変えているなら、このままでかまいません）",
                         question(
                             f"「{fig.get('name', fig['id'])}」とカメラの高さ、どちらに合わせますか？",
                             [
+                                (f"カメラは {given_h}m のまま（人物は表現の大きさ）", None),
                                 (f"カメラを {h:.2f}m に", {"camera.heightM": round(h, 2)}),
-                                (f"カメラは {given_h}m のまま（人物の大きさは描き直す）", None),
                             ],
                             0,
                         ),
@@ -329,6 +447,39 @@ def check_shot(data: dict, shot: dict, base: Path | None = None) -> list[dict]:
                     )
                 )
 
+    # --- things the words name -----------------------------------------------------------------
+    for kind, word in named_things(data, shot):
+        # Named in its own lines (乗って for a vehicle too), or the shot has no words of its own to say otherwise:
+        # most likely in the picture; only in the page's memo or the scene (shared with the other panels) while its
+        # own lines talk of something else: most likely not.
+        own = own_words(shot)
+        mine = not own.strip() or word in own or (kind in VEHICLE_KINDS and any(w in own for w in RIDE_WORDS))
+        box = thing_box(shot, frame)
+        if box:
+            x0, y0, x1, y1 = box
+            put = (
+                "写る（ラフのいちばん大きな物のまとまりに置く）",
+                {f"objects/+{kind}": {"label": word, "shapeMm": [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]}},
+            )
+        else:
+            # The rough is one group (or only people): where the thing is, only the author can say.
+            put = (f"写る（ネームで「{word}」を囲って名前を付ける）", None)
+        out.append(
+            finding(
+                "object.named",
+                "info",
+                shot,
+                f"objects/+{kind}",
+                f"言葉に「{word}」がありますが、物の指定にありません（場所の素材になければ絵に出ません）",
+                question(
+                    f"「{word}」はこのコマに写る？",
+                    [put, ("写らない・場所の素材にある", {f"objects/+{kind}": False})],
+                    0 if mine else 1,
+                    "ネームで物を囲って名前を付けると、置き場所がいちばん確かです",
+                ),
+            )
+        )
+
     # --- the place --------------------------------------------------------------------------
     place = shot.get("place") or {}
     if place.get("asset"):
@@ -338,28 +489,47 @@ def check_shot(data: dict, shot: dict, base: Path | None = None) -> list[dict]:
         if assets_dir and not found:
             out.append(finding("place.asset", "error", shot, "place.asset", f"場所「{place['asset']}」が素材.json にありません"))
         elif not cam_cfg.get("positionM"):
+            areas = areas_of(found) if found else []
+            spot = cam_cfg.get("spot")
+            where = f"「{spot}」の中で" if spot else "場所の中から"
             out.append(
                 finding(
                     "place.position",
                     "info",
                     shot,
-                    "camera.positionM",
-                    f"場所「{place['asset']}」の中のカメラの位置が決まっていません。Blockout は箱だけで組みます（開発では AI が場所の中に置きます）",
+                    "camera.spot",
+                    f"場所「{place['asset']}」の中のカメラの位置は、道具が{where}選びます（床・壁・見える物から。俯瞰図で確かめて、違えば直す）",
+                    question(
+                        "このコマはどこから見る？",
+                        [(a["name"], {"camera.spot": a["name"]}) for a in areas]
+                        + [(f"{OUTSIDE}（{'・'.join(a['name'] for a in areas)}の外）", {"camera.spot": OUTSIDE})]
+                        + [("おまかせ（道具が選ぶ）", None)],
+                        guess_area(shot, areas),
+                        "道具は場所の中を床・壁・見える物から探します。どの部屋か（中か外か）だけ決めると、ネームに近くなります",
+                    )
+                    if areas and not spot
+                    else None,
                 )
             )
     elif not (intent.get("brief") or "").strip():
-        places = [a.name for a in assets if a.kind == "place"]
+        ranked = guess_places(data, shot, [a for a in assets if a.kind == "place"])
+        # In a car (車中) with no place of a car: not the house the page was in (r7: the page's last panel, in the
+        # van, drawn in 叔母の家's garden).
+        aboard = any(w in _shot_words(shot) for w in IN_VEHICLE_WORDS) and not any("車" in n for n in ranked)
         out.append(
             finding(
                 "place.none",
                 "info",
                 shot,
                 "place",
-                "場所が決まっていません（素材も言葉もない）",
+                "場所が決まっていません（素材も言葉もない）" + ("。言葉は車の中で、車の中の場所の素材はありません" if aboard else ""),
                 question(
-                    "このコマの場所は？", [(name, {"place.asset": name}) for name in places[:3]] + [("新しい場所（言葉で書く）", None)], 0
+                    "このコマの場所は？",
+                    [(name, {"place.asset": name}) for name in ranked] + [("新しい場所（言葉で書く）", None)],
+                    len(ranked) if aboard else 0,
+                    "車の中の絵は、家などの場所の素材からは作れません" if aboard else "",
                 )
-                if places
+                if ranked
                 else None,
             )
         )

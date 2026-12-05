@@ -8,6 +8,7 @@ for things, posts, and simple figures. Nothing is decided here.
 
 from __future__ import annotations
 
+import json
 import math
 import random
 from pathlib import Path
@@ -19,7 +20,18 @@ from mathutils import Matrix, Vector
 from ..far import BANDS, TONE_LIFT
 from ..groundmarks import KIND_CODES
 from ..lines import W_MIN_MM
-from ..materials import CELL_WORDS, DEFAULT, FINE_WORDS, FOLIAGE, GROUND_AS, NATURAL_WORDS, guess_part, natural_parts
+from ..materials import (
+    CELL_WORDS,
+    DEFAULT,
+    FINE_WORDS,
+    FOLIAGE,
+    GROUND_AS,
+    NATURAL_MATERIALS,
+    NATURAL_WORDS,
+    guess_part,
+    natural_parts,
+)
+from ..plants import FAR_M as PLANT_FAR_M
 from ..town import FOOTING_M as TOWN_FOOTING_M
 from ..town import HEDGE_THICK_M, WALL_THICK_M, beyond, rect, street_lines
 from ..town import STOREY_M as TOWN_STOREY_M
@@ -453,6 +465,46 @@ TOWN_DETAIL_M = 60.0
 #: A lower roof (下屋) rises this much for each metre it runs up to the upper storey's wall, to this at most.
 TOWN_LOWER_PITCH = 0.4
 TOWN_LOWER_RISE_M = 0.9
+
+
+#: The ground beyond a place reaches this far each way (m), this far under its lowest point.
+FAR_GROUND_M = 20000.0
+FAR_GROUND_UNDER_M = 0.05
+
+
+def add_far_ground(low: float):
+    """A level ground at height `low` beyond all that is built (the place, its town: their bounds from above), out to
+    FAR_GROUND_M, in the far band (its light tone, no lines): where the grounds end, the land goes on to the horizon.
+    (Laid only beyond them, a ring: under them it toned the place's white grounds and hid the town's streets.)"""
+    far = bpy.data.collections.get(PREFIX + "band_far")
+    shown = set(far.all_objects) if far is not None else set()
+    pts = [
+        o.matrix_world @ Vector(c)
+        for o in bpy.context.scene.objects
+        if o.type == "MESH" and o not in shown and not o.get("nb_far_ground")
+        for c in o.bound_box
+    ]
+    if not pts:
+        return None
+    x0, x1 = min(p.x for p in pts), max(p.x for p in pts)
+    y0, y1 = min(p.y for p in pts), max(p.y for p in pts)
+    r = FAR_GROUND_M
+    bm = bmesh.new()
+    inner = [bm.verts.new((x, y, low)) for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1))]
+    outer = [bm.verts.new((x, y, low)) for x, y in ((-r, -r), (r, -r), (r, r), (-r, r))]
+    for i in range(4):
+        j = (i + 1) % 4
+        bm.faces.new((outer[i], outer[j], inner[j], inner[i]))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    for f in bm.faces:
+        if f.normal.z < 0:
+            f.normal_flip()
+    material = tone_material("far_ground", lift=TONE_LIFT["far"])
+    obj = _mesh_object(PREFIX + "far_ground", bm, band_collection("far"), material)
+    # (It takes no part in the light's checks and casts nothing: a backdrop.)
+    obj.visible_shadow = False
+    obj["nb_far_ground"] = True
+    return obj
 
 
 def standing_points(objects, most: int = 3000) -> list[tuple[float, float]]:
@@ -1098,10 +1150,16 @@ def add_surroundings(made: dict, points, camera_at, grounds=(), level: float = 0
     return out, kept
 
 
-def _append(path: Path, wanted: str):
-    """A .blend's collection `wanted` (else all its objects), appended: the objects, cameras and lights left out."""
+def _append(path: Path, wanted: str, objects=()):
+    """A .blend's collection `wanted` (else its object `wanted` and what hangs from it, else all its objects; or, in
+    a file of many models, the `objects` named), or a glTF/FBX/OBJ file's objects, appended: the cameras and lights
+    left out."""
+    if path.suffix.lower() != ".blend":
+        return _imported(path)
     with bpy.data.libraries.load(str(path), link=False) as (src, dst):
-        if wanted in src.collections:
+        if objects:
+            dst.objects = [n for n in src.objects if n in objects]
+        elif wanted in src.collections:
             dst.collections = [wanted]
         else:
             dst.objects = list(src.objects)
@@ -1109,8 +1167,39 @@ def _append(path: Path, wanted: str):
     for c in getattr(dst, "collections", []) or []:
         if c is not None:
             objects += list(c.all_objects)
-    objects += [o for o in getattr(dst, "objects", []) or [] if o is not None]
+    loaded = [o for o in getattr(dst, "objects", []) or [] if o is not None]
+    chosen = next((o for o in loaded if o.name == wanted), None)
+    if chosen is not None:
+        loaded = [chosen, *chosen.children_recursive]
+    objects += loaded
     return [o for o in dict.fromkeys(objects) if o.type not in ("CAMERA", "LIGHT")]
+
+
+#: The files a thing's 素材 may be besides a .blend, and how each is read.
+IMPORTERS = {
+    ".glb": lambda p: bpy.ops.import_scene.gltf(filepath=p),
+    ".gltf": lambda p: bpy.ops.import_scene.gltf(filepath=p),
+    ".fbx": lambda p: bpy.ops.import_scene.fbx(filepath=p),
+    ".obj": lambda p: bpy.ops.wm.obj_import(filepath=p),
+}
+
+
+def _imported(path: Path):
+    """A glTF/FBX/OBJ file's objects, read in and taken out of the collections the importer put them in."""
+    read = IMPORTERS.get(path.suffix.lower())
+    if read is None:
+        return []
+    before = set(bpy.data.objects)
+    read(str(path))
+    objects = [o for o in bpy.data.objects if o not in before]
+    for o in objects:
+        for c in list(o.users_collection):
+            c.objects.unlink(o)
+    keep = [o for o in objects if o.type not in ("CAMERA", "LIGHT")]
+    for o in objects:
+        if o not in keep:
+            bpy.data.objects.remove(o)
+    return keep
 
 
 def add_thing(obj: dict, camera_at, coll):
@@ -1118,10 +1207,16 @@ def add_thing(obj: dict, camera_at, coll):
     the 素材's −Y, toward the camera), scaled alike on all sides to fit in the box, standing on the box's bottom.
     Returns its mesh parts (each named as in the 素材)."""
     asset = obj["asset"]
-    parts = _append(Path(asset["file"]), asset.get("collection") or asset["name"])
+    p = obj["placed"]
+    far = math.dist(camera_at[:2], p["centreM"][:2]) > PLANT_FAR_M if camera_at is not None else False
+    parts = _append(Path(asset["file"]), asset.get("collection") or asset["name"], asset.get("objectsFar" if far else "objects") or ())
     meshes = [o for o in parts if o.type == "MESH"]
     if not meshes:
         return []
+    # A plant's leaves cut out of their cards (a solid sheet in every pass otherwise).
+    from .cards import cut_all
+
+    cut_all(meshes)
     for o in parts:
         coll.objects.link(o)
     bpy.context.view_layer.update()
@@ -1130,11 +1225,13 @@ def add_thing(obj: dict, camera_at, coll):
     for o in meshes:
         ev = o.evaluated_get(depsgraph)
         points += [ev.matrix_world @ Vector(c) for c in ev.bound_box]
+    # (A kit's model turned first to stand as the tool's shapes do: a car's length along X.)
+    own_turn = Matrix.Rotation(math.radians(float(asset.get("turnDeg") or 0.0)), 4, "Z")
+    points = [own_turn @ q for q in points]
     lo = Vector((min(p.x for p in points), min(p.y for p in points), min(p.z for p in points)))
     hi = Vector((max(p.x for p in points), max(p.y for p in points), max(p.z for p in points)))
     size = hi - lo
     base = Vector(((lo.x + hi.x) / 2, (lo.y + hi.y) / 2, lo.z))
-    p = obj["placed"]
     w, d, h = p["sizeM"]
     turn = 0.0 if p["along"] == "X" else math.pi / 2
     centre = Vector(p["centreM"])
@@ -1142,17 +1239,35 @@ def add_thing(obj: dict, camera_at, coll):
     to_camera = Vector((camera_at[0] - centre.x, camera_at[1] - centre.y, 0.0))
     if front.dot(to_camera) < 0:
         turn += math.pi
+    if obj.get("turnDeg") is not None:
+        # Turned on the top view (a van parked along a drive at 38°): as given, whichever way the camera is.
+        turn = math.radians(obj["turnDeg"])
     k = min(w / max(size.x, 1e-6), d / max(size.y, 1e-6), h / max(size.z, 1e-6))
     holder = bpy.data.objects.new(PREFIX + "thing_" + obj["id"], None)
     coll.objects.link(holder)
-    holder.matrix_world = Matrix.Translation(centre) @ Matrix.Rotation(turn, 4, "Z") @ Matrix.Scale(k, 4) @ Matrix.Translation(-base)
+    holder.matrix_world = (
+        Matrix.Translation(centre) @ Matrix.Rotation(turn, 4, "Z") @ Matrix.Scale(k, 4) @ Matrix.Translation(-base) @ own_turn
+    )
     for o in parts:
         if o.parent is None:
+            # (Where it stood in its file is kept under the holder: a kit's model is often moved off its origin.)
             o.parent = holder
             o.matrix_parent_inverse = Matrix.Identity(4)
     for o in meshes:
         o["nb_label"] = obj["label"]
         o["nb_part"] = o.name
+        # Each material slot as the library material its names say (金属, ガラス, 葉…; none said: the thing's own).
+        names = [m.name if m else "" for m in o.data.materials]
+        cut = set(o.get("nb_cut_slots") or [])
+        o["nb_thing_materials"] = [("草" if i in cut else guess_part(o.name, n)) for i, n in enumerate(names)] or [guess_part(o.name)]
+        if cut:
+            # (Its leaves: lit in clumps, no lines inside them.)
+            leafy = [i in cut for i in [poly.material_index for poly in o.data.polygons]]
+            mark_leaves(o, leafy, dapple=False)
+            mark_foliage(o, leafy)
+        if any(g in FOLIAGE for g in o["nb_thing_materials"]):
+            o["nb_natural"] = True
+            o["nb_natural_slots"] = natural_parts(names or [o.name])
     return meshes
 
 
@@ -1210,6 +1325,8 @@ def add_shape(obj: dict, camera_at, coll, material):
     front = Matrix.Rotation(turn, 3, "Z") @ Vector((0, -1, 0))
     if front.dot(Vector((camera_at[0] - centre.x, camera_at[1] - centre.y, 0.0))) < 0:
         turn += math.pi
+    if obj.get("turnDeg") is not None:
+        turn = math.radians(obj["turnDeg"])
     holder = bpy.data.objects.new(PREFIX + "thing_" + obj["id"], None)
     coll.objects.link(holder)
     holder.matrix_world = Matrix.Translation(centre) @ Matrix.Rotation(turn, 4, "Z")
@@ -1223,13 +1340,16 @@ def add_shape(obj: dict, camera_at, coll, material):
         if part.get("material"):
             piece["nb_material"] = part["material"]
             if part["material"] in FOLIAGE and part.get("shape") == "sphere":
+                leafy_clumps(piece, int(part.get("seed", i)))
                 mark_foliage(piece)
                 mark_leaves(piece, dapple=p["sizeM"][2] >= DAPPLE_FROM_M)
         out.append(piece)
     if any(piece.get("nb_foliage") for piece in out):
-        # A tree, a bush: the whole thing (its trunk and boughs too) is a natural thing, told by its shade.
+        # A tree, a bush: the whole thing (its trunk and boughs too) is a natural thing, told by its shade; a
+        # made part of it (a potted plant's pot) keeps its lines.
         for piece in out:
-            piece["nb_natural"] = True
+            if piece.get("nb_material", "草") in NATURAL_MATERIALS:
+                piece["nb_natural"] = True
     return out
 
 
@@ -1371,6 +1491,145 @@ def mark_cells(obj, slots) -> None:
         )
 
 
+#: A cluster of leaves gets clumps of leaves scattered over it (Blender's own Essentials node group "Scatter on
+#: Surface", CC0, shipped with Blender 5.0 and later: no add-on): each clump CLUMP_SHARE of its plant's least width
+#: across (each plant: a piece of the mesh standing apart, the median of them), from CLUMP_RANDOM smaller to as much
+#: bigger, as many as cover its leaves CLUMP_COVER times over (CLUMPS_MOST at the most). (r5's critics: "a potted
+#: plant outlined as a polygon of 10–12 straight edges", "a tree a lumpy ball, like a rock"; r6: a place's plants all
+#: one mesh got a handful of clumps as big as a plant's half.) Without the node group (an older Blender) the
+#: clusters stay lumpy balls.
+CLUMP_SHARE = 0.3
+CLUMP_RANDOM = 0.5
+CLUMP_COVER = 1.5
+CLUMPS_MOST = 6000
+ESSENTIALS = "assets/nodes/geometry_nodes_essentials.blend"
+SCATTER = "Scatter on Surface"
+
+
+def _essential(name: str):
+    """A node group of Blender's own Essentials (CC0), loaded once; None when this Blender has none."""
+    if name in bpy.data.node_groups:
+        return bpy.data.node_groups[name]
+    path = Path(bpy.utils.system_resource("DATAFILES")) / ESSENTIALS
+    if not path.exists():
+        return None
+    with bpy.data.libraries.load(str(path)) as (src, dst):
+        if name not in src.node_groups:
+            return None
+        dst.node_groups = [name]
+    return bpy.data.node_groups.get(name)
+
+
+def _plant_width(mesh, chosen) -> float | None:
+    """The median least width (m) of the pieces of a mesh the chosen faces make, each standing apart (a place's plants
+    in one mesh: each its own)."""
+    parent = {}
+
+    def root(v):
+        while parent.setdefault(v, v) != v:
+            parent[v] = parent[parent[v]]
+            v = parent[v]
+        return v
+
+    for p in chosen:
+        vs = list(p.vertices)
+        for v in vs[1:]:
+            a, b = root(vs[0]), root(v)
+            if a != b:
+                parent[a] = b
+    pieces: dict = {}
+    for v in parent:
+        co = mesh.vertices[v].co
+        lo_hi = pieces.setdefault(root(v), [list(co), list(co)])
+        for i in range(3):
+            lo_hi[0][i] = min(lo_hi[0][i], co[i])
+            lo_hi[1][i] = max(lo_hi[1][i], co[i])
+    widths = sorted(min(b - a for a, b in zip(lo, hi)) for lo, hi in pieces.values())
+    widths = [w for w in widths if w > 1e-3]
+    return widths[len(widths) // 2] if widths else None
+
+
+def _clump(seed: int):
+    """One clump of leaves (a lumpy ball 1 m across, seeded), the thing scattered over a cluster."""
+    name = f"{PREFIX}clump.{seed % 8}"
+    if name in bpy.data.objects:
+        return bpy.data.objects[name]
+    bm = bmesh.new()
+    bmesh.ops.create_icosphere(bm, subdivisions=1, radius=0.5)
+    rng = random.Random(seed % 8)
+    for v in bm.verts:
+        v.co *= 1.0 + rng.uniform(-0.2, 0.2)
+    mesh = bpy.data.meshes.new(name)
+    bm.to_mesh(mesh)
+    bm.free()
+    return bpy.data.objects.new(name, mesh)  # not linked: only its shape is used
+
+
+def leafy_clumps(obj, seed: int, faces: list[bool] | None = None, slot: int = 0) -> bool:
+    """Clumps of leaves over a cluster of leaves (its mesh replaced by the cluster and its clumps, all one): its outline
+    a crown's broken edge of rounded clumps, not a ball's. `faces`: only over these (a plant in its pot), the clumps
+    in material slot `slot`. False when Blender has no Scatter on Surface."""
+    group = _essential(SCATTER)
+    if group is None:
+        return False
+    ids = {it.name: it.identifier for it in group.interface.items_tree if it.item_type == "SOCKET" and it.in_out == "INPUT"}
+    mesh = obj.data
+    lo = [min(v.co[i] for v in mesh.vertices) for i in range(3)]
+    hi = [max(v.co[i] for v in mesh.vertices) for i in range(3)]
+    if faces is not None:
+        hits = [v for f, v in zip(faces, mesh.polygons) if f]
+        if not hits:
+            return False
+        idx = {i for p in hits for i in p.vertices}
+        lo = [min(mesh.vertices[j].co[i] for j in idx) for i in range(3)]
+        hi = [max(mesh.vertices[j].co[i] for j in idx) for i in range(3)]
+    chosen_faces = [p for p, keep in zip(mesh.polygons, faces or [True] * len(mesh.polygons)) if keep]
+    least = _plant_width(mesh, chosen_faces) or max(1e-3, min(h - low for h, low in zip(hi, lo)))
+    area = sum(f.area for f in chosen_faces)
+    clump = least * CLUMP_SHARE
+    before = len(mesh.polygons)
+    slots = [poly.material_index for poly in mesh.polygons]
+    mod = obj.modifiers.new("leaves", "NODES")
+    mod.node_group = group
+    inputs = mod.properties.inputs
+    if faces is not None:
+        chosen = mesh.attributes.get("nb_leafy") or mesh.attributes.new("nb_leafy", "BOOLEAN", "FACE")
+        chosen.data.foreach_set("value", [bool(f) for f in faces])
+        selection = getattr(inputs, ids["Selection"])
+        selection.type = "ATTRIBUTE"
+        selection.attribute_name = "nb_leafy"
+    for key, value in (
+        ("Density Method", "Amount"),
+        ("Amount", int(min(CLUMPS_MOST, max(6, round(CLUMP_COVER * area / (0.785 * clump * clump)))))),
+        ("Seed", int(seed) % 100000),
+        ("Object", _clump(seed)),
+        ("Scale", (clump,) * 3),
+        ("Randomize", True),
+        ("Randomize Scale", CLUMP_RANDOM),
+        ("Randomize Rotation", (math.pi, math.pi, math.pi)),
+        ("Randomize Seed", int(seed) % 100000),
+        ("Keep Surface", True),
+        ("Realize Instances", True),
+    ):
+        getattr(inputs, ids[key]).value = value
+    evaluated = obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
+    baked = bpy.data.meshes.new_from_object(evaluated)
+    obj.modifiers.remove(mod)
+    baked.materials.clear()
+    for m in mesh.materials:
+        baked.materials.append(m)
+    # The cluster's own faces first, as they were (their slots: a join of meshes keeps them only where all have
+    # them); the clumps after them, in the leaves' slot.
+    baked.polygons.foreach_set("material_index", slots + [slot] * (len(baked.polygons) - before))
+    if "nb_leafy" in baked.attributes:
+        baked.attributes.remove(baked.attributes["nb_leafy"])
+    obj.data = baked
+    if mesh.users == 0:  # (a mesh other things share stays theirs)
+        bpy.data.meshes.remove(mesh)
+    obj["nb_clumps"] = True
+    return True
+
+
 def mark_foliage(obj, faces=None) -> None:
     """The faces of a crown or a bush marked (all, or those `faces` says): they give no lines inside, only their
     outline (render.py)."""
@@ -1403,9 +1662,22 @@ def mark_leaves(obj, faces=None, dapple: bool = True) -> None:
 DARK_PAINT = 0.25
 
 
-def _brightness(mat) -> float:
+#: A slot painted darker than this (its colour's luminance, linear 0–1) by its modeller is toned by that paint; lighter
+#: ones are white walls. (Linear: a modeller's "dark grey" 0.32 is 0.6 on the screen, a light 30 % tone; a board
+#: is a dark one.)
+PAINTED_UNDER = 0.8
+
+
+def painted_tone(brightness: float) -> float:
+    """The density (0 white … 1 black) of a slot whose material no word tells, from its modeller's grey: -1 when it
+    is light enough to be a white wall."""
+    return round(1.0 - brightness, 2) if brightness < PAINTED_UNDER else -1.0
+
+
+def _brightness(mat, linear: bool = False) -> float:
     """How bright a material's colour shows: the darker of its Principled BSDF's Base Color and its viewport colour
-    (a .blend drawn with an emission shader keeps its real colour only in the viewport's)."""
+    (a .blend drawn with an emission shader keeps its real colour only in the viewport's); `linear`: as light, not
+    as the screen shows it."""
     colours = [mat.diffuse_color]
     if mat.use_nodes and mat.node_tree:
         for node in mat.node_tree.nodes:
@@ -1413,8 +1685,8 @@ def _brightness(mat) -> float:
                 colours.append(node.inputs["Base Color"].default_value)
     shown = []
     for c in colours:
-        linear = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
-        shown.append(12.92 * linear if linear <= 0.0031308 else 1.055 * linear ** (1 / 2.4) - 0.055)
+        lum = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+        shown.append(lum if linear else 12.92 * lum if lum <= 0.0031308 else 1.055 * lum ** (1 / 2.4) - 0.055)
     return min(shown)
 
 
@@ -1450,11 +1722,54 @@ def _flat_and_large(obj, lowest: float) -> bool:
         return False
     turn = mw.to_3x3().inverted_safe().transposed()
     scale = abs(mw.to_scale().x * mw.to_scale().y)
-    up = sum(p.area * scale for p in obj.data.polygons if (turn @ p.normal).normalized().z > 0.9)
-    return up >= FLAT_AREA and up >= FLAT_SHARE * footprint
+    ups = [p for p in obj.data.polygons if (turn @ p.normal).normalized().z > 0.9]
+    up = sum(p.area * scale for p in ups)
+    if not (up >= FLAT_AREA and up >= FLAT_SHARE * footprint):
+        return False
+    # One surface, not many small tops apart (a classroom's desks are a mesh of 36 tops, not a ground).
+    boxes = []
+    for p in ups:
+        corners = [mw @ obj.data.vertices[i].co for i in p.vertices]
+        boxes.append((min(c.x for c in corners), min(c.y for c in corners), max(c.x for c in corners), max(c.y for c in corners)))
+    return largest_patch(boxes, (min(xs), min(ys), max(xs), max(ys))) >= FLAT_AREA
 
 
-def add_place(place: dict):
+#: The grid (m, at least) the faces looking up are laid on to find the largest piece of surface they make.
+PATCH_CELL_M = 0.25
+PATCH_MOST_CELLS = 40000
+
+
+def largest_patch(boxes, bounds) -> float:
+    """The area (m²) of the largest piece of surface that faces' boxes from above (x0, y0, x1, y1) make together
+    (touching cells of a grid over `bounds` joined)."""
+    x0, y0, x1, y1 = bounds
+    cell = max(PATCH_CELL_M, math.sqrt(max(x1 - x0, 1e-6) * max(y1 - y0, 1e-6) / PATCH_MOST_CELLS))
+    nx, ny = max(1, math.ceil((x1 - x0) / cell)), max(1, math.ceil((y1 - y0) / cell))
+    filled = set()
+    for a, b, c, d in boxes:
+        i0, i1 = int((a - x0) / cell + 0.25), int(math.ceil((c - x0) / cell - 0.25))
+        j0, j1 = int((b - y0) / cell + 0.25), int(math.ceil((d - y0) / cell - 0.25))
+        for i in range(max(0, i0), min(nx, max(i1, i0 + 1))):
+            for j in range(max(0, j0), min(ny, max(j1, j0 + 1))):
+                filled.add((i, j))
+    best, seen = 0, set()
+    for start in filled:
+        if start in seen:
+            continue
+        seen.add(start)
+        stack, n = [start], 0
+        while stack:
+            i, j = stack.pop()
+            n += 1
+            for q in ((i + 1, j), (i - 1, j), (i, j + 1), (i, j - 1)):
+                if q in filled and q not in seen:
+                    seen.add(q)
+                    stack.append(q)
+        best = max(best, n)
+    return best * cell * cell
+
+
+def add_place(place: dict, detail: bool = False, indoor: bool = False):
     """The place's collection from its .blend (appended, so the scene is whole on its own), without its cameras, its
     lights (the development lights the scene) and the mannequins left in it; what the author moves is moved, what
     the author hides is left out. Each mesh's materials get a library material by their names (materials.py)."""
@@ -1493,18 +1808,52 @@ def add_place(place: dict):
                 shown.hide_render = False
     # What the .blend leaves out of its renders (a van switched off for some takes) is not part of the place, unless
     # the author shows it (moves[].show): else it would cast shadows in the check that the picture does not show.
+    # (Kept aside, out of the scene: a glass wall the file hides is still a wall no one walks through, for the
+    # checks of where the rough's people stand: blender/locate.py hidden_tree.)
+    coll["nb_hidden"] = [o.name for o in coll.all_objects if o.hide_render and o.type == "MESH"]
     for o in list(coll.all_objects):
         if o.hide_render:
             for c in list(o.users_collection):
                 c.objects.unlink(o)
+    if place.get("plants") and detail:
+        # (In a development.) The place's balls of leaves and its trees' trunks: the kit's plants in their stead (blender/plants.py).
+        from .plants import replace_plants
+
+        cam = bpy.context.scene.camera
+        done = replace_plants(coll, place["plants"], tuple(cam.matrix_world.translation) if cam else None)
+        coll["nb_kit_plants"] = json.dumps(done, ensure_ascii=False)
+    if (place.get("furnish") or place.get("furnishAuto")) and detail:
+        # (In a development.) Its boxes of furniture: the kit's models where its note says, or (no word on them)
+        # where the tool tells them by their size (blender/furnish.py).
+        from .furnish import auto_entries, furnish
+
+        entries = place.get("furnish") or auto_entries(coll, place["furnishAuto"])
+        coll["nb_furnish"] = json.dumps(furnish(coll, entries), ensure_ascii=False)
+    if place.get("props") and detail:
+        # (In a development.) Its desks' tops: the kit's small things of use on them (blender/props.py).
+        from .props import dress_desks
+
+        cam = bpy.context.scene.camera
+        done = dress_desks(coll, place["props"], tuple(cam.matrix_world.translation) if cam else None, (place.get("name") or "",))
+        coll["nb_kit_props"] = json.dumps(done, ensure_ascii=False)
+    if detail and indoor:
+        # (In a development, seen from inside.) Its room walls: a notice board, pictures, a clock, the skirting
+        # (blender/walldress.py; r14: "nothing at a person's reach on the walls").
+        from .walldress import dress_walls
+
+        cam = bpy.context.scene.camera
+        dress_walls(coll, tuple(cam.matrix_world.translation) if cam else None, (place.get("name") or "",))
     meshes = [o for o in coll.all_objects if o.type == "MESH"]
     lowest = min((min((o.matrix_world @ Vector(c)).z for c in o.bound_box) for o in meshes), default=0.0)
     for o in meshes:
+        if o.get("nb_kit_plant"):
+            continue
         slots = [s.material for s in o.material_slots] or [None]
         # The object's own name and its material's first, then its collections' (H_plants, 植栽…) as a fallback; a
         # paint the modeller made very dark is ベタ whatever its name (a black van's body).
         groups = [c.name for c in o.users_collection]
         guessed = []
+        painted = []
         for mat in slots:
             n = mat.name if mat else ""
             g = guess_part(o.name, n)
@@ -1513,6 +1862,9 @@ def add_place(place: dict):
             if mat is not None and g not in ("ガラス",) and _brightness(mat) < DARK_PAINT:
                 g = "黒い塗装"
             guessed.append(g)
+            # A slot no word tells the material of keeps the modeller's grey as its tone (r4: "the blackboard, the
+            # lockers and the desks' sides all one 30 % tone": a classroom's board painted 0.32 came out a wall).
+            painted.append(painted_tone(_brightness(mat, linear=True)) if mat is not None and g == DEFAULT else -1.0)
         # A large flat surface (a lot's ground, a terrace) is a ground: its lawn, soil, paving and road keep tones
         # of their own (GROUND_AS), the rest of it stays white, its shadows toned.
         if _flat_and_large(o, lowest):
@@ -1522,6 +1874,7 @@ def add_place(place: dict):
             o["nb_ground"] = True
             mark_material_borders(o)
         o["nb_place_materials"] = guessed
+        o["nb_place_painted"] = painted
         if any(g == "黒い塗装" for g in guessed):
             mark_sharp(o)
         leafy = [g in FOLIAGE for g in guessed]
@@ -1531,7 +1884,10 @@ def add_place(place: dict):
             o["nb_natural"] = True
             # …but not a pot it stands in (a slot whose own name says a made material).
             o["nb_natural_slots"] = natural_parts([m.name if m else "" for m in slots])
-            if any(leafy):
+            leafy_faces = [leafy[min(poly.material_index, len(leafy) - 1)] for poly in o.data.polygons]
+            if any(leafy_faces):
+                # Clumps of leaves over its leaves (a pot stays as it is).
+                leafy_clumps(o, sum(ord(c) for c in o.name), leafy_faces, leafy.index(True))
                 mark_leaves(o, [leafy[min(poly.material_index, len(leafy) - 1)] for poly in o.data.polygons])
         # Too fine for the pen: the whole object if its name says so, else the slots whose material's name does (a
         # roof kit's solar slot, not its parapet).
@@ -1560,7 +1916,8 @@ def build(plan: dict) -> dict:
     if plan.get("ground"):
         measured["edges"].append(add_ground(plan["ground"]))
     if plan.get("place"):
-        coll = add_place(plan["place"])
+        setting = ((plan.get("develop") or {}).get("lighting") or {}).get("setting")
+        coll = add_place(plan["place"], detail=bool(plan.get("detail")), indoor=setting == "indoor")
         measured["place"] = [o for o in coll.all_objects if o.type == "MESH"]
         measured["edges"] += measured["place"]
     if plan.get("room"):
@@ -1619,5 +1976,13 @@ def build(plan: dict) -> dict:
             ground_height(measured["place"]),
             hair=hair_width(plan),
         )
+    indoor = (plan.get("develop") or {}).get("lighting", {}).get("setting") == "indoor"
+    # (A room with far layers out of its windows stands on that ground too: under its town's skyline the paper's
+    # white read as a void below the horizon, T18.)
+    if plan.get("detail") and measured["place"] and (not indoor or plan.get("far")):
+        # The ground on to the horizon beyond the place and its town, with the far band (r12: "a white band 12 mm
+        # high between the ground's end and the sky", three panels, the place's lot ending 50–450 m off).
+        bpy.context.view_layer.update()
+        add_far_ground(ground_level(measured["place"]) - FAR_GROUND_UNDER_M)
     bpy.context.view_layer.update()
     return measured

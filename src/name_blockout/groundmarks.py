@@ -20,7 +20,8 @@ KIND_CODES = {"草": 0.25, "土": 0.5}
 CELL_M = 0.1
 #: A mark to about every GAP_MM × GAP_MM of the paper (mm), at most (KEEP). (Measured on a target picture: a lawn
 #: in the light shows a third of its paper inked, 0.33; its tone gives 0.25 of that, its blades the rest.)
-GAP_MM = 0.4
+GAP_MM = 0.6
+#: (0.4 while the tufts were 0.5 mm at the most: with them up to BLADE_MM's larger, as much ink as before.)
 #: The share of cells that carry a mark where the cells are widest (the rest stay empty: a lawn's marks are not
 #: a pattern); a quarter of it where they are narrowest.
 KEEP = 0.9
@@ -28,13 +29,15 @@ KEEP = 0.9
 NEAR_SPOT = 0.2
 #: A tuft's height (m), and what it may show as on the paper (mm): smaller, the marks end.
 BLADE_M = (0.2, 0.3)
-BLADE_MM = (0.25, 0.5)
+BLADE_MM = (0.25, 1.2)
+#: (r20: "grass marks 0.7–0.85 mm the same size and spacing from the bottom up, no perspective", up to 0.5 mm
+#: before: near tufts as big as they show up to 1.2 mm, shrinking and thinning with distance as things do.)
 #: A tuft's blades, side by side (from one point they would make an arrowhead): one to BLADES_MOST of them, each
 #: standing up to BLADE_ASIDE of the tuft's height to either side, leaning up to BLADE_LEAN degrees from upright
 #: (outward the farther aside, LEAN_JITTER either way) and BLADE_SHARE of the tuft's height tall; the first one
 #: full height. No two tufts alike: one sign laid all over reads as a wallpaper, not as grass.
 #: Beyond the foreground the marks thin out: at n times its distance, 1/n**THIN as many to the paper.
-THIN = 1.0
+THIN = 2.0
 #: A lawn's marks stand in patches, and between the patches the lawn is bare: patches this wide (m); the share of
 #: the marks from a noise's lowest (below 0: none) to its highest. (Two evaluators who knew nothing of the
 #: picture, of marks spread evenly, and of marks from 0.2 to 1.6 of them: "one sign laid all over like a
@@ -43,7 +46,12 @@ PATCH_M = 2.5
 PATCH = (-1.2, 3.0)
 #: …and shrink: a tuft's most on the paper (BLADE_MM's larger) is 1/n**SHRINK of it there. (Slower than things
 #: shrink: at twice the foreground a tuft half as tall is a dot, and a lawn of dots reads as gravel.)
-SHRINK = 0.5
+SHRINK = 1.0
+#: …and within the foreground too, from the nearest marks (their NEAREST_PERCENTILE distance): a street's
+#: foreground is 20 m at the least, and a lawn 5–20 m off had every tuft at BLADE_MM's larger (r24: "the tufts
+#: 16 px tall at the back and at the front alike, no perspective", 1389 of them). A tuft twice as far as the
+#: nearest is half as tall on the paper, at most.
+NEAREST_PERCENTILE = 5.0
 #: (r23–r28, tufts of up to four blades, 0.7 mm tall at the most, one to every 0.62 mm, in patches from none to
 #: three times as many: every round "the same ハ-shaped stamp, a symbol". Now one or two short blades, leaning
 #: more, two and a half times as many to the paper: a hatching of short strokes, as a pen
@@ -53,6 +61,14 @@ BLADE_ASIDE = 0.5
 BLADE_LEAN = 35.0
 BLADE_SHARE = (0.45, 0.9)
 LEAN_JITTER = 8.0
+#: The marks a picture gets at the most, the nearest: a lawn is told by its tone, its blades in the front of it
+#: only, as a pen draws a lawn (r25: "short strokes 1–2 px wide spread evenly over 45 % of the picture, 1249 specks
+#: under 30 px", "keep the blades to the lawn's near edge, none beyond 25 m, 150 specks a panel at the most"; a tuft
+#: is one or two blades).
+MARKS_MOST = 120
+#: …those within this many times the nearest mark's distance, thinned evenly to MARKS_MOST (a trial with the 75
+#: nearest alone: one fringe of blades along the picture's lower edge, 3.0–3.3 m off).
+MARKS_BAND = 1.6
 #: A dot of soil: as wide as this many pen widths; this many to a mark, within a blade's height of each other.
 DOT_WIDTHS = 1.3
 DOTS = 3
@@ -157,6 +173,20 @@ def spots(
     return out
 
 
+def nearest(marks: list[dict], most: int = MARKS_MOST, band: float = MARKS_BAND) -> list[dict]:
+    """The marks within `band` times the nearest one's distance, `most` of them at the most (every so many, by
+    distance: as thick near as far within the band), in their order."""
+    if not marks:
+        return marks
+    first = min(m["distanceM"] for m in marks)
+    inside = [i for i, m in enumerate(marks) if m["distanceM"] <= first * band]
+    if len(inside) > most:
+        ranked = sorted(inside, key=lambda i: (marks[i]["distanceM"], i))
+        inside = [ranked[int(k * len(ranked) / most)] for k in range(most)]
+    kept = set(inside)
+    return [m for i, m in enumerate(marks) if i in kept]
+
+
 def laid_streets(kind: np.ndarray, x: np.ndarray, y: np.ndarray, streets: list[dict], lines: list[dict]) -> tuple[np.ndarray, np.ndarray]:
     """Where a street is laid over a lawn or bare soil (a town's street carried on over a place's land: the place
     has no road there): the pixels that show it, and how much of each a white line covers (0–1).
@@ -211,6 +241,7 @@ def draw(marks: list[dict], on: np.ndarray, px_per_mm: float, pen_mm: float) -> 
     ink = np.zeros(on.shape, dtype=np.float32)
     h, w = on.shape
     radius = pen_mm * px_per_mm / 2.0
+    nearest = float(np.percentile([m["distanceM"] for m in marks], NEAREST_PERCENTILE)) if marks else 0.0
 
     def clear(px: float, py: float) -> bool:
         c, r = int(round(px)), int(round(py))
@@ -220,9 +251,12 @@ def draw(marks: list[dict], on: np.ndarray, px_per_mm: float, pen_mm: float) -> 
         (cx, cy), per, cell = mark["px"], mark["mPerPx"], mark["cell"]
         key = [np.asarray(v) for v in cell]
         tall = BLADE_M[0] + (BLADE_M[1] - BLADE_M[0]) * float(_hash(*key, salt=4))
-        # As tall as it shows, at most BLADE_MM's larger in the foreground and less the farther (as things shrink
-        # with distance), never under its smaller.
-        most = max(BLADE_MM[1] / mark.get("farther", 1.0) ** SHRINK, BLADE_MM[0])
+        # As tall as it shows, at most BLADE_MM's larger at the nearest marks and less the farther (as things
+        # shrink with distance: from the nearest, and from the foreground); none where that is under its smaller.
+        farther = max(mark.get("farther", 1.0), mark.get("distanceM", 0.0) / nearest if nearest > 0 else 1.0)
+        most = BLADE_MM[1] / farther**SHRINK
+        if most < BLADE_MM[0]:
+            continue  # so far off a tuft would be a dot: the lawn's tone alone there (r24: "the far lawn tone only")
         tall_px = min(max(tall / per, BLADE_MM[0] * px_per_mm), most * px_per_mm)
         stamps: list[tuple[float, float, float]] = []
         if mark["kind"] == "土":

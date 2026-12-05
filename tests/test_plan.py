@@ -89,3 +89,13 @@ def test_a_development_is_drawn_at_300_dpi_whatever_the_instruction_s_dpi():
     assert any("150" in n and "300dpi で描きます" in n for n in develop["notes"])
     # At the instruction's own dpi or under it nothing is said.
     assert not any("dpi で描きます" in n for n in build_develop_plan(data, data["shots"][0], EXAMPLE)["notes"])
+
+
+def test_default_far_out_of_a_room_is_a_town():
+    from name_blockout.plan import default_far
+
+    shot = {"id": "p1", "objects": [{"kind": "tree"}]}
+    assert default_far(shot)[0]["kind"] == "trees"
+    # Out of a room's windows: a town's skyline (the author names the room, not what its windows look on).
+    assert [layer["kind"] for layer in default_far(shot, indoor=True)] == ["skyline"]
+    assert default_far(shot, indoor=True) == default_far(shot, indoor=True)

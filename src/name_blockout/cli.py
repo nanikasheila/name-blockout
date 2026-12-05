@@ -210,6 +210,7 @@ def cmd_parts(a) -> int:
 
 def cmd_top(a) -> int:
     from .checks import check_shot, is_buildable
+    from .locate import scene_place
     from .plan import build_develop_plan
     from .requirement import current, effective, read_requirement
     from .top import top_words, write_top
@@ -219,6 +220,7 @@ def cmd_top(a) -> int:
     folder = _folder(a, data)
     base = instruction_dir(Path(a.instruction).resolve())
     jobs = []
+    failed: list[str] = []
     for raw in data["shots"]:
         if a.shot and raw["id"] not in a.shot:
             continue
@@ -226,11 +228,28 @@ def cmd_top(a) -> int:
             continue
         version = current(read_requirement(folder, raw["id"]))
         shot, _ = effective(raw, (version or {}).get("answers", {}))
+        shot, _ = scene_place(data, shot)
         if not is_buildable(check_shot(data, shot, base), shot["id"]) and not a.force:
             print(f"{shot.get('label', shot['id'])}: 点検でエラーがあるので描きません（--force で描く）", file=sys.stderr)
             continue
         develop = shot.get("stage") == "develop"
-        jobs.append((build_develop_plan if develop else build_plan)(data, shot, Path(a.instruction).resolve(), None))
+        if (shot.get("place") or {}).get("asset") and not (shot.get("camera") or {}).get("positionM") and not a.no_place:
+            if not _has_bpy():
+                # The camera's spot in the place is found among the place's things: inside Blender.
+                if a.blender or find_blender():
+                    return _in_blender(a) or 0
+            else:
+                from .blender import locate as blocate
+
+                shot, located = blocate.fill_spot(data, shot, Path(a.instruction).resolve())
+                if located and not a.json:
+                    print(f"{shot.get('label', shot['id'])}: {located['words']}")
+        try:
+            jobs.append((build_develop_plan if develop else build_plan)(data, shot, Path(a.instruction).resolve(), None))
+        except CameraError as e:
+            # One panel's ruler does not stop the others.
+            failed.append(shot["id"])
+            print(f"{shot.get('label', shot['id'])}: {e}", file=sys.stderr)
     if any(plan.get("place") for plan in jobs) and not _has_bpy() and not a.no_place:
         # A place's contents are in its .blend: read them inside Blender when there is one.
         if a.blender or find_blender():
@@ -245,6 +264,7 @@ def cmd_top(a) -> int:
             bscene.reset()
             meshes = [o for o in bscene.add_place(plan["place"]).all_objects if o.type == "MESH"]
             cut = bmeasure.indoor_cut(plan["camera"]["positionM"])
+            plan["cameraFloorM"] = bmeasure.floor_under(plan["camera"]["positionM"])
             outlines = bmeasure.footprints(meshes, cut["cutM"] if cut else None)
             if (plan.get("surroundings") or {}).get("kind") == "town":
                 # The town as it will be built: beyond what the place holds.
@@ -262,7 +282,7 @@ def cmd_top(a) -> int:
                 print(f"  {line}")
     if a.json:
         _print(out, True)
-    return 0 if out else 1
+    return 0 if out and not failed else 1
 
 
 def _folder(a, data) -> Path:
@@ -416,6 +436,7 @@ def cmd_blockout(a) -> int:
         render=not a.no_render,
         log=(lambda *_: None) if a.json else print,
         develop=a.command == "develop",
+        keep_ng=getattr(a, "keep_ng", False),
     )
     if a.json:
         _print(reports, True)
@@ -476,6 +497,8 @@ def parser() -> argparse.ArgumentParser:
         c.add_argument("--force", action="store_true", help="点検のエラーがあっても組む")
         c.add_argument("--only-changed", action="store_true", help="前に組んだときから変わったコマだけ")
         c.add_argument("--no-render", action="store_true", help="組んで照合するだけ（描き出さない）")
+        if name == "develop":
+            c.add_argument("--keep-ng", action="store_true", help="照合 NG の絵も案にする（既定: 作業フォルダーに残すだけ）")
         c.add_argument("--blender", help="Blender の場所")
     c = command("read", cmd_read, "読み取り: 何も知らない読み手に渡す、絵だけの一式を作る")
     c.add_argument("--shot", required=True)
@@ -492,7 +515,33 @@ def parser() -> argparse.ArgumentParser:
     m = sub.add_parser("materials", help="材質のライブラリ（3D と漫画での描き方の組）")
     m.add_argument("--json", action="store_true")
     m.set_defaults(func=cmd_materials)
+    k = sub.add_parser("kit", help="キット: 落とした CC0 の物（机・椅子・車…）のフォルダーに 素材.json を書く")
+    k.add_argument("folder", help="キットのフォルダー（指示書の folders.kit か環境変数 NAME_BLOCKOUT_KIT で使う）")
+    k.add_argument("--json", action="store_true")
+    k.set_defaults(func=cmd_kit)
     return p
+
+
+def cmd_kit(a) -> int:
+    from .kit import index_kit
+    from .shapes import KIND_LABELS
+
+    if not Path(a.folder).is_dir():
+        print(f"フォルダーがありません: {a.folder}", file=sys.stderr)
+        return 1
+    entries, missing = index_kit(a.folder)
+    if a.json:
+        _print({"assets": entries, "kindsWithout": missing}, True)
+        return 0
+    by_kind: dict[str, int] = {}
+    for e in entries:
+        for kind in e["kinds"]:
+            by_kind[kind] = by_kind.get(kind, 0) + 1
+    labels = {**KIND_LABELS, "houseplant": "観葉植物（鉢なし）"}
+    print(f"素材.json に {len(entries)} 件: " + "・".join(f"{labels.get(k, k)} {n}" for k, n in by_kind.items()))
+    if missing:
+        print("キットのない物（道具の形のまま）: " + "・".join(KIND_LABELS.get(k, k) for k in missing))
+    return 0 if entries else 1
 
 
 def cmd_materials(a) -> int:

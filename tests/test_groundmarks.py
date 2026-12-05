@@ -198,3 +198,42 @@ def test_a_street_laid_over_a_lawn_takes_its_pixels_and_its_white_lines_are_as_w
     assert m_per_px > 2 * STREET_LINE_M and 0.0 < cover[row].max() <= STREET_LINE_M / m_per_px + 0.05, (m_per_px, cover[row].max())
     # No street: nothing laid.
     assert not laid_streets(kind, x, y, [], [])[0].any()
+
+
+def test_within_the_foreground_a_tuft_shrinks_from_the_nearest_marks():
+    """A lawn all within the street's 20 m foreground (r24: every tuft as tall at the back as at the front): a tuft
+    drawn with marks half as far off is shorter than drawn alone, never under the smallest."""
+    x, y, distance, seen = passes()
+    kind = lawn_soil_paving(x, y, seen)
+    marks = [m for m in spots(kind, x, y, distance, PX_PER_MM, 80.0) if m["kind"] == "草"]
+    assert all(m["farther"] == 1.0 for m in marks)
+    h, w = seen.shape
+    on = np.ones_like(seen)
+    inner = [m for m in marks if 40 < m["px"][0] < w - 40 and 40 < m["px"][1] < h - 40]
+    # A tuft that shows larger than BLADE_MM's larger (the nearest of them), and marks three times nearer.
+    far = min(inner, key=lambda m: m["distanceM"])
+    near = dict(far, px=(w - 5, h - 5), distanceM=far["distanceM"] / 3.0)
+    fx, fy = far["px"]
+
+    def tall(ink):
+        rows = np.nonzero(ink[:, max(0, fx - 30) : fx + 30][: fy + 5].any(axis=1))[0]
+        return (rows.max() - rows.min() + 1) / PX_PER_MM
+
+    alone = tall(draw([dict(far)], on, PX_PER_MM, 0.15))
+    among = tall(draw([dict(far)] + [dict(near)] * 20, on, PX_PER_MM, 0.15))
+    assert among < 0.75 * alone and among >= BLADE_MM[0] * 0.5, (alone, among)
+
+
+def test_a_picture_keeps_its_nearest_marks_only():
+    from name_blockout.groundmarks import MARKS_BAND, MARKS_MOST, nearest
+
+    # Marks from 2 m to 12 m off, many: none beyond MARKS_BAND × 2 m, MARKS_MOST at the most, spread over the band.
+    marks = [{"distanceM": 2.0 + 10.0 * k / 3000, "px": (k, 0)} for k in range(3000, -1, -1)]
+    kept = nearest(marks)
+    far = [m["distanceM"] for m in kept]
+    assert len(kept) == MARKS_MOST
+    assert max(far) <= 2.0 * MARKS_BAND and max(far) > 2.0 * MARKS_BAND - 0.1 and min(far) == 2.0
+    # In their order, and all of them when few and near.
+    assert far == sorted(far, reverse=True)
+    few = [{"distanceM": 2.0}, {"distanceM": 2.5}, {"distanceM": 9.0}]
+    assert nearest(few) == few[:2]
