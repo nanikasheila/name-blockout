@@ -80,6 +80,8 @@ def touch_of(look: dict | None, work: dict | None = None) -> tuple[dict, list[di
     out["hatchMm"] = min(max(float(out["hatchMm"]), HATCH_MM_RANGE[0]), HATCH_MM_RANGE[1])
     out["hatchDeg"] = float(out["hatchDeg"]) % 180.0
     out["lineWeight"] = LINE_WEIGHT[out["lines"]]
+    # (Whether the author set the slant: if not, the shadows are hatched along the way they fall, develop.)
+    out["hatchGiven"] = "hatchDeg" in given
     return out, assumed
 
 

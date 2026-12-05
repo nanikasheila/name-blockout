@@ -41,9 +41,11 @@ from ..finish import (
     FLOOR_SHARE,
     LEAF_BLACK_MOST,
     LEAF_CLOSE_MM,
+    LEAF_HOLE_MM,
     SURFACE_BINS,
     blur,
     box_count,
+    box_sum,
     by_surface,
     clear_of,
     finish_tones,
@@ -700,6 +702,9 @@ LEAF_MASS_PX = 4
 #: (r1's critic: "the shade side black or 40–50 % in one step, the light side white", not a dark lump).
 LEAF_MASS_LIT = 0.3
 LEAF_MASS_TONE = 0.45
+#: …and at least this share of its leaves on the light side (those lit best).
+LEAF_LIT_SHARE = 0.4
+LEAF_LIT_MM = 2.0
 #: …and its side in the light the lightest tone, not the paper: with no line round a plant (lines.boundary_depths),
 #: a white side is cut out of the white wall behind it (r20: "closed outlines round the leaves, white inside, white
 #: cut-outs", four panels; "no outline on a natural thing, its shade in tones").
@@ -1373,6 +1378,7 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
     if clumps is not None:
         leaves = (clumps[..., 3] > 0.5) & (clumps[..., 2] > 0.5) & (tone[..., 3] > 0.5)
         leaf_holes = leaf_gaps(leaves, distance, plan["render"]["dpi"] / 25.4)
+        leaf_holes |= leaf_gaps(leaves, distance, plan["render"]["dpi"] / 25.4, close_mm=LEAF_HOLE_MM)
     contact_steps = np.zeros(tone.shape[:2], dtype=np.int64)
     if light.get("setting", "outdoor") == "outdoor":
         # A thing's foot, the wall under the eaves, an inner corner: a step denser (not leaves: they have their
@@ -1411,10 +1417,20 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
         # (Its small holes, where what is behind shows through, are of the crown: its masses run over them, as the
         # light side or the shade as most of the leaves round each hole are; no line behind shows in them.)
         massed = leaves | leaf_holes
-        if sunny:
+        if sunny and light.get("key") != "interior":
             facing = in_light & ~black
         else:
-            facing = leaves & (lit[..., 0] > _srgb(LEAF_MASS_LIT))
+            # (Under the lamps from overhead hardly a leaf passes it: then the leaves lit best, LEAF_LIT_SHARE of
+            # them, are its light side. r28 3780: "one flat mass of the 128 tone; light side 230, shade 128".)
+            # (The light over the leaves taken round LEAF_LIT_MM first: leaf by leaf it is a scatter of specks that
+            # the masses then take back into the shade.)
+            bar = _srgb(LEAF_MASS_LIT)
+            seen = lit[..., 0]
+            if leaves.any():
+                r_lit = max(1, round(LEAF_LIT_MM * plan["render"]["dpi"] / 25.4))
+                seen = box_sum(np.where(leaves, lit[..., 0], 0.0), r_lit) / np.maximum(box_count(leaves, r_lit), 1)
+                bar = min(bar, float(np.quantile(seen[leaves], 1.0 - LEAF_LIT_SHARE)))
+            facing = leaves & (seen > bar)
         r_hole = max(1, round(LEAF_CLOSE_MM * plan["render"]["dpi"] / 25.4))
         facing = facing | (leaf_holes & (box_count(facing, r_hole) * 2 > box_count(leaves, r_hole)))
         masses = leaf_masses(
@@ -1630,8 +1646,15 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
         line_info["texturesCrowdedM"] = crowds
         black = np.zeros((h, w, 4), dtype=np.float32)
         black[..., 3] = ink[:h, :w] if marks is None else np.maximum(ink[:h, :w], marks)
-        # No line through a tuft of leaves (where it reaches over what stands behind its crown).
+        # No line through a tuft of leaves (where it reaches over what stands behind its crown), nor in a crown
+        # itself: a plant is drawn by its shade, not its outline (the author, 2026-11-27; r28 3807 "tens of broken
+        # streaks of 30–200 px in the leaves"). (Inside its edge by a line's width: a nearer thing's outline there
+        # keeps its width.)
         lines[tufted, 3] = 0.0
+        if massed.any():
+            inner = erode(massed, max(1, round(line_px(dpi))))
+            lines[inner, 3] = 0.0
+            black[inner, 3] = 0.0
         tuft_clear = grow(tufted, LEAF_CLEAR_PX) if tufted.any() else tufted
         black[tuft_clear, 3] = 0.0
         # …nor the short ends left of a line a nearer thing took (CUT_PIECE_MM): no dashes round a crown, nor in it.
@@ -1660,7 +1683,13 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
             # (In masses a millimetre across at least: r9 "V-shaped broken hatching at a box's corners", a cast
             # shadow's sliver on a face hatched into a few short strokes.)
             where &= ~fragments(where, round((dpi / 25.4 * SHADOW_LEAST_MM) ** 2))
-            hatch = hatching((h, w), dpi / 25.4, touch["hatchDeg"], touch["hatchMm"])
+            slant = (
+                touch["hatchDeg"]
+                if touch.get("hatchGiven", True)
+                else (shadow_slant(light, (plan.get("targets") or {}).get("vanishingPx")) or touch["hatchDeg"])
+            )
+            line_info["hatchDeg"] = round(slant, 1)
+            hatch = hatching((h, w), dpi / 25.4, slant, touch["hatchMm"])
             hatch *= where * hatch_reach(distance, line_info["foregroundM"], touch["shade"])
             black[..., 3] = np.maximum(black[..., 3], hatch)
             hatch_share = float((hatch > 0.5).mean())
@@ -2231,6 +2260,72 @@ def _around(toward: Vector, angle_deg: float) -> list[Vector]:
     up = side.cross(toward).normalized()
     t = math.tan(half)
     return [toward] + [(toward + d * t).normalized() for d in (side, -side, up, -up)]
+
+
+#: Hatching along the way the shadows fall keeps at least this far (degrees) from level and from upright on the
+#: paper: level strokes read as a floor's joints, upright ones as a wall's.
+HATCH_OFF_AXIS_DEG = 20.0
+#: (The ground ahead taken this far under the eye: the slant hardly changes with it.)
+EYE_OVER_FLOOR_M = 1.5
+#: …and the vanishing points looked at from this far down the picture (share of its height).
+HATCH_FROM_DOWN = 0.85
+
+
+def shadow_slant(light: dict, vanishing_px=None) -> float | None:
+    """The slant on the paper (degrees from level, counter-clockwise) of the way the light's shadows fall over the
+    ground ahead of the camera: the hatching runs that way, as a pen hatches a cast shadow along its fall (r28: "the
+    same 45° parallels in every panel, not along the shadow or the floor's depth", three rooms). Under a light from
+    overhead (a room's lamps), along the floor's depth instead: the one of the world's level axes that runs most
+    across the paper's diagonal. None with no light, or a way the camera does not see."""
+    from bpy_extras.object_utils import world_to_camera_view
+
+    sun = (light or {}).get("sun")
+    if not sun or not sun.get("direction"):
+        return None
+    toward = Vector(sun["direction"])
+    fall = Vector((-toward.x, -toward.y, 0.0))
+    overhead = fall.length < 1e-3 or math.degrees(math.asin(max(-1.0, min(1.0, toward.normalized().z)))) > OVERHEAD_DEG
+    scene = bpy.context.scene
+    cam = scene.camera
+    forward = cam.matrix_world.to_3x3() @ Vector((0.0, 0.0, -1.0))
+    level = Vector((forward.x, forward.y, 0.0))
+    if level.length < 1e-3:
+        return None
+    eye = cam.matrix_world.translation
+    at = eye + level.normalized() * 5.0
+    at.z = eye.z - EYE_OVER_FLOOR_M
+    w, h = scene.render.resolution_x, scene.render.resolution_y
+
+    def slant(way: Vector) -> float | None:
+        a, b = world_to_camera_view(scene, cam, at), world_to_camera_view(scene, cam, at + way)
+        if a.z <= 0 or b.z <= 0:
+            return None
+        dx, dy = (b.x - a.x) * w, (b.y - a.y) * h
+        return math.degrees(math.atan2(dy, dx)) % 180.0 if math.hypot(dx, dy) > 1e-6 else None
+
+    if overhead:
+        found = []
+        # (From the floor at the picture's foot, where the cast shadows are hatched: 5 m ahead can be up by the
+        # horizon, where the ways to both points are nearly level.)
+        ax, ay = w / 2.0, h * HATCH_FROM_DOWN
+        for vx, vy in list(vanishing_px or [])[:2]:
+            dx, dy = vx - ax, ay - vy
+            if math.hypot(dx, dy) > 1e-6:
+                found.append(math.degrees(math.atan2(dy, dx)) % 180.0)
+        if not found:
+            found = [d for d in (slant(Vector((1.0, 0.0, 0.0))), slant(Vector((0.0, 1.0, 0.0)))) if d is not None]
+        if not found:
+            return None
+        deg = min(found, key=lambda d: abs((d % 90.0) - 45.0))
+    else:
+        deg = slant(fall.normalized())
+        if deg is None:
+            return None
+    # Away from level and upright.
+    for axis in (0.0, 90.0, 180.0):
+        if abs(deg - axis) < HATCH_OFF_AXIS_DEG:
+            deg = axis + (HATCH_OFF_AXIS_DEG if deg >= axis else -HATCH_OFF_AXIS_DEG)
+    return deg % 180.0
 
 
 def shadow_check(plan: dict, built: dict, shadow: np.ndarray, lit: np.ndarray, sun) -> dict:

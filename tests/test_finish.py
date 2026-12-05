@@ -448,6 +448,24 @@ def test_small_holes_in_a_crown_showing_what_is_behind_it_are_of_the_crown():
     assert not gaps[:8].any() and not gaps[52:].any()  # round the crown, not in it
 
 
+def test_a_crown_s_wider_holes_the_leaf_cards_leave_are_of_it_too():
+    from name_blockout.finish import LEAF_CLOSE_MM, LEAF_HOLE_MM, leaf_gaps
+
+    # 10 px to the mm: a crown 40 mm across with a hole 3 × 4.5 mm (r28 3780) and a notch 4 mm wide and 1.5 mm deep in its top.
+    leaves = np.zeros((600, 600), dtype=bool)
+    leaves[100:500, 100:500] = True
+    leaves[250:295, 250:280] = False
+    leaves[100:115, 300:340] = False
+    distance = np.full(leaves.shape, 5.0)
+    distance[~leaves] = 30.0
+    small = leaf_gaps(leaves, distance, px_per_mm=10.0, close_mm=LEAF_CLOSE_MM)
+    wide = leaf_gaps(leaves, distance, px_per_mm=10.0, close_mm=LEAF_HOLE_MM)
+    assert not small[250:295, 250:280].any() and wide[250:295, 250:280].all()
+    assert wide[105:115, 305:335].all()
+    # Not past the crown's edge.
+    assert not wide[:95].any() and not wide[:, 505:].any()
+
+
 def test_a_shadow_is_a_tone_over_its_face_lit_after_every_lightening():
     steps = (0.0, 0.1, 0.3, 0.5, 1.0)
     out = np.zeros((4, 6), dtype=np.float32)

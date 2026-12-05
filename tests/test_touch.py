@@ -18,6 +18,8 @@ def test_touch_in_numbers_with_defaults():
     # A word the tool does not know is taken as the default.
     t = T.touch_of({"touch": {"lines": "thick", "toneStep": 7}})[0]
     assert (t["lines"], t["toneStep"]) == ("normal", 5)
+    # Whether the author set the hatching's slant (if not, it runs the way the shadows fall).
+    assert not T.touch_of(None)[0]["hatchGiven"] and T.touch_of({"touch": {"hatchDeg": 30}})[0]["hatchGiven"]
 
 
 def test_steps_and_weight():

@@ -11,7 +11,7 @@ FRAME = {"boxMm": [10.0, 20.0, 210.0, 120.0], "dpi": 100.0}
 
 def test_people_from_the_rough():
     """A group standing in the panel has its feet at its bottom's middle; one cut by the panel's lower edge has none;
-    a small mark is no person; a balloon's hand-written words are not either."""
+    a small mark is no person; a balloon's hand-written words are not either, nor its outline drawn round it."""
     shot = {
         "frame": FRAME,
         "rough": {
@@ -23,6 +23,7 @@ def test_people_from_the_rough():
                 [15, 25, 200, 115],  # the whole rough, people and background together
                 [110, 30, 145, 50],  # a line of words written by hand (wider than tall)
                 [120, 30, 121, 90],  # a line
+                [176, 22, 194, 70],  # a balloon's outline drawn round its typed words
             ]
         },
         "balloons": [{"boxMm": [180, 25, 190, 55]}],

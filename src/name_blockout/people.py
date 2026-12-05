@@ -49,6 +49,13 @@ CUT_FIGURE_REACH_M = 4.0
 #: A group this many times as wide as it is tall is a line of words, not a person; one under THIN_MOST as wide as
 #: it is tall is a line.
 ASPECT_MOST = 1.6
+#: A group this share of it or more under a balloon is the balloon's (its words written by hand), and so is one
+#: round most of a balloon and not much larger (its outline drawn round the typed words), not a person (r29: the
+#: rough's lines grouped by how near they come, a balloon's outline a group of its own, taken as a person in six
+#: panels).
+BALLOON_SHARE = 0.3
+BALLOON_ROUND = 0.7
+BALLOON_ROUND_MOST = 3.0
 THIN_MOST = 0.12
 #: Groups in one row of writing overlap in height by this share of the smaller one's at least.
 ROW_OVERLAP = 0.7
@@ -97,6 +104,15 @@ def _inside_share(a, b) -> float:
     return w * h / area
 
 
+def _balloon_s(group, balloon) -> bool:
+    """Whether a group of the rough's lines is a balloon's: mostly under it, or round most of it and not much larger."""
+    if _inside_share(group, balloon) > BALLOON_SHARE:
+        return True
+    area = (group[2] - group[0]) * (group[3] - group[1])
+    size = max(1e-9, (balloon[2] - balloon[0]) * (balloon[3] - balloon[1]))
+    return _inside_share(balloon, group) > BALLOON_ROUND and area < BALLOON_ROUND_MOST * size
+
+
 def _same_row(a, b) -> bool:
     """Two groups (x0, y0, x1, y1) side by side in one line of writing: their heights overlap by most of the smaller
     one's, they are about as tall, and the gap between them is under the taller one's height."""
@@ -138,8 +154,8 @@ def people_of(shot: dict, frame) -> list[Person]:
             continue
         if x1 - x0 > ASPECT_MOST * (y1 - y0) or x1 - x0 < THIN_MOST * (y1 - y0):
             continue
-        if any(_inside_share((x0, y0, x1, y1), q) > 0.6 for q in balloons):
-            continue  # the words of a balloon written by hand
+        if any(_balloon_s((x0, y0, x1, y1), q) for q in balloons):
+            continue  # the words of a balloon written by hand, or its outline drawn round the typed words
         cut = y1 >= frame.height * (1.0 - CUT_SHARE)
         head = (x0, y0, x1, y0 + min((y1 - y0) * HEAD_SHARE, frame.height * HEAD_MOST))
         out.append(Person(id=f"r{len(out) + 1}", box=(x0, y0, x1, y1), feet=None if cut else ((x0 + x1) / 2, y1), head=head))

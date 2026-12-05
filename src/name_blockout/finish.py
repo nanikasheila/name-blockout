@@ -726,6 +726,10 @@ LEAF_PIECE_MM = 3.0
 #: are leaves too (leaf_gaps): its masses run over them, and the lines behind it end at its edge (r22: "the edge of
 #: the building behind the tree left as a broken line of 2–10 mm over it", "the shape of the clump unreadable").
 LEAF_CLOSE_MM = 1.2
+#: …and a crown's wider holes and notches, up to twice this across, where what shows is farther than its leaves:
+#: the gaps the leaf cards leave and the steps of their edges (r28 3780: "square white holes of 3×4.5 mm in the
+#: plant, its top edge in 10–20 px steps").
+LEAF_HOLE_MM = 3.0
 
 
 def leaf_gaps(leaves: np.ndarray, distance: np.ndarray, px_per_mm: float, close_mm: float = LEAF_CLOSE_MM) -> np.ndarray:
