@@ -11,6 +11,7 @@ from name_blockout.lines import (
     FINEST_DEPTH,
     FOREGROUND_MIN_INDOOR_M,
     FOREGROUND_MIN_M,
+    FOREGROUND_MOST_INDOOR_M,
     LINE_CAP_POWER,
     LINE_CAP_POWER_INDOOR,
     MID_TONE,
@@ -23,8 +24,10 @@ from name_blockout.lines import (
     W_MIN_MM,
     boundary_depths,
     boundary_lines,
+    cut_pieces,
     fragments,
     no_wider_than_the_thing,
+    scales,
     stroke,
     thickness,
     tone_floor,
@@ -547,3 +550,30 @@ def test_a_plant_has_no_line_round_its_mass_nor_its_leaves():
     massed, *_ = boundary_depths(z, thing, None, None, d_ref=2.0, deepest=6.0, natural=natural, fade_power=FADE_POWER_INDOOR, mass_px=2)
     assert natural_mass(natural, 2)[30, 19] and not natural[30, 19]  # the gap between two leaves closes
     assert not (massed[10:50, 10:50] > 0).any()
+
+
+def test_a_room_s_foreground_is_no_farther_than_a_pen_s_near():
+    """r27: a hall whose nearest thing stood 6.7 m off had its near band to 13.4 m, the far wall's frames as thick
+    as a chair's; a room's foreground is FOREGROUND_MOST_INDOOR_M at most (the street's is not)."""
+    z = np.full((40, 40), 9.0, dtype=np.float32)
+    z[:, 20:] = 6.7
+    thing = np.ones((40, 40), dtype=bool)
+    gap = np.zeros((40, 40), dtype=np.float32)
+    gap[:, 19:21] = 1 / 6.7 - 1 / 9.0
+    assert scales(z, thing, gap, FOREGROUND_MIN_INDOOR_M)[0] == FOREGROUND_MOST_INDOOR_M
+    assert scales(z * 4, thing, gap / 4, FOREGROUND_MIN_M)[0] == approx(26.8)
+
+
+def test_the_short_ends_a_nearer_thing_left_of_a_line_go():
+    """r27: a house's lines behind a tree left in 10–40 px dashes; a short line of its own, apart from the tree, stays,
+    as does a long one the tree cuts."""
+    mask = np.zeros((40, 80), dtype=bool)
+    cut = np.zeros((40, 80), dtype=bool)
+    cut[:, 30:34] = True  # the crown took the line here
+    mask[10, 22:30] = True  # a dash left against it: goes
+    mask[10, 34:39] = True  # …and on its other side: goes
+    mask[20, 0:30] = True  # a long line ending at the crown: stays
+    mask[30, 50:56] = True  # a short line of its own: stays
+    got = cut_pieces(mask, cut, 10)
+    assert got[10, 22:30].all() and got[10, 34:39].all()
+    assert not got[20].any() and not got[30].any()

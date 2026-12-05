@@ -85,6 +85,11 @@ FOREGROUND_MIN_M = 20.0
 #: production check: with the street's 20 m every boundary in a living room counted as near, and the bookshelf on the
 #: far wall got lines as thick as the chair before it).
 FOREGROUND_MIN_INDOOR_M = 2.0
+#: …and no farther than this (m): a room's foreground is where a pen draws its near things, whatever is nearest the
+#: camera (r27: a hall seen from its corner, the nearest thing 6.7 m off, had its near band to 13.4 m: the far
+#: wall's window frames 7.5–11 m off drawn 0.68–0.85 mm, as thick as a chair before one; the critics asked for the
+#: bands near up to 4 m, middle 4–8 m, far beyond, and the far wall's frames 0.17 mm or less).
+FOREGROUND_MOST_INDOOR_M = 4.0
 #: Boundaries deeper than this share of their distance are clear ones: the nearest of them tell where the
 #: picture's foreground is, the deepest how deep its boundaries get.
 D_REF_GAP = 0.05
@@ -192,7 +197,8 @@ def scales(z: np.ndarray, thing: np.ndarray, gap: np.ndarray, least: float = FOR
     """The picture's foreground distance (m: where its nearest clear boundaries are) and the distance a thing
     against the sky would be at to make the picture's deepest boundaries (1 / their jump of 1/z): the first kept
     within `least` (FOREGROUND_MIN_M; indoors FOREGROUND_MIN_INDOOR_M)–D_REF_MAX, the second within
-    D_REF_MIN–D_REF_MAX. `gap`: each pixel's jump of 1/z."""
+    D_REF_MIN–D_REF_MAX (a room's foreground no farther than FOREGROUND_MOST_INDOOR_M). `gap`: each pixel's jump of
+    1/z."""
     clear = thing & (gap * z > D_REF_GAP)
     if clear.any():
         near = float(np.percentile(z[clear], D_REF_PERCENTILE))
@@ -204,7 +210,8 @@ def scales(z: np.ndarray, thing: np.ndarray, gap: np.ndarray, least: float = FOR
         # nearest things are its foreground, and drawn as such (r11: a headquarters 1.2 km off, the panel's
         # subject, without one line).
         return float(near), float(max(near, deepest))
-    return (float(min(D_REF_MAX, max(least, near))), float(min(D_REF_MAX, max(D_REF_MIN, deepest))))
+    most = FOREGROUND_MOST_INDOOR_M if least < FOREGROUND_MIN_M else D_REF_MAX
+    return (float(min(most, max(least, near))), float(min(D_REF_MAX, max(D_REF_MIN, deepest))))
 
 
 def line_fade(z: np.ndarray, thing: np.ndarray, d_ref: float, power: float = FADE_POWER) -> np.ndarray:
@@ -424,6 +431,35 @@ def no_wider_than_the_thing(width: np.ndarray, z: np.ndarray, thing: np.ndarray,
         return width
     wide = thickness(z, thing, int(math.ceil(top / THIN_SHARE)))
     return np.where(width > 0, np.minimum(width, np.maximum(finest, THIN_SHARE * wide)), 0.0).astype(np.float32)
+
+
+#: A line's piece left shorter than this (mm) where a nearer thing took the rest of it goes too (r27: "the house's
+#: lines behind the tree cut into 10–40 px dashes and short strokes, a bundle of lines that mean nothing", "the
+#: branches' lines dotted in 1–3 mm bits", 3796 3804; r22 the same).
+CUT_PIECE_MM = 3.0
+
+
+def cut_pieces(mask: np.ndarray, cut: np.ndarray, under: int) -> np.ndarray:
+    """Where `mask`'s pieces with fewer than `under` pixels (fragments) touch `cut` (where a nearer thing took a
+    line): what is left of a line round a tree's leaves, not a line of its own."""
+    small = fragments(mask, under)
+    if not small.any() or not cut.any():
+        return np.zeros_like(mask)
+
+    def spread(a: np.ndarray) -> np.ndarray:
+        out = a.copy()
+        for dy in (-1, 0, 1):
+            for dx in (-1, 0, 1):
+                if dy or dx:
+                    out |= _shift(a, dy, dx)
+        return out
+
+    got = small & spread(cut)
+    while True:
+        more = small & spread(got)
+        if (more == got).all():
+            return got
+        got = more
 
 
 def fragments(mask: np.ndarray, under: int) -> np.ndarray:

@@ -71,6 +71,7 @@ from ..groundmarks import draw as draw_marks
 from ..groundmarks import nearest as nearest_marks
 from ..groundmarks import spots as mark_spots
 from ..lines import (
+    CUT_PIECE_MM,
     FADE_POWER,
     FADE_POWER_INDOOR,
     FOREGROUND_MIN_INDOOR_M,
@@ -79,6 +80,7 @@ from ..lines import (
     W_MIN_MM,
     boundary_lines,
     crowded_from,
+    cut_pieces,
     fragments,
     hidden_strokes,
     tone_floor,
@@ -1050,16 +1052,13 @@ def plan_values(
     distance,
     keyed,
     upright,
-    px_per_mm=None,
-    reach=None,
 ):
     """The finished densities with each face's value from one table (finish.value_steps): its material's tone lit
     (a pale paint white on a building outdoors), its shade and cast shadow a step over that; a room's walls and
     ceiling as finished (by their turn), its floor at least ROOM_FLOOR_STEP. Then one grey over ONE_TONE_MOST of the
     picture lightened on its lit faces (not a room's floor), farthest first (finish.spread_tones), and each shadow a step over its face lit again
     (finish.shade_after). A face's marks (a joint, a grain: pixels off its face's step) and black stay as finished.
-    A room's floor in one grey over most of the picture is toned only near what stands on it (finish.floor_edges,
-    `px_per_mm` the page's, `reach` the share of each pixel's sky clear of things within CONTACT_M)."""
+    A room's floor in one grey over most of the picture is the paper beyond the shadows cast on it (finish.floor_edges)."""
     n = len(palette)
     s = np.asarray(palette, dtype=np.float32)
     if n < 3 or not where.any():
@@ -1090,8 +1089,8 @@ def plan_values(
     lit_flat = facing_up & ~shadow
     out, _ = spread_tones(out, planned & ~shade & ~floor, lit_flat, distance, palette, faces=surfaces)
     out = shade_after(out, shade & planned, planned, surfaces, surfaces // (SURFACE_BINS + 1) ** 3, palette, paper=not indoors)
-    if indoors and px_per_mm and reach is not None and floor.any():
-        out = floor_edges(out, floor & ~shadow & ~marks, where, reach, px_per_mm, palette)
+    if indoors and floor.any():
+        out = floor_edges(out, floor & ~shadow & ~marks, where, palette)
     return out
 
 
@@ -1575,8 +1574,6 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
             distance,
             tone_keys >= 0,
             upright,
-            plan["render"]["dpi"] / 25.4,
-            open_sky,
         )
     tone[..., :3] = (1.0 - finished)[..., None]
     if tone_keys is not None and contact_steps.any():
@@ -1635,7 +1632,19 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
         black[..., 3] = ink[:h, :w] if marks is None else np.maximum(ink[:h, :w], marks)
         # No line through a tuft of leaves (where it reaches over what stands behind its crown).
         lines[tufted, 3] = 0.0
-        black[grow(tufted, LEAF_CLEAR_PX) if tufted.any() else tufted, 3] = 0.0
+        tuft_clear = grow(tufted, LEAF_CLEAR_PX) if tufted.any() else tufted
+        black[tuft_clear, 3] = 0.0
+        # …nor the short ends left of a line a nearer thing took (CUT_PIECE_MM): no dashes round a crown, nor in it.
+        piece = round(CUT_PIECE_MM * dpi / 25.4 * max(2.0, line_px(dpi) / 2))
+        # (Round a crown too, as far: its leaves are cut from cards, and a line Freestyle took behind a card's
+        # clear corner ends there in dashes, r27 3796.)
+        round_crown = grow(massed, round(CUT_PIECE_MM * dpi / 25.4)) if massed.any() else massed
+        for layer, cut in ((lines, hidden | tufted | round_crown), (black, tuft_clear | round_crown)):
+            if cut.any():
+                # (Each piece with its soft edge: what is left of it would come out solid in specks.)
+                left = cut_pieces(layer[..., 3] > 0.0, cut, piece)
+                layer[left, 3] = 0.0
+                line_info["cutPieces"] = line_info.get("cutPieces", 0) + int(left.sum())
         if touch["shade"] in ("hatch", "both"):
             # The shadows hatched in the finest pen (not leaves: told by their shade's tone; not the far band; not a
             # ベタ, where a stroke would come out white), ending where the texture lines end.

@@ -368,47 +368,27 @@ def value_steps(base: np.ndarray, shade: np.ndarray, n: int, upright: np.ndarray
     return np.where(black, base, np.where(shade, np.minimum(lit + 1, n - 2), lit)).astype(np.int64)
 
 
-#: A room's floor in one grey on more than this share of the picture is toned only near what stands on it and
-#: round it (r24: "the floor one 10 % from the front to the back", 44–70 % of seven rooms in four groups of critics,
-#: "a 3DCG floor"; they asked for the tone at the furniture's feet and the open floor white, the grey under 30 %).
+#: A room's floor in one grey on more than this share of the picture is the paper beyond the shadows things cast on
+#: it (r24: "the floor one 10 % from the front to the back", 44–70 % of seven rooms in four groups of critics, "a 3DCG
+#: floor"). Its grey kept anywhere else had a shape no pen gives it: r25 within a square round each thing ("staircase-
+#: shaped white cut-outs"), r26 within 8 mm straight down the page ("a band always 94 px high under a thing's lower
+#: edge"), r27 near things in the model ("the edge a wavy curve, an occlusion's blur screened: 61 % of the floor's
+#: grey outside any cast shadow", 3862 3794 3793). The cast shadows (hatched or toned) and the joints tell the floor.
 FLOOR_TONED_MOST = 0.3
-#: …where it is near what stands on it in the room itself (the share of the sky's half over the floor clear of
-#: things within the contact's reach, CONTACT_M: under this, from the most open that keeps the grey under
-#: the share to the least). In the model, not on the page: the grey follows the floor's perspective, round each leg
-#: and along a wall's foot. (r26, kept within 8 mm straight down the page under each thing: "a band always 94 px
-#: high under a thing's lower edge, its sides square to the page, not along the floor", three groups of critics,
-#: five rooms; r25, within a square round them: "staircase-shaped white cut-outs".) (Within a desk's height, the
-#: ベタ's reach, a classroom's whole floor is near its desks: 37 % grey, T41.) (Not all white: r10 and r20
-#: asked for the floor toned, "the floor's empty white squares 25 %".)
-FLOOR_NEAR_OPEN = (0.95, 0.9, 0.85, 0.8, 0.75, 0.7, 0.65, 0.6)
-#: The occlusion is smoothed over this (mm) first (its few samples would rag the grey's edge), and a piece of grey
-#: narrower than FLOOR_PIECE_MM goes (a hairline of grey under a chair's thin leg reads as a line, as a drip).
-FLOOR_SMOOTH_MM = 0.5
-FLOOR_PIECE_MM = 2.0
 
 
-def floor_edges(out: np.ndarray, floor: np.ndarray, shown: np.ndarray, reach: np.ndarray, px_per_mm: float, steps=TONE_STEPS) -> np.ndarray:
-    """A room's floor (`floor`) whose lightest grey covers over FLOOR_TONED_MOST of the picture (`shown`): that grey
-    kept where the floor is near things in the room (`reach`, the share of its sky's half clear of them, 0–1, under
-    the most open of FLOOR_NEAR_OPEN that keeps it under the share, or the least), the open floor beyond it the
-    paper. Darker greys and black stay."""
+def floor_edges(out: np.ndarray, floor: np.ndarray, shown: np.ndarray, steps=TONE_STEPS) -> np.ndarray:
+    """A room's floor (`floor`, out of the cast shadows) whose lightest grey covers over FLOOR_TONED_MOST of the
+    picture (`shown`): that grey the paper. A floor under the share keeps its one flat grey; darker greys and black
+    stay."""
     total = float(shown.sum())
-    n = len(steps)
-    if n < 3 or total == 0:
+    if len(steps) < 3 or total == 0:
         return out
-    index = to_steps(out, steps)
-    grey = floor & shown & (index == 1)
+    grey = floor & shown & (to_steps(out, steps) == 1)
     if float(grey.sum()) <= FLOOR_TONED_MOST * total:
         return out
-    near = blur(reach, max(1, round(FLOOR_SMOOTH_MM * px_per_mm)))
-    r = max(1, round(FLOOR_PIECE_MM * px_per_mm / 2))
-    keep = grey
-    for t in FLOOR_NEAR_OPEN:
-        keep = grey & _grow(_erode(grey & (near < t), r), r)
-        if float(keep.sum()) <= FLOOR_TONED_MOST * total:
-            break
     res = out.copy()
-    res[grey & ~keep] = float(steps[0])
+    res[grey] = float(steps[0])
     return res
 
 
@@ -582,11 +562,18 @@ def whole_beta(
     standing = walls & (share >= BETA_SURFACE)
     flat = beta & ~upright & (open_sky < flat_under)
     r = max(1, round(BETA_LEAST_MM * px_per_mm / 2))
-    flat = _grow(_erode(flat, r), r) & flat
+    # A standing face's black no narrower than a floor's either (r27: "a rug's thin side black, a 12 px (1 mm) line
+    # 2.4 times the near outlines, the strongest black in the picture", 3811 3831): a thin face is told by its line.
+    out = _grow(_erode(standing | flat, r), r) & (standing | flat)
+    # The black's ragged edges and pinholes closed up on the things it is on (r27: "a chair's curved back a jagged
+    # black, its edge in steps, white squares in it", 3794: lit specks of a curved face in its shade).
+    if out.any():
+        thing = keys // (SURFACE_BINS + 1) ** 3
+        out |= _erode(_grow(out, r), r) & np.isin(thing, np.unique(thing[out]))
     # (No piece left under BETA_PIECE_MM² of the paper: a thin diagonal shade opened by a square leaves a row of
     # black squares at its ends, r19 "jagged steps, lumps of black where no edge is", 3811.)
-    flat &= ~fragments(flat, round((BETA_PIECE_MM * px_per_mm) ** 2))
-    return standing | flat
+    out &= ~fragments(out, round((BETA_PIECE_MM * px_per_mm) ** 2))
+    return out
 
 
 #: A picture's black at least this share, where it has shade deep enough for it: with less, the depth asked of a
