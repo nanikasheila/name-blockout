@@ -1036,9 +1036,9 @@ ROOM_FLOOR_STEP = 1
 
 def plan_values(finished, lit_tones, shadow, where, surfaces, big_walls, ceiling, facing_up, indoors, palette, distance, keyed, upright):
     """The finished densities with each face's value from one table (finish.value_steps): its material's tone lit
-    a step lighter, its shade and cast shadow a step over that; a room's walls and ceiling white (or a step lighter
-    than a dark paint), its floor at least ROOM_FLOOR_STEP. Then one grey over ONE_TONE_MOST of the picture lightened
-    on its lit faces, farthest first (finish.spread_tones), and each shadow a step over its face lit again
+    (a pale paint white on a building outdoors), its shade and cast shadow a step over that; a room's walls and
+    ceiling as finished (by their turn), its floor at least ROOM_FLOOR_STEP. Then one grey over ONE_TONE_MOST of the
+    picture lightened on its lit faces (not a room's floor), farthest first (finish.spread_tones), and each shadow a step over its face lit again
     (finish.shade_after). A face's marks (a joint, a grain: pixels off its face's step) and black stay as finished."""
     n = len(palette)
     s = np.asarray(palette, dtype=np.float32)
@@ -1058,11 +1058,13 @@ def plan_values(finished, lit_tones, shadow, where, surfaces, big_walls, ceiling
             floor = up & np.isin(surfaces, u[c >= FLOOR_SHARE * float(where.sum())])
         shell = (big_walls | ceiling) & where & ~floor
     shade = shadow & ~shell & ~floor
-    # (A pale paint the paper on a room's walls, and outdoors on a building's: not on a room's things, whose pale
-    # cloth or wood white left an armchair a hole in the picture, T34.)
-    steps = value_steps(base, shade, n, upright & (shell if indoors else True))
+    # (A pale paint the paper on a building's walls outdoors: not on a room's things, whose pale cloth or wood white
+    # left an armchair a hole in the picture, T34.)
+    steps = value_steps(base, shade, n, upright & (not indoors))
     steps = np.where(floor & (steps < n - 1), np.maximum(steps, ROOM_FLOOR_STEP), steps)
-    planned = where & ~marks & (now < n - 1)
+    # (A room's walls and ceiling as the room's lamps leave them: the wall showing most white, the others a step
+    # over, by their turn (r1, r7, r22: "the two walls, facing different ways, both white").)
+    planned = where & ~marks & (now < n - 1) & ~shell
     out = finished.copy()
     out[planned] = s[steps[planned]]
     lit_flat = facing_up & ~shadow
