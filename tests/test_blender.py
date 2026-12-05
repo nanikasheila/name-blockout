@@ -997,13 +997,17 @@ def test_develop_from_above_roof_white_windows_dark_lines_black(tmp_path):
     faint, full = ((alpha > 0.05) & (alpha < 0.5)).sum(), (alpha >= 0.5).sum()
     assert full > 500 and faint < full, (faint, full)
     assert lines[alpha > 0.05][:, :3].max() < 0.05  # and none is grey
-    # The lawn's texture: short blades all over it (the finest pen), none on the paving; each face of the lot
+    # The lawn's texture: short blades in its front (the finest pen), none on the paving; each face of the lot
     # keeps its kind for them.
     assert list(lot["nb_ground_kinds"])[0] == "草"
     assert [round(v.value, 2) for v in lot.data.attributes["nb_ground_kind"].data] == [0.25, 0.0]
     check = json.loads((tmp_path / "blockout" / "panel1" / r["take"] / "check.json").read_text(encoding="utf-8"))
     said = next(c["groundMarks"] for c in check["checks"] if "groundMarks" in c)
-    assert set(said) == {"草"} and said["草"]["marks"] > 200, said
+    # (The nearest of them only, within MARKS_BAND of the nearest, MARKS_MOST at the most: the lawn beyond is its tone.)
+    from name_blockout.groundmarks import MARKS_BAND, MARKS_MOST
+
+    assert set(said) == {"草"} and 50 < said["草"]["marks"] <= MARKS_MOST, said
+    assert said["草"]["toM"] <= said["草"]["fromM"] * MARKS_BAND + 0.01, said
 
     def inked(point) -> bool:
         if camera.project(point) is None:  # behind the camera

@@ -68,6 +68,7 @@ from ..finish import (
 from ..groundmarks import KIND_CODES, laid_streets
 from ..groundmarks import counts as mark_counts
 from ..groundmarks import draw as draw_marks
+from ..groundmarks import nearest as nearest_marks
 from ..groundmarks import spots as mark_spots
 from ..lines import (
     FADE_POWER,
@@ -1888,7 +1889,8 @@ def ground_marks(plan: dict, built: dict, out_dir: Path, distance: np.ndarray, f
     streets = (plan.get("surroundings") or {}).get("streets") or []
     street, line = laid_streets(kind, x, y, streets, street_lines(streets))
     px_per_mm = plan["render"]["dpi"] / 25.4
-    marks = mark_spots(kind, x, y, distance, px_per_mm, TEXTURE_REACH * foreground, street, near=foreground)
+    # The nearest of them only (groundmarks.MARKS_MOST): the lawn beyond is its tone.
+    marks = nearest_marks(mark_spots(kind, x, y, distance, px_per_mm, TEXTURE_REACH * foreground, street, near=foreground))
     if not os.environ.get(KEEP_ENV):
         (out_dir / "_spots.exr").unlink(missing_ok=True)
     on = (kind > 0.05) & ~street

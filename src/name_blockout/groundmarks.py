@@ -61,6 +61,14 @@ BLADE_ASIDE = 0.5
 BLADE_LEAN = 35.0
 BLADE_SHARE = (0.45, 0.9)
 LEAN_JITTER = 8.0
+#: The marks a picture gets at the most, the nearest: a lawn is told by its tone, its blades in the front of it
+#: only, as a pen draws a lawn (r25: "short strokes 1–2 px wide spread evenly over 45 % of the picture, 1249 specks
+#: under 30 px", "keep the blades to the lawn's near edge, none beyond 25 m, 150 specks a panel at the most"; a tuft
+#: is one or two blades).
+MARKS_MOST = 120
+#: …those within this many times the nearest mark's distance, thinned evenly to MARKS_MOST (a trial with the 75
+#: nearest alone: one fringe of blades along the picture's lower edge, 3.0–3.3 m off).
+MARKS_BAND = 1.6
 #: A dot of soil: as wide as this many pen widths; this many to a mark, within a blade's height of each other.
 DOT_WIDTHS = 1.3
 DOTS = 3
@@ -163,6 +171,20 @@ def spots(
             )
     out.sort(key=lambda s: (s["kind"], s["cell"]))
     return out
+
+
+def nearest(marks: list[dict], most: int = MARKS_MOST, band: float = MARKS_BAND) -> list[dict]:
+    """The marks within `band` times the nearest one's distance, `most` of them at the most (every so many, by
+    distance: as thick near as far within the band), in their order."""
+    if not marks:
+        return marks
+    first = min(m["distanceM"] for m in marks)
+    inside = [i for i, m in enumerate(marks) if m["distanceM"] <= first * band]
+    if len(inside) > most:
+        ranked = sorted(inside, key=lambda i: (marks[i]["distanceM"], i))
+        inside = [ranked[int(k * len(ranked) / most)] for k in range(most)]
+    kept = set(inside)
+    return [m for i, m in enumerate(marks) if i in kept]
 
 
 def laid_streets(kind: np.ndarray, x: np.ndarray, y: np.ndarray, streets: list[dict], lines: list[dict]) -> tuple[np.ndarray, np.ndarray]:

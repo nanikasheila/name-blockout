@@ -222,3 +222,18 @@ def test_within_the_foreground_a_tuft_shrinks_from_the_nearest_marks():
     alone = tall(draw([dict(far)], on, PX_PER_MM, 0.15))
     among = tall(draw([dict(far)] + [dict(near)] * 20, on, PX_PER_MM, 0.15))
     assert among < 0.75 * alone and among >= BLADE_MM[0] * 0.5, (alone, among)
+
+
+def test_a_picture_keeps_its_nearest_marks_only():
+    from name_blockout.groundmarks import MARKS_BAND, MARKS_MOST, nearest
+
+    # Marks from 2 m to 12 m off, many: none beyond MARKS_BAND × 2 m, MARKS_MOST at the most, spread over the band.
+    marks = [{"distanceM": 2.0 + 10.0 * k / 3000, "px": (k, 0)} for k in range(3000, -1, -1)]
+    kept = nearest(marks)
+    far = [m["distanceM"] for m in kept]
+    assert len(kept) == MARKS_MOST
+    assert max(far) <= 2.0 * MARKS_BAND and max(far) > 2.0 * MARKS_BAND - 0.1 and min(far) == 2.0
+    # In their order, and all of them when few and near.
+    assert far == sorted(far, reverse=True)
+    few = [{"distanceM": 2.0}, {"distanceM": 2.5}, {"distanceM": 9.0}]
+    assert nearest(few) == few[:2]

@@ -141,6 +141,15 @@ def _outline_points(o: dict) -> list:
     return [q for ring in rings for q in ring] if rings else o["footprintM"]
 
 
+def _within(q, pos, reach: float) -> list:
+    """`q` (x, y), brought in along its bearing from `pos` to `reach` at the most."""
+    dx, dy = q[0] - pos[0], q[1] - pos[1]
+    d = math.hypot(dx, dy)
+    if d <= reach:
+        return [q[0], q[1]]
+    return [round(pos[0] + dx * reach / d, 3), round(pos[1] + dy * reach / d, 3)]
+
+
 def build_top(plan: dict, outlines: list[dict] | None = None, cut: dict | None = None) -> dict:
     """The top view of a plan as data. `outlines`: what a place holds (measure.footprints: "name", "footprintM",
     "ringsM", "sectionM", "heightM", "ground"); `cut`: where the place is cut as a floor plan (measure.indoor_cut),
@@ -157,6 +166,11 @@ def build_top(plan: dict, outlines: list[dict] | None = None, cut: dict | None =
         if p.get("feetM"):
             placed = {"centreM": [p["feetM"][0], p["feetM"][1], 0.0], "sizeM": [0.5, 0.5, 1.6]}
             things.append(_thing({"id": p["id"], "label": f"ラフの人物 {p['id']}", "placed": placed}, "figure", pos))
+        elif p.get("guessM"):
+            # (Cut by the panel's edge: where its head says, a standing person's height over the floor.)
+            placed = {"centreM": [p["guessM"][0], p["guessM"][1], 0.0], "sizeM": [0.5, 0.5, 1.6]}
+            label = f"ラフの人物 {p['id']}（頭から）"
+            things.append(_thing({"id": p["id"], "label": label, "placed": placed}, "figure", pos))
     room = plan.get("room")
     outlines = outlines or []
 
@@ -215,6 +229,11 @@ def build_top(plan: dict, outlines: list[dict] | None = None, cut: dict | None =
     if plan.get("seenFloorM"):
         # As the scene shows it (blender/measure.py): ended by the walls and what stands in the way.
         seen_ground = plan["seenFloorM"]
+        if cut and cut.get("roomReachM"):
+            # Indoors, within the room's reach: the ground seen through a window (the town laid round a room, 450 m
+            # off) is not the room's floor (r25: "a 20 × 10 m room 49 × 24 px, 1 cell 50 m, the furniture's names
+            # over each other", two office panels).
+            seen_ground = [_within(q, pos, reach) for q in seen_ground]
 
     # Up and down: the picture's top and bottom edges (their middles) above or below the level, and how far off the
     # ground they meet it (the top's None when it is over the horizon): what of the place can show at all.

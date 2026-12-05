@@ -157,6 +157,26 @@ def height_over(eye, feet, top_ray) -> float:
     return eye[2] + t * top_ray[2] - feet[2]
 
 
+#: A figure cut by the panel's lower edge (no feet) is taken to stand where the ray through its top is this high
+#: over the eye's floor (BODY_M: a standing person's head), for the top view only: where the rough puts it, to check
+#: the camera and the things before it by (r25: "the rough's people are shown in the top view of 1 panel of 7", "a
+#: figure cut at the waist placed 5–6.8 m off where its head says 1.5–2.5 m"). Not farther than this (m).
+GUESS_MOST_M = 30.0
+
+
+def cut_feet(eye, top_ray, floor_z: float, body: float = BODY_M):
+    """Where (world x, y, z on the floor) a figure with no feet stands, if its top (the ray `top_ray` from `eye`) is
+    `body` over the floor at `floor_z`; None when the ray never comes down to that height ahead (a head over the eye
+    seen level or from below) or does so beyond GUESS_MOST_M."""
+    if top_ray[2] >= -1e-6:
+        return None
+    t = (floor_z + body - eye[2]) / top_ray[2]
+    across = (top_ray[0] ** 2 + top_ray[1] ** 2) ** 0.5
+    if t <= 0.0 or t * across > GUESS_MOST_M:
+        return None
+    return (eye[0] + t * top_ray[0], eye[1] + t * top_ray[1], floor_z)
+
+
 def a_person(height: float) -> bool:
     return PERSON_M[0] <= height <= PERSON_M[1]
 

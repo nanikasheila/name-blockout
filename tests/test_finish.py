@@ -476,7 +476,7 @@ def test_one_table_gives_a_face_lit_its_material_and_its_shade_a_step_over():
     assert F.value_steps(base, shade, 5, upright=False)[:5].tolist() == [0, 1, 2, 3, 4]
 
 
-def test_a_room_floor_in_one_grey_is_toned_round_what_stands_on_it():
+def test_a_room_floor_in_one_grey_is_toned_just_under_what_stands_on_it():
     # A 200 × 200 floor in 10 %, a desk 20 px square in its middle: over FLOOR_TONED_MOST of the picture grey.
     out = np.full((200, 200), 0.1, dtype=np.float32)
     floor = np.ones((200, 200), dtype=bool)
@@ -486,8 +486,10 @@ def test_a_room_floor_in_one_grey_is_toned_round_what_stands_on_it():
     got = F.floor_edges(out, floor, shown, px_per_mm=4.0, steps=SCREEN)
     grey = floor & (got == np.float32(0.1))
     assert float(grey.sum()) <= F.FLOOR_TONED_MOST * shown.sum()
-    # The grey is round the desk, the open floor (a corner, the picture's edge not an edge) the paper.
-    assert grey[88, 100] and grey[100, 112]
+    # The grey is just under the desk, as its shadow falls: its sides the desk's, no square round it; the open
+    # floor (above and beside it, a corner, the picture's edge not an edge) the paper.
+    assert grey[112, 100] and grey[112, 91] and grey[112, 108]
+    assert not grey[88, 100] and not grey[100, 112] and not grey[112, 88] and not grey[112, 111]
     assert got[5, 5] == 0.0 and got[195, 100] == 0.0
     # The desk's own tone stays.
     assert (got[~floor] == np.float32(0.5)).all()
@@ -499,3 +501,13 @@ def test_a_room_floor_mostly_paper_already_is_left_as_it_is():
     floor = np.ones((100, 100), dtype=bool)
     shown = np.ones((100, 100), dtype=bool)
     assert (F.floor_edges(out, floor, shown, px_per_mm=4.0, steps=SCREEN) == out).all()
+
+
+def test_no_grey_hangs_under_a_thin_leg():
+    out = np.full((200, 200), 0.1, dtype=np.float32)
+    floor = np.ones((200, 200), dtype=bool)
+    floor[90:110, 90:110] = False  # a desk
+    floor[60:150, 40:42] = False  # a leg 2 px wide (0.5 mm at 4 px/mm)
+    out[~floor] = 0.5
+    got = F.floor_edges(out, floor, np.ones((200, 200), dtype=bool), px_per_mm=4.0, steps=SCREEN)
+    assert got[155, 41] == 0.0 and got[112, 100] == np.float32(0.1)

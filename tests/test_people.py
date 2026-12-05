@@ -275,3 +275,20 @@ def test_a_plants_pot_is_the_small_thing_under_its_foot():
     assert not pot_under((1.0, -6.0, 0.0), (5.0, -2.0, 0.45), *plant)  # a low table far wider than it
     assert not pot_under((3.0, -4.0, 0.0), (3.5, -3.5, 0.1), *plant)  # a mat on the floor, well under its foot
     assert not pot_under((5.0, -4.0, 0.0), (5.4, -3.6, 0.45), *plant)  # another pot beside it
+
+
+def test_a_figure_with_no_feet_stands_where_its_head_is_a_person_s_height():
+    from name_blockout.people import BODY_M, GUESS_MOST_M, cut_feet
+
+    eye = (0.0, 0.0, 2.24)
+    # A ray 20° down: the head at BODY_M over the floor (z 0) (2.24 − 1.6) / tan 20° = 1.76 m off.
+    import math
+
+    ray = (math.cos(math.radians(20)), 0.0, -math.sin(math.radians(20)))
+    x, y, z = cut_feet(eye, ray, 0.0)
+    assert abs(x - (2.24 - BODY_M) / math.tan(math.radians(20))) < 1e-6 and y == 0.0 and z == 0.0
+    # Level or up: no guess; nor beyond GUESS_MOST_M.
+    assert cut_feet(eye, (1.0, 0.0, 0.0), 0.0) is None
+    assert cut_feet((0.0, 0.0, 1.5), ray, 0.0) is None
+    shallow = (1.0, 0.0, -0.001)
+    assert cut_feet(eye, shallow, 0.0) is None and (2.24 - BODY_M) / 0.001 > GUESS_MOST_M

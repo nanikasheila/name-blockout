@@ -255,3 +255,24 @@ def test_the_top_view_says_what_the_picture_reaches_up_and_down():
     words = camera_words({"camera": {**cam, "upDownDeg": [11.8, -5.1], "groundFromM": 2566.0, "groundToM": None}})
     assert "上端 +12°〜下端 -5°" in words and "2566.0 m 先から地平線まで" in words
     assert "地面は写らない" in camera_words({"camera": {**cam, "upDownDeg": [30.0, 5.0], "groundFromM": None, "groundToM": None}})
+
+
+def test_the_rough_s_people_stand_in_the_top_view_where_their_feet_or_heads_say():
+    plan = _plan()
+    plan["people"] = [{"id": "r1", "feetM": [1.0, 4.0, 0.0]}, {"id": "r2", "guessM": [-1.0, 2.0, 0.0]}, {"id": "r3"}]
+    by_id = {t["id"]: t for t in build_top(plan)["things"]}
+    assert by_id["r1"]["kind"] == "figure" and by_id["r1"]["centreM"] == [1.0, 4.0]
+    assert by_id["r2"]["centreM"] == [-1.0, 2.0] and "頭から" in by_id["r2"]["label"]
+    assert "r3" not in by_id
+
+
+def test_indoors_the_ground_seen_through_a_window_is_not_the_room_s_floor():
+    import math
+
+    plan = copy.deepcopy(_plan())
+    cam = plan["camera"]["positionM"]
+    plan["seenFloorM"] = [[cam[0] + 3.0, cam[1]], [cam[0], cam[1] + 450.0]]
+    top = build_top(plan, cut={"floorM": 0.0, "ceilingM": 3.0, "cutM": 1.2, "roomReachM": 10.0})
+    far = max(math.hypot(q[0] - cam[0], q[1] - cam[1]) for q in top["groundSeenM"])
+    assert far <= top["reachM"] + 1e-3 and top["reachM"] < 30
+    assert top["groundSeenM"][0] == [cam[0] + 3.0, cam[1]]

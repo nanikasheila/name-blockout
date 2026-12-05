@@ -372,18 +372,49 @@ def value_steps(base: np.ndarray, shade: np.ndarray, n: int, upright: np.ndarray
 #: round it (r24: "the floor one 10 % from the front to the back", 44–70 % of seven rooms in four groups of critics,
 #: "a 3DCG floor"; they asked for the tone at the furniture's feet and the open floor white, the grey under 30 %).
 FLOOR_TONED_MOST = 0.3
-#: …within this far (mm on the page) of them at the most, and at least FLOOR_EDGE_LEAST_MM (or the floor stays as
-#: it was: a hairline of grey round each leg reads as a line, not a tone). (Not less grey: r10 and r20 asked for the
-#: floor toned, not white, "the floor's empty white squares 25 %".)
-FLOOR_EDGE_MOST_MM = 12.0
+#: …just under them on the page, within this far (mm) at the most, and at least FLOOR_EDGE_LEAST_MM (or the floor
+#: stays as it was: a hairline of grey under each leg reads as a line, not a tone). Under, as a thing's shadow on the
+#: floor falls: the grey's top is the thing's own foot, its sides the thing's, its foot the same outline lower. (r25,
+#: kept within a square round them: "staircase-shaped white cut-outs", "edges square to the page that follow no
+#: line and no shadow", three groups of critics, four rooms.) (Not less grey: r10 and r20 asked for the floor toned,
+#: not white, "the floor's empty white squares 25 %".)
+FLOOR_EDGE_MOST_MM = 8.0
 FLOOR_EDGE_LEAST_MM = 2.0
+#: …and at least this wide (mm) across the page: under a chair's leg or a desk's thin leg no grey (a trial: grey
+#: strips 1–2 mm wide hanging under each leg, as drips).
+FLOOR_EDGE_WIDE_MM = 3.0
+
+
+def _run_across(mask: np.ndarray, k: int) -> np.ndarray:
+    """Where `mask` holds k pixels across in a row through the pixel (an opening along the rows: runs narrower than
+    k pixels gone, the rest as they were)."""
+    if k <= 1:
+        return mask
+    c = np.zeros(mask.shape[:-1] + (mask.shape[-1] + 1,), dtype=np.int32)
+    np.cumsum(mask.astype(np.int32), axis=-1, out=c[..., 1:])
+    w = mask.shape[-1]
+    starts = np.arange(w - k + 1)
+    full = (c[..., starts + k] - c[..., starts]) == k  # a run of k from each start
+    out = np.zeros_like(mask)
+    for j in range(k):
+        out[..., j : j + w - k + 1] |= full
+    return out
+
+
+def under_count(mask: np.ndarray, r: int) -> np.ndarray:
+    """How many of the `r` pixels just above each pixel (in its column, up the page) are set."""
+    c = np.zeros((mask.shape[0] + 1,) + mask.shape[1:], dtype=np.int32)
+    np.cumsum(mask.astype(np.int32), axis=0, out=c[1:])
+    rows = np.arange(mask.shape[0])
+    top = np.maximum(rows - r, 0)
+    return c[rows] - c[top]
 
 
 def floor_edges(out: np.ndarray, floor: np.ndarray, shown: np.ndarray, px_per_mm: float, steps=TONE_STEPS) -> np.ndarray:
     """A room's floor (`floor`) whose lightest grey covers over FLOOR_TONED_MOST of the picture (`shown`): that grey
-    kept within a distance of what is not the floor (a desk's legs, a wall's foot: the widest of whole millimetres
-    from FLOOR_EDGE_MOST_MM down that keeps it under the share), and the open floor beyond it the paper. The picture's
-    own edge is not an edge. Darker greys and black stay."""
+    kept just under what is not the floor (a desk's legs, a wall's foot: within the widest of whole millimetres from
+    FLOOR_EDGE_MOST_MM down that keeps it under the share, straight down the page), and the open floor beyond it the
+    paper. The picture's own edge is not an edge. Darker greys and black stay."""
     total = float(shown.sum())
     n = len(steps)
     if n < 3 or total == 0:
@@ -392,11 +423,11 @@ def floor_edges(out: np.ndarray, floor: np.ndarray, shown: np.ndarray, px_per_mm
     grey = floor & shown & (index == 1)
     if float(grey.sum()) <= FLOOR_TONED_MOST * total:
         return out
-    near = ~(floor & shown)
+    stands = shown & ~floor
     keep = None
     for mm in range(int(FLOOR_EDGE_MOST_MM), int(FLOOR_EDGE_LEAST_MM) - 1, -1):
         r = max(1, round(mm * px_per_mm))
-        keep = grey & (box_count(near, r) > 0)
+        keep = _run_across(grey & (under_count(stands, r) > 0), max(1, round(FLOOR_EDGE_WIDE_MM * px_per_mm)))
         if float(keep.sum()) <= FLOOR_TONED_MOST * total:
             break
     else:

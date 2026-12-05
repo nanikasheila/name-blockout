@@ -240,6 +240,14 @@ def make_room(plan: dict, built: dict, shot: dict, named=()) -> list[dict]:
                         moved.append(f"{_name(obj)}（{len(gone)} 個）")
                 if moved:
                     entry["moved"] = moved
+        if person.feet is None:
+            # Where a figure with no feet stands, by its head (people.cut_feet), on the floor under the eye: for the
+            # top view.
+            below = [h for h in _hits(eye, Vector((0.0, 0.0, -1.0)), 4) if h[2].z >= UP_NZ and floorlike(h[1])]
+            top = Vector(cam.ray(((person.box[0] + person.box[2]) / 2, person.box[1]))).normalized()
+            guess = P.cut_feet(eye, top, below[0][3].z) if below else None
+            if guess is not None:
+                entry["guessM"] = [round(v, 3) for v in guess]
         # A movable thing between the eye and a head (a chair's back over a face, r7: three classroom panels) goes
         # too, and a plant seen where the head is, before or behind it (r9: a pot plant's dark leaves behind a face
         # in four panels, none of them in the rough); the rest that stands before it is told.
