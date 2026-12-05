@@ -138,8 +138,40 @@ def writing(groups) -> set[int]:
     return words
 
 
+def given_people(shot: dict) -> list[dict] | None:
+    """The people someone who read the rough gave (shot.rough.people, an answer: `name-blockout people`): each its box
+    (boxMm, paper mm) and whether its feet are drawn (feet: false when a desk, the panel's edge or anything hides
+    them), or None when nobody did. An empty list: the rough has nobody in it."""
+    given = (shot.get("rough") or {}).get("people")
+    if given is None:
+        return None
+    return [p if isinstance(p, dict) else {"boxMm": list(p)} for p in given]
+
+
+def _person(n: int, box, frame, feet: bool = True) -> Person | None:
+    a, b = frame.px((box[0], box[1])), frame.px((box[2], box[3]))
+    x0, y0 = max(0.0, min(a[0], b[0])), max(0.0, min(a[1], b[1]))
+    x1, y1 = min(float(frame.width), max(a[0], b[0])), min(float(frame.height), max(a[1], b[1]))
+    if x1 - x0 < 1 or y1 - y0 < 1:
+        return None
+    cut = not feet or y1 >= frame.height * (1.0 - CUT_SHARE)
+    head = (x0, y0, x1, y0 + min((y1 - y0) * HEAD_SHARE, frame.height * HEAD_MOST))
+    return Person(id=f"r{n}", box=(x0, y0, x1, y1), feet=None if cut else ((x0 + x1) / 2, y1), head=head)
+
+
 def people_of(shot: dict, frame) -> list[Person]:
-    """The people the rough shows in a shot's panel (frame: instruction.Frame), right to left as the rough gives them."""
+    """The people the rough shows in a shot's panel (frame: instruction.Frame), right to left as the rough gives them.
+
+    The boxes someone who read the rough gave (given_people) when there are any; else the rough's groups of lines
+    that look like a person (r29: in 14 panels of 21 the rough's lines touch, people, desks and the panel's border
+    one group, and nobody was found)."""
+    given = given_people(shot)
+    if given is not None:
+        out = []
+        for p in given:
+            if (person := _person(len(out) + 1, p["boxMm"], frame, p.get("feet", True))) is not None:
+                out.append(person)
+        return out
     groups = (shot.get("rough") or {}).get("groupsMm") or []
     balloons = [frame.px_box([b["boxMm"][:2], b["boxMm"][2:]]) for b in shot.get("balloons") or [] if b.get("boxMm")]
     words = writing(groups)

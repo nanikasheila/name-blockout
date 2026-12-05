@@ -337,3 +337,26 @@ def test_a_movable_thing_filling_the_panel_right_before_the_eye_is_taken_out(tmp
     assert len(said) == 1 and said[0].startswith("screen（カメラの前"), said
     assert len(bpy.data.objects["screen"].data.vertices) == 0
     assert all(len(bpy.data.objects[n].data.vertices) == 8 for n in ("wall_n", "floor"))
+
+
+def test_the_people_someone_who_read_the_rough_gave_come_first():
+    """When the rough's lines touch (people, desks and the border one group, r29: nobody found in 14 panels of 21),
+    the boxes a reader of the rough gave are the people; an empty list is a rough with nobody in it."""
+    shot = {
+        "frame": FRAME,
+        "rough": {
+            "groupsMm": [[15, 25, 200, 115]],
+            "people": [{"boxMm": [150, 40, 170, 100]}, {"boxMm": [40, 60, 70, 125]}],
+        },
+    }
+    frame = frame_of(FRAME)
+    assert P.people_of({**shot, "rough": {"groupsMm": [[15, 25, 200, 115]]}}, frame) == []
+    people = P.people_of(shot, frame)
+    assert [p.id for p in people] == ["r1", "r2"]
+    assert math.dist(people[0].feet, frame.px((160, 100))) < 1e-6
+    assert people[1].feet is None  # cut by the panel's lower edge (its box reaches past it)
+    assert people[1].box[3] == frame.height
+    assert P.people_of({**shot, "rough": {"groupsMm": [[150, 40, 170, 100]], "people": []}}, frame) == []
+    # Feet a desk hides: no feet, though the box ends inside the panel.
+    behind = P.people_of({**shot, "rough": {"people": [{"boxMm": [150, 40, 170, 80], "feet": False}]}}, frame)
+    assert len(behind) == 1 and behind[0].feet is None

@@ -577,3 +577,15 @@ def test_the_short_ends_a_nearer_thing_left_of_a_line_go():
     got = cut_pieces(mask, cut, 10)
     assert got[10, 22:30].all() and got[10, 34:39].all()
     assert not got[20].any() and not got[30].any()
+
+
+def test_the_nearest_things_are_told_apart_from_the_foreground_s_least():
+    """Outdoors the foreground counts from FOREGROUND_MIN_M; the nearest things' own distance is told too (the near
+    shadows are hatched round them only, r29 3804)."""
+    h, w = 40, 80
+    z = np.full((h, w), 1.0, dtype=np.float32)
+    thing = np.zeros((h, w), dtype=bool)
+    thing[10:30, 10:70] = True
+    z[10:30, 10:70] = 6.0  # a van 6 m off against the sky
+    _ink, info = boundary_lines(z, thing, None, None, 600 / 25.4)
+    assert info["foregroundM"] == 20.0 and info["nearestM"] == 6.0

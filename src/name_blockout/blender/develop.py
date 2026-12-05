@@ -145,6 +145,10 @@ TEXTURE_REACH = 4.0
 #: The shadows are hatched as far as this many foregrounds off: the near shadows (touch "both", the author's
 #: default; beyond, their tone alone).
 HATCH_REACH = 1.5
+#: …counted from the nearest things (not the foreground's least, 20 m outdoors: r29 3804, a house 10–20 m off behind a
+#: van 6.5 m off hatched over its tone, "the mid-ground the densest in the picture, six times the near van"), from
+#: this near (m) at least.
+HATCH_NEAR_LEAST_M = 4.0
 TEXTURE_END = 0.1
 #: Under the ceiling's light, a place's faces this high above the floor under the camera (m) are the ceiling (and
 #: what is over it): they let the light through.
@@ -1690,7 +1694,7 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
             )
             line_info["hatchDeg"] = round(slant, 1)
             hatch = hatching((h, w), dpi / 25.4, slant, touch["hatchMm"])
-            hatch *= where * hatch_reach(distance, line_info["foregroundM"], touch["shade"])
+            hatch *= where * hatch_reach(distance, line_info["foregroundM"], touch["shade"], line_info.get("nearestM"))
             black[..., 3] = np.maximum(black[..., 3], hatch)
             hatch_share = float((hatch > 0.5).mean())
         lines = _over(black, lines)
@@ -2183,12 +2187,15 @@ def texture_reach(distance: np.ndarray, foreground: float) -> np.ndarray:
     return np.clip((reach * (1.0 + TEXTURE_END) - distance) / (reach * TEXTURE_END), 0.0, 1.0).astype(np.float32)
 
 
-def hatch_reach(distance: np.ndarray, foreground: float, shade: str) -> np.ndarray:
+def hatch_reach(distance: np.ndarray, foreground: float, shade: str, nearest: float | None = None) -> np.ndarray:
     """How much of the hatching is kept at each pixel's distance (m): with "hatch", as far as the texture lines; with
-    "both" (the author's default, 2026-12-02), the near shadows only, HATCH_REACH foregrounds off (farther, the
-    shadow's tone alone)."""
-    near = HATCH_REACH / TEXTURE_REACH if shade == "both" else 1.0
-    return texture_reach(distance, foreground * near)
+    "both" (the author's default, 2026-12-02), the near shadows only, HATCH_REACH times as far as the nearest things
+    (`nearest`, unclamped; at least HATCH_NEAR_LEAST_M, and no farther than the foreground's reach): farther, the
+    shadow's tone alone."""
+    if shade != "both":
+        return texture_reach(distance, foreground)
+    near = foreground if nearest is None else min(foreground, max(nearest, HATCH_NEAR_LEAST_M))
+    return texture_reach(distance, near * HATCH_REACH / TEXTURE_REACH)
 
 
 #: A line's pixel at least this covered is drawn (all black), any less is not.

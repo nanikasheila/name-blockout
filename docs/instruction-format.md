@@ -34,7 +34,7 @@ name-studio などのネームの道具と name-blockout の間の約束です�
 | `frame` | 描く範囲 `boxMm`（コマの外接矩形＋塗り足し 3mm、紙面の中）・`dpi`・`sizePx`（四捨五入、書いてあれば照合）・コマの形 `shapeMm`・裁ち切り `openEdges` | 設計 |
 | `intent` | 背景なし `none`・背景の指示 `brief`・カメラの言葉 `camera`（eye/low/high、定規がないとき）・演出メモ・セリフ・ページのメモ・そのページのシーン `scene`（題 `title`・物語の時 `storyTime`・あらすじ `summary`） | 設計（`none`・`brief`・`camera`、`scene` は場所の手がかり）、ほかは人が読むだけ |
 | `balloons` | セリフのある吹き出しの枠 `[{"boxMm": [x0, y0, x1, y1]}]`（紙面の mm）。ラフの人物と見分けるのに使う | 開発 |
-| `rough` | ネームのラフ: 線のまとまり `groupsMm`（`[x0, y0, x1, y1]` の並び、name-studio がしっぽの向きに使う人物の見つけ方）。人物の立つ所をあけ、カメラの場所選びに使う（[phases.md](phases.md) のラフの人物） | 開発 |
+| `rough` | ネームのラフ: 線のまとまり `groupsMm`（`[x0, y0, x1, y1]` の並び、name-studio がしっぽの向きに使う人物の見つけ方）と、ラフを読んだ人か AI が答えた人物の枠 `people`（`[{"boxMm": [x0, y0, x1, y1], "feet": false}]`、`feet` は足もとが机やコマの端で見えないとき false。ふつうは `name-blockout people` で `要求/` の答えに置く。あれば線のまとまりより先に使い、空の並びは「人物なし」）。人物の立つ所をあけ、カメラの場所選びに使う（[phases.md](phases.md) のラフの人物） | 開発 |
 | `ruler` | 透視の定規: `points`（0〜3）・アイレベル `horizonMm`（コマの左右の辺の上の 2 点）・消失点 `vanishingMm`（1・2 はアイレベルの上、3 は縦の線が集まる点）・XYZ の線 `guidesMm` | 設計 |
 | `camera` | 定規からは決まらないこと: 高さ `heightM`・場所の中の位置 `positionM`・立ち位置の名前 `spot`・レンズ `lensMm`（消失点が 2 つ以上なら定規から決まる）と、書いた道具の計算 `hint` | 設計（`hint` は照合だけ） |
 | `place` | 場所: 素材の名前 `asset`、消失点 1・2 が場所の座標のどの向きか `axes`（例 `["+X", "+Y"]`）、中の物を動かす `moves`（`[{"object": "VAN", "positionM": [8.4, -18.7, 0], "turnDeg": 90}]`）、描かない物 `hide`（名前か名前の頭） | 設計 |

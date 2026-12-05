@@ -768,6 +768,11 @@ def test_the_default_hatches_the_near_shadows_only():
     distance = np.array([[1.0, 5.0 * HATCH_REACH, 5.0 * HATCH_REACH * 1.5, 5.0 * TEXTURE_REACH]], dtype=np.float32)
     assert hatch_reach(distance, 5.0, "both").tolist() == [[1.0, 1.0, 0.0, 0.0]]
     assert hatch_reach(distance, 5.0, "hatch").tolist() == [[1.0, 1.0, 1.0, 1.0]]
+    # Counted from the nearest things when they are nearer than the foreground's least (r29 3804: a house 10–20 m off
+    # behind a van 6.5 m off, both "near" by a 20 m foreground, hatched densest in the picture).
+    van = np.array([[6.5, 6.5 * HATCH_REACH, 15.0, 20.0]], dtype=np.float32)
+    assert hatch_reach(van, 20.0, "both", 6.5).tolist() == [[1.0, 1.0, 0.0, 0.0]]
+    assert hatch_reach(van, 20.0, "both").tolist() == [[1.0, 1.0, 1.0, 1.0]]
 
 
 @needs_blender

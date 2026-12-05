@@ -343,9 +343,23 @@
           }
         },
         "rough": {
-          "description": "ネームのラフの線のまとまり（触れ合う線をまとめた範囲、紙面 mm）。多くは人物。人の立つ所・顔の後ろの点検に使う。",
+          "description": "ネームのラフの線のまとまり（触れ合う線をまとめた範囲、紙面 mm）。多くは人物。人の立つ所・顔の後ろの点検に使う。people はラフを読んだ人か AI が答えた人物の枠（あればまとまりより先に使う。ふつうは name-blockout の要求/ の答え）。",
           "type": "object",
-          "properties": { "groupsMm": { "type": "array", "items": { "$ref": "#/$defs/box" } } },
+          "properties": {
+            "groupsMm": { "type": "array", "items": { "$ref": "#/$defs/box" } },
+            "people": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["boxMm"],
+                "properties": {
+                  "boxMm": { "$ref": "#/$defs/box" },
+                  "feet": { "description": "足もとが描かれているか（false: 机の後ろ・コマの端などで見えない）。", "type": "boolean" }
+                },
+                "additionalProperties": false
+              }
+            }
+          },
           "additionalProperties": false
         },
         "figures": {

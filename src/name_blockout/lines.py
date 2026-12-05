@@ -193,7 +193,9 @@ def natural_mass(natural: np.ndarray, r: int) -> np.ndarray:
 NATURAL_MASS_MM = 1.5
 
 
-def scales(z: np.ndarray, thing: np.ndarray, gap: np.ndarray, least: float = FOREGROUND_MIN_M) -> tuple[float, float]:
+def scales(
+    z: np.ndarray, thing: np.ndarray, gap: np.ndarray, least: float = FOREGROUND_MIN_M, most: float | None = None
+) -> tuple[float, float]:
     """The picture's foreground distance (m: where its nearest clear boundaries are) and the distance a thing
     against the sky would be at to make the picture's deepest boundaries (1 / their jump of 1/z): the first kept
     within `least` (FOREGROUND_MIN_M; indoors FOREGROUND_MIN_INDOOR_M)–D_REF_MAX, the second within
@@ -210,7 +212,8 @@ def scales(z: np.ndarray, thing: np.ndarray, gap: np.ndarray, least: float = FOR
         # nearest things are its foreground, and drawn as such (r11: a headquarters 1.2 km off, the panel's
         # subject, without one line).
         return float(near), float(max(near, deepest))
-    most = FOREGROUND_MOST_INDOOR_M if least < FOREGROUND_MIN_M else D_REF_MAX
+    if most is None:
+        most = FOREGROUND_MOST_INDOOR_M if least < FOREGROUND_MIN_M else D_REF_MAX
     return (float(min(most, max(least, near))), float(min(D_REF_MAX, max(D_REF_MIN, deepest))))
 
 
@@ -290,6 +293,7 @@ def boundary_depths(
     joints: dict | None = None,
     fade_power: float = FADE_POWER,
     mass_px: int = 0,
+    most: float | None = None,
 ) -> tuple[np.ndarray, float, float]:
     """How deep the boundary at each pixel is (0: none … 1: the deepest), marked on the boundary's near side; the
     foreground distance (`d_ref`) and the deepest boundaries' distance (`deepest`) used.
@@ -320,7 +324,7 @@ def boundary_depths(
     gap[0, :] = gap[-1, :] = 0.0
     gap[:, 0] = gap[:, -1] = 0.0
     if d_ref is None or deepest is None:
-        found = scales(z, thing, gap, least)
+        found = scales(z, thing, gap, least, most)
         d_ref = found[0] if d_ref is None else d_ref
         deepest = found[1] if deepest is None else deepest
     if ground is not None:
@@ -591,6 +595,11 @@ def boundary_lines(
         # folds of a room's furniture made the near band's median the finest, r19 trial.)
         "outlinesMm": widths_report(np.where(joints.get("outline", np.zeros(width.shape, dtype=bool)) & ~joint_px, mm, 0.0), z, bands),
     }
+    # Where the nearest things are, unclamped (the foreground counts from FOREGROUND_MIN_M outdoors): the near shadows
+    # are hatched round them only (develop.hatch_reach).
+    info["nearestM"] = round(
+        d_ref if least < FOREGROUND_MIN_M else boundary_depths(z, lined, ground=ground, least=D_REF_MIN, most=D_REF_MAX)[1], 2
+    )
     if least < FOREGROUND_MIN_M:
         info["bandsM"] = {k: [round(lo, 2), round(hi, 2) if math.isfinite(hi) else None] for k, (lo, hi) in room_bands(d_ref).items()}
     return shrink(drawn, by), info
