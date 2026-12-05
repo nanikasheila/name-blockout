@@ -1037,15 +1037,29 @@ ROOM_FLOOR_STEP = 1
 
 
 def plan_values(
-    finished, lit_tones, shadow, where, surfaces, big_walls, ceiling, facing_up, indoors, palette, distance, keyed, upright, px_per_mm=None
+    finished,
+    lit_tones,
+    shadow,
+    where,
+    surfaces,
+    big_walls,
+    ceiling,
+    facing_up,
+    indoors,
+    palette,
+    distance,
+    keyed,
+    upright,
+    px_per_mm=None,
+    reach=None,
 ):
     """The finished densities with each face's value from one table (finish.value_steps): its material's tone lit
     (a pale paint white on a building outdoors), its shade and cast shadow a step over that; a room's walls and
     ceiling as finished (by their turn), its floor at least ROOM_FLOOR_STEP. Then one grey over ONE_TONE_MOST of the
     picture lightened on its lit faces (not a room's floor), farthest first (finish.spread_tones), and each shadow a step over its face lit again
     (finish.shade_after). A face's marks (a joint, a grain: pixels off its face's step) and black stay as finished.
-    A room's floor in one grey over most of the picture is toned only round what stands on it (finish.floor_edges,
-    `px_per_mm` the page's)."""
+    A room's floor in one grey over most of the picture is toned only near what stands on it (finish.floor_edges,
+    `px_per_mm` the page's, `reach` the share of each pixel's sky clear of things within CONTACT_M)."""
     n = len(palette)
     s = np.asarray(palette, dtype=np.float32)
     if n < 3 or not where.any():
@@ -1076,8 +1090,8 @@ def plan_values(
     lit_flat = facing_up & ~shadow
     out, _ = spread_tones(out, planned & ~shade & ~floor, lit_flat, distance, palette, faces=surfaces)
     out = shade_after(out, shade & planned, planned, surfaces, surfaces // (SURFACE_BINS + 1) ** 3, palette, paper=not indoors)
-    if indoors and px_per_mm and floor.any():
-        out = floor_edges(out, floor & ~shadow & ~marks, where, px_per_mm, palette)
+    if indoors and px_per_mm and reach is not None and floor.any():
+        out = floor_edges(out, floor & ~shadow & ~marks, where, reach, px_per_mm, palette)
     return out
 
 
@@ -1562,6 +1576,7 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
             tone_keys >= 0,
             upright,
             plan["render"]["dpi"] / 25.4,
+            open_sky,
         )
     tone[..., :3] = (1.0 - finished)[..., None]
     if tone_keys is not None and contact_steps.any():

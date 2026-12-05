@@ -175,7 +175,12 @@ def run_blockout(
         # Room for the rough's people: the place's movable things out of where they stand.
         from .checks import named_things
 
-        people = bpeople.make_room(plan, built, shot, {k for k, _ in named_things(data, shot)})
+        named = {k for k, _ in named_things(data, shot)}
+        cleared = bpeople.clear_near(plan, built, shot, named)
+        if cleared:
+            plan["notes"].append("ラフにない物がカメラのすぐ前でコマを大きくふさぐので外した: " + "・".join(cleared))
+            log(f"{label}: {plan['notes'][-1]}")
+        people = bpeople.make_room(plan, built, shot, named)
         if people:
             plan["people"] = people
             said = people_words(people)

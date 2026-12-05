@@ -245,7 +245,12 @@ def make_room(plan: dict, built: dict, shot: dict, named=()) -> list[dict]:
             # top view.
             below = [h for h in _hits(eye, Vector((0.0, 0.0, -1.0)), 4) if h[2].z >= UP_NZ and floorlike(h[1])]
             top = Vector(cam.ray(((person.box[0] + person.box[2]) / 2, person.box[1]))).normalized()
-            guess = P.cut_feet(eye, top, below[0][3].z) if below else None
+            # (Not when its head is cut by the panel's top too: the box's top is the frame's, not the head's; nor
+            # past a wall or a glass wall. r26: two figures cut at the top and the waist placed 8.8 m off, out past
+            # the living room's glass, "the people stand outside", three groups of critics.)
+            guess = P.cut_feet(eye, top, below[0][3].z) if below and not P.head_cut(person.box, frame.height) else None
+            if guess is not None and _walled(eye, Vector(guess), below[0][3].z, hidden):
+                guess = None
             if guess is not None:
                 entry["guessM"] = [round(v, 3) for v in guess]
         # A movable thing between the eye and a head (a chair's back over a face, r7: three classroom panels) goes
@@ -326,3 +331,53 @@ def make_room(plan: dict, built: dict, shot: dict, named=()) -> list[dict]:
             entry["bodyInFront"] = sorted(names)
         found.append(entry)
     return found
+
+
+def clear_near(plan: dict, built: dict, shot: dict, named=()) -> list[str]:
+    """Take out the place's movable things right before the eye that fill much of the panel (people.NEAR_CLUTTER_M,
+    NEAR_CLUTTER_SHARE), when the shot has a rough; what was taken out, for the notes. The author's own things stay,
+    and the kinds the words name."""
+    from ..locate import place_kind
+
+    if not (shot.get("rough") or {}).get("groupsMm"):
+        return []
+    place = [o for o in built.get("place") or [] if o.type == "MESH" and not o.hide_render and place_kind(o.name) not in set(named)]
+    if not place:
+        return []
+    try:
+        cam = fit_camera(shot)
+    except CameraError:
+        return []
+    if cam is None:
+        return []
+    frame = frame_of(shot["frame"])
+    eye = Vector(cam.position)
+    n = P.NEAR_CLUTTER_RAYS
+    counts: dict[tuple[str, int], int] = {}
+    cache: dict[str, list[dict]] = {}
+    for i in range(n):
+        for j in range(n):
+            q = ((i + 0.5) / n * frame.width, (j + 0.5) / n * frame.height)
+            hits = _hits(eye, Vector(cam.ray(q)).normalized(), 1)
+            if not hits or hits[0][0] > P.NEAR_CLUTTER_M or floorlike(hits[0][1]) or hits[0][1] not in place:
+                continue
+            obj, at = hits[0][1], hits[0][3]
+            if obj.name not in cache:
+                cache[obj.name] = pieces(obj)
+            for k, piece in enumerate(cache[obj.name]):
+                lo, hi = piece["min"], piece["max"]
+                if all(lo[a] - TOUCH_M <= at[a] <= hi[a] + TOUCH_M for a in range(3)) and P.movable(lo, hi):
+                    counts[(obj.name, k)] = counts.get((obj.name, k), 0) + 1
+                    break
+    gone: dict[str, list[dict]] = {}
+    said = []
+    for (name, k), c in sorted(counts.items(), key=lambda kv: -kv[1]):
+        if c < P.NEAR_CLUTTER_SHARE * n * n:
+            continue
+        gone.setdefault(name, []).append(cache[name][k])
+        said.append(f"{_name(bpy.data.objects[name])}（カメラの前、コマの {round(100 * c / (n * n))}%）")
+    for name, ps in gone.items():
+        _delete(bpy.data.objects[name], [i for p in ps for i in p["verts"]])
+    if gone:
+        bpy.context.view_layer.update()
+    return said

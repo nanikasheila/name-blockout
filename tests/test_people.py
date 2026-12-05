@@ -292,3 +292,47 @@ def test_a_figure_with_no_feet_stands_where_its_head_is_a_person_s_height():
     assert cut_feet((0.0, 0.0, 1.5), ray, 0.0) is None
     shallow = (1.0, 0.0, -0.001)
     assert cut_feet(eye, shallow, 0.0) is None and (2.24 - BODY_M) / 0.001 > GUESS_MOST_M
+
+
+def test_a_figure_cut_by_the_panel_s_top_has_no_head_to_go_by():
+    from name_blockout.people import head_cut
+
+    assert head_cut((10.0, 0.0, 200.0, 900.0), 946.0) and head_cut((10.0, 20.0, 200.0, 900.0), 946.0)
+    assert not head_cut((600.0, 613.0, 900.0, 946.0), 946.0)
+
+
+@needs_blender
+def test_a_movable_thing_filling_the_panel_right_before_the_eye_is_taken_out(tmp_path):
+    """r26 3811: a sofa's back 1.9 m before the eye over a third of the panel, in no rough. A movable thing that near
+    filling NEAR_CLUTTER_SHARE of the panel goes (said so), when there is a rough; the walls stay; with no rough,
+    nothing goes."""
+    import bpy
+    from mathutils import Vector
+    from test_locate import _room_blend
+
+    from name_blockout.blender.people import clear_near
+    from name_blockout.camera import fit_camera
+
+    _room_blend(tmp_path / "素材")
+    frame = frame_of(FRAME)
+    w, h = frame.width, frame.height
+    truth = true_camera(w, h, 520.0, 35.0, 0.0, 0.0, (w / 2, h / 2))
+    shot = shot_from_camera(truth, 2)
+    shot.update({"camera": {"positionM": [5.6, 5.6, 1.2]}, "place": {"asset": "離れ", "axes": ["-X", "-Y"]}})
+    cam = fit_camera(shot)
+    # A screen 1 m wide and 1.9 m tall, 1.2 m along the view from the eye.
+    ahead = Vector(cam.ray((w / 2, h / 2))).normalized()
+    mid = Vector(cam.position) + ahead * 1.2
+    mesh = bpy.data.meshes.new("screen")
+    verts = [(mid.x + sx * 0.5, mid.y + sy * 0.5, 0.1 + sz * 1.9) for sx in (-1, 1) for sy in (-1, 1) for sz in (0, 1)]
+    mesh.from_pydata(verts, [], [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)])
+    bpy.context.scene.collection.objects.link(bpy.data.objects.new("screen", mesh))
+    bpy.context.view_layer.update()
+    place = [o for o in bpy.data.objects if o.type == "MESH"]
+    assert clear_near({}, {"place": place}, shot) == []  # no rough: as it is
+    assert len(bpy.data.objects["screen"].data.vertices) == 8
+    shot["rough"] = {"groupsMm": [[10.0, 10.0, 20.0, 40.0]]}
+    said = clear_near({}, {"place": place}, shot)
+    assert len(said) == 1 and said[0].startswith("screen（カメラの前"), said
+    assert len(bpy.data.objects["screen"].data.vertices) == 0
+    assert all(len(bpy.data.objects[n].data.vertices) == 8 for n in ("wall_n", "floor"))

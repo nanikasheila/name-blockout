@@ -164,6 +164,22 @@ def height_over(eye, feet, top_ray) -> float:
 GUESS_MOST_M = 30.0
 
 
+#: A movable thing of the place this near the eye (m) that fills this share of the panel or more is taken out, when
+#: a rough is drawn: a sofa's back over a third of the picture is no thing the rough asked for (r26 3811: "a sofa
+#: back fills 47-100 % across, 1-82 % down, not in the rough", a figure group that spans the panel; the camera 1.9 m
+#: behind it).
+NEAR_CLUTTER_M = 2.5
+NEAR_CLUTTER_SHARE = 0.25
+#: …counted on a grid of this many rays across and down the panel.
+NEAR_CLUTTER_RAYS = 20
+
+
+def head_cut(box, height: float) -> bool:
+    """Whether a figure's box (x0, y0, x1, y1, px) meets the panel's top (within CUT_SHARE of its `height`): its top
+    is the frame's, not the head's."""
+    return box[1] <= CUT_SHARE * height
+
+
 def cut_feet(eye, top_ray, floor_z: float, body: float = BODY_M):
     """Where (world x, y, z on the floor) a figure with no feet stands, if its top (the ray `top_ray` from `eye`) is
     `body` over the floor at `floor_z`; None when the ray never comes down to that height ahead (a head over the eye
