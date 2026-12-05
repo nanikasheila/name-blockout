@@ -368,6 +368,44 @@ def value_steps(base: np.ndarray, shade: np.ndarray, n: int, upright: np.ndarray
     return np.where(black, base, np.where(shade, np.minimum(lit + 1, n - 2), lit)).astype(np.int64)
 
 
+#: A room's floor in one grey on more than this share of the picture is toned only near what stands on it and
+#: round it (r24: "the floor one 10 % from the front to the back", 44–70 % of seven rooms in four groups of critics,
+#: "a 3DCG floor"; they asked for the tone at the furniture's feet and the open floor white, the grey under 30 %).
+FLOOR_TONED_MOST = 0.3
+#: …within this far (mm on the page) of them at the most, and at least FLOOR_EDGE_LEAST_MM (or the floor stays as
+#: it was: a hairline of grey round each leg reads as a line, not a tone). (Not less grey: r10 and r20 asked for the
+#: floor toned, not white, "the floor's empty white squares 25 %".)
+FLOOR_EDGE_MOST_MM = 12.0
+FLOOR_EDGE_LEAST_MM = 2.0
+
+
+def floor_edges(out: np.ndarray, floor: np.ndarray, shown: np.ndarray, px_per_mm: float, steps=TONE_STEPS) -> np.ndarray:
+    """A room's floor (`floor`) whose lightest grey covers over FLOOR_TONED_MOST of the picture (`shown`): that grey
+    kept within a distance of what is not the floor (a desk's legs, a wall's foot: the widest of whole millimetres
+    from FLOOR_EDGE_MOST_MM down that keeps it under the share), and the open floor beyond it the paper. The picture's
+    own edge is not an edge. Darker greys and black stay."""
+    total = float(shown.sum())
+    n = len(steps)
+    if n < 3 or total == 0:
+        return out
+    index = to_steps(out, steps)
+    grey = floor & shown & (index == 1)
+    if float(grey.sum()) <= FLOOR_TONED_MOST * total:
+        return out
+    near = ~(floor & shown)
+    keep = None
+    for mm in range(int(FLOOR_EDGE_MOST_MM), int(FLOOR_EDGE_LEAST_MM) - 1, -1):
+        r = max(1, round(mm * px_per_mm))
+        keep = grey & (box_count(near, r) > 0)
+        if float(keep.sum()) <= FLOOR_TONED_MOST * total:
+            break
+    else:
+        return out
+    res = out.copy()
+    res[grey & ~keep] = float(steps[0])
+    return res
+
+
 #: A surface's normal is told apart in this many steps per axis (a room's six walls, a roof's slopes: each its own).
 SURFACE_BINS = 8
 

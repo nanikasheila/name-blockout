@@ -47,6 +47,7 @@ from ..finish import (
     by_surface,
     clear_of,
     finish_tones,
+    floor_edges,
     lamp_shade,
     leaf_black_masses,
     leaf_gaps,
@@ -1034,12 +1035,16 @@ def _set_materials(built: dict, plan: dict, which: str, ground, foreground: floa
 ROOM_FLOOR_STEP = 1
 
 
-def plan_values(finished, lit_tones, shadow, where, surfaces, big_walls, ceiling, facing_up, indoors, palette, distance, keyed, upright):
+def plan_values(
+    finished, lit_tones, shadow, where, surfaces, big_walls, ceiling, facing_up, indoors, palette, distance, keyed, upright, px_per_mm=None
+):
     """The finished densities with each face's value from one table (finish.value_steps): its material's tone lit
     (a pale paint white on a building outdoors), its shade and cast shadow a step over that; a room's walls and
     ceiling as finished (by their turn), its floor at least ROOM_FLOOR_STEP. Then one grey over ONE_TONE_MOST of the
     picture lightened on its lit faces (not a room's floor), farthest first (finish.spread_tones), and each shadow a step over its face lit again
-    (finish.shade_after). A face's marks (a joint, a grain: pixels off its face's step) and black stay as finished."""
+    (finish.shade_after). A face's marks (a joint, a grain: pixels off its face's step) and black stay as finished.
+    A room's floor in one grey over most of the picture is toned only round what stands on it (finish.floor_edges,
+    `px_per_mm` the page's)."""
     n = len(palette)
     s = np.asarray(palette, dtype=np.float32)
     if n < 3 or not where.any():
@@ -1069,7 +1074,10 @@ def plan_values(finished, lit_tones, shadow, where, surfaces, big_walls, ceiling
     out[planned] = s[steps[planned]]
     lit_flat = facing_up & ~shadow
     out, _ = spread_tones(out, planned & ~shade & ~floor, lit_flat, distance, palette, faces=surfaces)
-    return shade_after(out, shade & planned, planned, surfaces, surfaces // (SURFACE_BINS + 1) ** 3, palette, paper=not indoors)
+    out = shade_after(out, shade & planned, planned, surfaces, surfaces // (SURFACE_BINS + 1) ** 3, palette, paper=not indoors)
+    if indoors and px_per_mm and floor.any():
+        out = floor_edges(out, floor & ~shadow & ~marks, where, px_per_mm, palette)
+    return out
 
 
 def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) -> tuple[dict, dict]:
@@ -1552,6 +1560,7 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
             distance,
             tone_keys >= 0,
             upright,
+            plan["render"]["dpi"] / 25.4,
         )
     tone[..., :3] = (1.0 - finished)[..., None]
     if tone_keys is not None and contact_steps.any():

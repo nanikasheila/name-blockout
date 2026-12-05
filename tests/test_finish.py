@@ -3,6 +3,7 @@ import numpy as np
 import pytest
 
 from name_blockout import finish as F
+from name_blockout.touch import SCREEN_TONES as SCREEN
 
 
 def test_tones_come_out_in_steps_with_clean_edges():
@@ -473,3 +474,28 @@ def test_one_table_gives_a_face_lit_its_material_and_its_shade_a_step_over():
     assert got[5:].tolist() == [1, 1, 3, 3, 4]
     # A pale floor or lawn lit keeps its tone.
     assert F.value_steps(base, shade, 5, upright=False)[:5].tolist() == [0, 1, 2, 3, 4]
+
+
+def test_a_room_floor_in_one_grey_is_toned_round_what_stands_on_it():
+    # A 200 × 200 floor in 10 %, a desk 20 px square in its middle: over FLOOR_TONED_MOST of the picture grey.
+    out = np.full((200, 200), 0.1, dtype=np.float32)
+    floor = np.ones((200, 200), dtype=bool)
+    floor[90:110, 90:110] = False
+    out[~floor] = 0.5
+    shown = np.ones((200, 200), dtype=bool)
+    got = F.floor_edges(out, floor, shown, px_per_mm=4.0, steps=SCREEN)
+    grey = floor & (got == np.float32(0.1))
+    assert float(grey.sum()) <= F.FLOOR_TONED_MOST * shown.sum()
+    # The grey is round the desk, the open floor (a corner, the picture's edge not an edge) the paper.
+    assert grey[88, 100] and grey[100, 112]
+    assert got[5, 5] == 0.0 and got[195, 100] == 0.0
+    # The desk's own tone stays.
+    assert (got[~floor] == np.float32(0.5)).all()
+
+
+def test_a_room_floor_mostly_paper_already_is_left_as_it_is():
+    out = np.zeros((100, 100), dtype=np.float32)
+    out[:20] = 0.1
+    floor = np.ones((100, 100), dtype=bool)
+    shown = np.ones((100, 100), dtype=bool)
+    assert (F.floor_edges(out, floor, shown, px_per_mm=4.0, steps=SCREEN) == out).all()
