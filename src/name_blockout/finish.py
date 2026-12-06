@@ -661,7 +661,10 @@ def darkest_faces(open_sky: np.ndarray, keys: np.ndarray, where: np.ndarray, wan
         if counts[i] > BETA_FACE_MOST * total or counts[i] < (2 * r) ** 2 * 4 or ids[i] < 0:
             continue
         face = where & (keys == ids[i])
-        face = _grow(_erode(face, r), r) & face
+        # (No thinner than a standing face's black: BETA_STANDING_LEAST_MM, its pinholes closed. r36 3794: the
+        # skirting, the room's darkest thing, a black band 3 mm high across the picture.)
+        rs = max(r, round(BETA_STANDING_LEAST_MM * px_per_mm / 2))
+        face = _grow(_erode(_erode(_grow(face, r), r), rs), rs) & face
         if not face.any():
             continue
         out |= face

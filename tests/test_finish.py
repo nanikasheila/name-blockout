@@ -348,6 +348,12 @@ def test_a_room_with_nothing_closing_over_its_surfaces_gets_its_darkest_faces_bl
     beta, under = picture_beta(open_sky, keys, upright, where, 4.0, faces=True)
     assert under == 1.0 and beta.mean() >= BETA_LEAST_SHARE
     assert beta[20:80, 20:70].all() and not beta[:, 230:].any()
+    # The darkest of all a skirting, 3 mm high across the picture: no black band of it (r36 3794).
+    keys[185:197, :200] = 4 * one
+    open_sky[185:197, :200] = 0.3
+    where |= keys > 0
+    beta, _ = picture_beta(open_sky, keys, upright, where, 4.0, faces=True)
+    assert not beta[185:197].any() and beta[20:80, 20:70].all()
     # Nothing in shade, or outdoors (a street's paving in shade): none.
     assert not picture_beta(open_sky, keys, upright, np.zeros_like(where), 4.0, faces=True)[0].any()
     assert not picture_beta(open_sky, keys, upright, where, 4.0)[0].any()
