@@ -189,6 +189,18 @@ def natural_mass(natural: np.ndarray, r: int) -> np.ndarray:
     return ~_grow_round(~_grow_round(natural, r), r)
 
 
+def mass_outline(massed: np.ndarray, r: int, hole_px: int, width: int) -> np.ndarray:
+    """The outer edge (`width` pixels in) of a plant's mass as a pen draws it round a crown: its gaps narrower than
+    about 2r closed, its holes under `hole_px` pixels filled, its steps rounded off (opened by r), so no line rings a
+    gap between leaves or a sky hole in the crown."""
+    if not massed.any():
+        return np.zeros_like(massed)
+    m = natural_mass(massed, r)
+    m |= fragments(~m, hole_px)
+    m = _grow_round(~_grow_round(~m, r), r)
+    return m & _grow_round(~m, width)
+
+
 #: A plant's mass: its leaves with the gaps between them narrower than this (mm on the page) closed. Only that
 #: mass's edge gets the plant's finest line, and a texture line behind the plant is hidden across its gaps too
 #: (r19 3780: the office's pot plant had every leaf against the wall outlined and the window's frame drawn through

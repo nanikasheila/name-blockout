@@ -89,6 +89,7 @@ from ..lines import (
     cut_pieces,
     fragments,
     hidden_strokes,
+    mass_outline,
     tone_floor,
 )
 from ..materials import CAST_MOST, DEFAULT, GLASS, GLASS_MIRROR, GLASS_MIRROR_BASE, LIBRARY, NO_DAYLIGHT, cast_deeper, mirrors, seen
@@ -101,6 +102,10 @@ from .scene import GROUND_BELOW_PLACE_M, PREFIX, collection, ground_level, mark_
 
 #: Set (to anything) to keep the working passes beside the pictures (_depth.exr, _normal.exr…), for looking into
 #: how a line or a tone came out.
+#: A trial's plant outline (touch.TRIALS naturalOutline): round the crown's mass with its gaps under this closed
+#: and its steps rounded (mm), its holes under this square filled (mm): the crown's outer edge, not its leaves'.
+OUTLINE_CLOSE_MM = 2.0
+OUTLINE_HOLE_MM = 12.0
 KEEP_ENV = "NAME_BLOCKOUT_KEEP"
 #: The object numbers the depth pass tells surfaces by: the backdrop's (the far band: flat tones, no lines) and the
 #: ground's (the light's ground, a place's lot or lawn: no line where it ends against the sky far off).
@@ -1715,7 +1720,9 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
                 line_info["cutPieces"] = line_info.get("cutPieces", 0) + int(left.sum())
         if touch.get("naturalOutline") and massed.any():
             # (A trial, touch.TRIALS: a plant's mass with the finest line round it, not in the far band.)
-            edge = massed & ~erode(massed, max(1, round(line_px(dpi)))) & ~far_band
+            px_mm = dpi / 25.4
+            edge = mass_outline(massed, round(OUTLINE_CLOSE_MM * px_mm), round((OUTLINE_HOLE_MM * px_mm) ** 2), max(1, round(line_px(dpi))))
+            edge &= ~far_band
             black[edge, 3] = 1.0
             line_info["naturalOutlineShare"] = round(float(edge.mean()), 5)
         if touch["shade"] in ("hatch", "both"):

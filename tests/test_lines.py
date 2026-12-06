@@ -618,3 +618,16 @@ def test_the_walls_of_a_window_wall_count_as_a_wall():
     assert walled(lambda h: h < 0.5 or h > 2.0)  # under the sill and over the window's head
     assert not walled(lambda h: h < 0.8)  # a desk across the way
     assert not walled(lambda h: False)
+
+
+def test_a_trial_plant_outline_rings_the_crown_not_its_gaps():
+    """r38 trial (touch naturalOutline): the outline of the crown's mass, not of every gap and hole in it."""
+    from name_blockout.lines import mass_outline
+
+    m = np.zeros((80, 80), dtype=bool)
+    m[10:70, 10:70] = True
+    m[30:34, 30:34] = False  # a hole of sky
+    m[40:41, 10:60] = False  # a gap between leaves
+    edge = mass_outline(m, 3, 200, 2)
+    assert edge[10, 40] and edge[11, 40] and not edge[12, 40]
+    assert not edge[32, 32] and not edge[40, 30]
