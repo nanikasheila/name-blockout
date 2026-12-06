@@ -1170,8 +1170,10 @@ def test_develop_a_town_round_the_place_and_a_tree_by_its_shade(tmp_path):
     box = (slice(min(ys), max(ys) + 1), slice(min(xs), max(xs) + 1))
     assert alpha[box].max() < 0.05, alpha[box].max()
     # Its leaves in masses: the light side the lightest tone (or white), the shade one tone; black, if any, only the
-    # deepest of the gaps (finish.leaf_masses).
-    wider = (slice(max(0, y - 30), y + 31), slice(max(0, x - 30), x + 31))
+    # deepest of the gaps (finish.leaf_masses). (The light side its top, the shade under it: finish.leaf_light; from
+    # the crown's top down.)
+    top_y, _ = at((-8.0, -8.0, 4.6 + 2.2))
+    wider = (slice(max(0, top_y - 5), y + 31), slice(max(0, x - 30), x + 31))
     shown = {round(float(v), 2) for v in tone[wider][..., 0].ravel()}
     # (Screen tones: white, 10 %, 30 %, 50 %, ベタ; a picture mostly at 50 % a step lighter, finish.lighten.)
     assert shown & {1.0, 0.9} and shown & {0.5, 0.7}, shown
