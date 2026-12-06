@@ -279,6 +279,7 @@ def make_room(plan: dict, built: dict, shot: dict, named=()) -> list[dict]:
     hidden = hidden_tree()
     cache: dict[str, list[dict]] = {}
     found = []
+    seats: list[tuple] = []
     for person in persons:
         entry: dict = {"id": person.id, "boxPx": [round(v, 1) for v in person.box]}
         feet_d = None
@@ -334,6 +335,19 @@ def make_room(plan: dict, built: dict, shot: dict, named=()) -> list[dict]:
                 guess = _into_the_room(eye, Vector(guess), below[0][3].z, hidden)
                 if guess is not None:
                     entry["intoRoom"] = True
+            if guess is not None and person.sit:
+                # On the nearest seat (people.nearest_seat), not on a desk or in the aisle.
+                boxes = []
+                for obj in place:
+                    if obj.name in bpy.data.objects:
+                        if obj.name not in cache:
+                            cache[obj.name] = pieces(obj)
+                        boxes += [(p["min"], p["max"]) for p in cache[obj.name]]
+                seat = P.nearest_seat(boxes, guess, below[0][3].z, taken=seats)
+                if seat is not None:
+                    guess = seat
+                    seats.append(seat)
+                    entry["onSeat"] = True
             if guess is not None:
                 entry["guessM"] = [round(v, 3) for v in guess]
                 if person.sit:

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 import math
 
+import pytest
 from conftest import needs_blender, shot_from_camera, true_camera
 
 from name_blockout import people as P
@@ -416,3 +417,15 @@ def test_a_spot_past_an_open_wall_comes_back_into_the_room(tmp_path):
     assert not _left_the_room(eye, Vector((1.0, 2.0, 0.1)), 0.1)
     spot = _into_the_room(eye, out, 0.1)
     assert spot is not None and 0.0 < spot[0] < 0.5 and abs(spot[1] - 2.0) < 1e-6
+
+
+def test_a_seated_figure_is_guessed_on_the_nearest_chair_not_on_the_desk():
+    desk = ((0.93, 1.98, 0.0), (1.57, 2.42, 0.71))
+    chairs = [((1.05, 1.54, 0.0), (1.45, 1.94, 0.8)), ((1.05, 2.49, 0.0), (1.45, 2.89, 0.8))]
+    # Guessed 0.13 m from the desk's middle: the chair behind it, 0.37 m off, not the one 0.58 m off.
+    seat = P.nearest_seat([desk, *chairs], (1.223, 2.321), 0.0)
+    assert seat == pytest.approx((1.25, 2.69, 0.0))
+    assert not P.seat_like(*desk, 0.0) and P.seat_like(*chairs[0], 0.0)
+    # A seat taken goes to the next one; none within reach, none.
+    assert P.nearest_seat(chairs, (1.223, 2.321), 0.0, taken=[seat]) == pytest.approx((1.25, 1.74, 0.0))
+    assert P.nearest_seat(chairs, (5.0, 5.0), 0.0) is None

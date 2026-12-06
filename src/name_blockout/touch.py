@@ -82,7 +82,34 @@ def touch_of(look: dict | None, work: dict | None = None) -> tuple[dict, list[di
     out["lineWeight"] = LINE_WEIGHT[out["lines"]]
     # (Whether the author set the slant: if not, the shadows are hatched along the way they fall, develop.)
     out["hatchGiven"] = "hatchDeg" in given
+    out["hatchMmGiven"] = "hatchMm" in given
     return out, assumed
+
+
+#: Hatching over a screen tone's dots, when the author set neither its pitch nor its slant: at least this many of the
+#: dots' periods apart, and at least HATCH_DOTS_OFF_DEG off the dots' rows (every 45° from DOTS_DEG: the grid's rows
+#: and its diagonals). Strokes about a dot's period apart at the dots' slant beat with them into a grey moiré (r35
+#: 3804 3845 3850 3811 3827: "the 50 % dots, 0.43 mm, under hatching 0.5 mm apart: an interference of grey grain
+#: over 111×45 mm, neither a line nor a face"; "a screen and a hatching on one face, a muddy pattern").
+HATCH_DOTS_PITCH = 2.4
+HATCH_DOTS_OFF_DEG = 15.0
+
+
+def hatch_over_dots(deg: float, pitch_mm: float, dpi: float, lpi: float, deg_given: bool = False, pitch_given: bool = False):
+    """The hatching's slant and pitch (mm) kept clear of the screen's dots (`lpi` at `dpi`; 0: flat greys): a pitch
+    at least HATCH_DOTS_PITCH dot periods, a slant HATCH_DOTS_OFF_DEG off the dots' rows; what the author set stays."""
+    if not lpi:
+        return deg, pitch_mm
+    period_mm = 25.4 / lpi
+    if not pitch_given:
+        pitch_mm = min(max(pitch_mm, HATCH_DOTS_PITCH * period_mm), HATCH_MM_RANGE[1])
+    if not deg_given:
+        off = (deg - DOTS_DEG) % 45.0
+        if off < HATCH_DOTS_OFF_DEG:
+            deg = deg + (HATCH_DOTS_OFF_DEG - off)
+        elif off > 45.0 - HATCH_DOTS_OFF_DEG:
+            deg = deg - (off - (45.0 - HATCH_DOTS_OFF_DEG))
+    return deg % 180.0, pitch_mm
 
 
 def tones_of(touch: dict) -> tuple[float, ...]:

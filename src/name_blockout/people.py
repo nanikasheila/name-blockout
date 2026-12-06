@@ -24,6 +24,7 @@ So, from the rough's groups (in numbers only; Blender casts the rays, blender/pe
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 #: A person's room round the feet (m, radius), and how tall (m) it reaches.
@@ -274,6 +275,45 @@ def in_room(feet_xy, box_min, box_max, floor_z: float, room: float = ROOM_M, bod
     if dx * dx + dy * dy > room * room:
         return False
     return box_max[2] > floor_z + 0.05 and box_min[2] < floor_z + body
+
+
+#: A seat (a chair, a stool): its footprint's sides between these (m), its top this far over the floor (a stool's
+#: seat … a chair's back), standing on the floor. A figure seated with no feet seen is guessed on the seat nearest to
+#: where its head says it is, as far as SEAT_REACH_M (r35 3794: "the seated figure 0.13 m from the desk's middle, on
+#: the desk, not on a chair"; the top view showed it).
+#: …and about square (its long side at most SEAT_ASPECT times its short one: a classroom's desk, 0.65 × 0.45 m and
+#: 0.71 m high, is not a seat; its chair, 0.4 × 0.4 m with a back 0.8 m high, is).
+SEAT_SIDE_M = (0.3, 0.75)
+SEAT_TOP_M = (0.35, 1.15)
+SEAT_ASPECT = 1.3
+SEAT_REACH_M = 1.0
+
+
+def seat_like(box_min, box_max, floor_z: float) -> bool:
+    """Whether a thing (its box, world m) is a seat: a chair's or a stool's size, on the floor at floor_z."""
+    sides = (box_max[0] - box_min[0], box_max[1] - box_min[1])
+    return (
+        all(SEAT_SIDE_M[0] <= v <= SEAT_SIDE_M[1] for v in sides)
+        and max(sides) <= SEAT_ASPECT * min(sides)
+        and SEAT_TOP_M[0] <= box_max[2] - floor_z <= SEAT_TOP_M[1]
+        and abs(box_min[2] - floor_z) <= 0.1
+    )
+
+
+def nearest_seat(boxes, at, floor_z: float, reach: float = SEAT_REACH_M, taken=()):
+    """The middle (x, y, floor z) of the seat among `boxes` ((min, max), world m) nearest to `at` (x, y), within
+    `reach`, and not one of `taken` (middles a seated figure already has); None if there is none."""
+    best, best_d = None, reach
+    for lo, hi in boxes:
+        if not seat_like(lo, hi, floor_z):
+            continue
+        mid = ((lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0, floor_z)
+        if any(abs(mid[0] - t[0]) < 1e-3 and abs(mid[1] - t[1]) < 1e-3 for t in taken):
+            continue
+        d = math.hypot(mid[0] - at[0], mid[1] - at[1])
+        if d <= best_d:
+            best, best_d = mid, d
+    return best
 
 
 def movable(box_min, box_max) -> bool:

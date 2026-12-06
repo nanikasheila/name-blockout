@@ -60,3 +60,16 @@ def test_screen_dots_ink_their_density():
     ink = T.screen_dots(np.full((100, 100), 0.1, dtype=np.float32), 300, 60)
     assert 0.05 < float(ink.mean()) < 0.15
     assert T.touch_of(None)[0]["dotsLpi"] == 60 and T.touch_of({"touch": {"dotsLpi": 33}})[0]["dotsLpi"] == 60
+
+
+def test_hatching_keeps_clear_of_the_screen_s_dots():
+    # 60 lpi dots are 0.42 mm apart at 45°: a 0.6 mm hatching at 40° would beat with them.
+    deg, pitch = T.hatch_over_dots(40.0, 0.6, 300, 60)
+    assert pitch >= T.HATCH_DOTS_PITCH * 25.4 / 60 - 1e-9
+    off = (deg - T.DOTS_DEG) % 45.0
+    assert T.HATCH_DOTS_OFF_DEG - 1e-9 <= off <= 45.0 - T.HATCH_DOTS_OFF_DEG + 1e-9
+    # What the author set stays, and flat greys (no dots) change nothing.
+    assert T.hatch_over_dots(40.0, 0.6, 300, 60, deg_given=True, pitch_given=True) == (40.0, 0.6)
+    assert T.hatch_over_dots(40.0, 0.6, 300, 0) == (40.0, 0.6)
+    t, _ = T.touch_of({"touch": {"hatchMm": 0.8}})
+    assert t["hatchMmGiven"] and not t["hatchGiven"]

@@ -92,7 +92,7 @@ from ..lines import (
     tone_floor,
 )
 from ..materials import CAST_MOST, DEFAULT, GLASS, GLASS_MIRROR, GLASS_MIRROR_BASE, LIBRARY, NO_DAYLIGHT, cast_deeper, mirrors, seen
-from ..touch import hatching, screen_dots, tones_of, touch_of
+from ..touch import hatch_over_dots, hatching, screen_dots, tones_of, touch_of
 from ..town import street_lines
 from .picture import load as _load
 from .picture import save as _save
@@ -331,6 +331,9 @@ GLASS_STREAK_KEPT = 0.3
 GLASS_STREAK_SHADE = 0.3
 #: Seen from inside by day a pane is the daylight's white: its streaks this dense (a tone), as a manga's window.
 GLASS_INDOOR_STREAK = 0.3
+#: The glass's streaks keep this far (mm on the paper) off the rough's heads and the balloons (r35 3793 3794: "the
+#: reflection's bands, 3.4–7.6 mm wide at 45°, run over the figure's face and where the balloons go").
+WINDOW_CLEAR_MM = 5.0
 
 
 def indoor_glass(m: dict, setting: str | None, time_of_day: str | None) -> bool:
@@ -722,6 +725,10 @@ LEAF_MASS_LIT_TONE = 0.1
 #: …and a pot plant under a room's lamps a tone over that: its lit side as light as the room's floor and walls, it
 #: had no edge (r22: "the plant's tone 230, the background's 230: 0–1 steps apart, its shape unreadable", four rooms).
 LEAF_ROOM_LIT_TONE = 0.3
+#: Round the rough's heads and the balloons (plan develop.clear), this far (mm on the paper), the leaves have no
+#: ベタ: their black there is their shade's tone (r35 3818 3827: "a black triangle with no outline 0–20 px over the
+#: aunt's head", "solid black next to the faces").
+FACE_CLEAR_MM = 3.0
 LEAF_FAR_LIGHTER = 0.7
 #: The clumps' cells are pushed about by a noise this many clumps wide, by up to this share of a clump.
 LEAF_PUSH_WIDE = 1.5
@@ -1455,6 +1462,8 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
             depth=open_sky,
             black_most=LEAF_BLACK_SUNNY if sunny else LEAF_BLACK_MOST,
         )
+        near_face = grow(clear_of(masses.shape, plan["develop"].get("clear")), round(FACE_CLEAR_MM * plan["render"]["dpi"] / 25.4))
+        masses[massed & near_face & (masses == 2)] = 1
         tone[leaf_holes, 3] = 1.0
         tufted = leaf_holes
         lit_tone = LEAF_ROOM_LIT_TONE if light.get("key") == "interior" else LEAF_MASS_LIT_TONE
@@ -1610,7 +1619,10 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
         # What a window with no pane shows of the outside (nothing, or the light's own ground below, not a place's
         # terrace or street): glass by day, the daylight's white with its slanting streaks in a light screen tone.
         view = (~seen_px | light_ground_px) & ~far_band
-        streaks = window_streaks(view, plan["render"]["dpi"] / 25.4)
+        # (Not over the rough's heads and balloons: WINDOW_CLEAR_MM.)
+        streaks = window_streaks(view, plan["render"]["dpi"] / 25.4) & ~grow(
+            clear_of(view.shape, plan["develop"].get("clear")), round(WINDOW_CLEAR_MM * plan["render"]["dpi"] / 25.4)
+        )
         palette = np.asarray(tones_of(touch), dtype=np.float32)
         tone[view, :3] = 1.0
         tone[view, 3] = 1.0
@@ -1719,8 +1731,16 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
                 if touch.get("hatchGiven", True)
                 else (shadow_slant(light, (plan.get("targets") or {}).get("vanishingPx")) or touch["hatchDeg"])
             )
+            # (Clear of the finished picture's dots: touch.hatch_over_dots.)
+            dots_lpi = (
+                touch.get("dotsLpi") if touch["tones"] == "screen" and touch.get("dotsLpi") and dpi / touch["dotsLpi"] >= DOT_CELL_PX else 0
+            )
+            slant, pitch = hatch_over_dots(
+                slant, touch["hatchMm"], dpi, dots_lpi, touch.get("hatchGiven", True), touch.get("hatchMmGiven", True)
+            )
             line_info["hatchDeg"] = round(slant, 1)
-            hatch = hatching((h, w), dpi / 25.4, slant, touch["hatchMm"])
+            line_info["hatchMm"] = round(pitch, 2)
+            hatch = hatching((h, w), dpi / 25.4, slant, pitch)
             hatch *= where * hatch_reach(distance, line_info["foregroundM"], touch["shade"], line_info.get("nearestM"))
             black[..., 3] = np.maximum(black[..., 3], hatch)
             hatch_share = float((hatch > 0.5).mean())

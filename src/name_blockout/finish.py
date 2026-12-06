@@ -850,9 +850,11 @@ def shade_masses(
 #: white with the slanting streaks a manga draws on glass: pairs of bands this wide (mm on the paper, the wide one
 #: first), this far apart, every WINDOW_STREAK_EVERY_MM along the picture, slanting this much across per unit down
 #: (r31–r33 3793, 3794, 3787: "the glass is pure white, nothing outside, no reflection", three groups).
-WINDOW_STREAK_MM = (4.0, 1.5)
-WINDOW_STREAK_APART_MM = 2.0
-WINDOW_STREAK_EVERY_MM = 30.0
+#: One band to a pane's width, no wider than 3 mm (r35 3793 3794: "two or three bands to a window, 3.4–7.6 mm wide,
+#: the same angle everywhere: one to a window, 3 mm at most"): a wide band and a hairline beside it, every 45 mm.
+WINDOW_STREAK_MM = (3.0, 0.8)
+WINDOW_STREAK_APART_MM = 1.5
+WINDOW_STREAK_EVERY_MM = 45.0
 WINDOW_STREAK_SLANT = 0.6
 #: …starting this far along (mm), so that a pane at the picture's left edge does not begin with a band.
 WINDOW_STREAK_FROM_MM = 12.0

@@ -580,8 +580,8 @@ def test_a_windows_view_is_white_with_slanting_streaks():
     view[50:350, 100:500] = True
     streaks = F.window_streaks(view, 4.0)
     share = streaks[view].mean()
-    # Two bands of 4 and 1.5 mm every 30 mm: about a fifth of the glass.
-    assert 0.1 < share < 0.3
+    # A band of 3 mm and a hairline of 0.8 mm every 45 mm: under a tenth of the glass.
+    assert 0.04 < share < 0.12
     assert not streaks[~view].any()
     # They slant: a band's pixels in one row are not in the same columns a hundred rows down.
     assert (streaks[100] != streaks[200]).any()
