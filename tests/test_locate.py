@@ -480,6 +480,10 @@ def test_an_eye_over_the_beams_of_a_room_comes_down_under_them():
     # Away from the beam (over 3 m), or under it already: as it is.
     assert place.hanging_under(Vector((0.0, 4.0, 3.9))) is None
     assert place.eye(0.0, 1.0, 0.0, 1.5).z == 1.5
+    # The ceiling itself, over an eye the tool lifts (r31: eyes at 2.95 and 3.0 m under a 3.0 m ceiling): found
+    # when looked for over the eye too.
+    assert place.hanging_under(Vector((0.0, 4.0, 2.01))) is None
+    assert abs(place.hanging_under(Vector((0.0, 4.0, 2.01)), 3.0) - 5.0) < 1e-4
 
 
 def test_heads_seen_over_the_eye_level_put_the_eye_under_them(monkeypatch):

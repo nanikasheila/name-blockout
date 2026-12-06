@@ -141,9 +141,10 @@ class Place:
         under = [z for z, _ in self.floors(at.x, at.y, 0.0, 12) if z <= inside.z - L.ROOM_UNDER_M]
         return (inside.z, max(under)) if under else None
 
-    def hanging_under(self, at: Vector) -> float | None:
+    def hanging_under(self, at: Vector, over: float = 0.0) -> float | None:
         """The lowest underside of a thing hanging from a ceiling under the eye at `at` (locate.ABOVE_HANGING), indoors;
-        None when there is none (or nothing is over the eye)."""
+        None when there is none (or nothing is over the eye). `over`: up to this much (m) over the eye too (the
+        ceiling itself, for an eye the tool lifts)."""
         if not indoors(self, at):
             return None
         under = [z for z, _ in self.floors(at.x, at.y, 0.0, 12) if z <= at.z]
@@ -155,7 +156,7 @@ class Place:
             for k in range(8 if r else 1):
                 a = k * math.pi / 4
                 origin = Vector((at.x + r * math.cos(a), at.y + r * math.sin(a), start))
-                loc, normal, index, _d = self.tree.ray_cast(origin, UP, at.z - start)
+                loc, normal, index, _d = self.tree.ray_cast(origin, UP, at.z + over - start)
                 # (A face looking down, met from under it: not the inside of a solid thing the point is in.)
                 if loc is not None and normal.z <= -L.STAND_NZ and self.owner[index] not in self.plants:
                     lows.append(loc.z)
@@ -492,8 +493,15 @@ def figure_spot(shot: dict, place: Place) -> str | None:
     if said is None:
         return None
     eye, words = said
-    # (Under the ceiling and what hangs from it: r30's eyes lifted over the people's heads.)
+    # (Under the ceiling and what hangs from it: r30's eyes lifted over the people's heads; a head's room under
+    # the ceiling, not the ceiling's face: r31 3793 and 3794, eyes at 2.95 and 3.0 m under a ceiling at 3.0 m,
+    # "a camera in the ceiling, where no one could be", two groups of critics.)
     at = place.eye(pos[0], pos[1], floor, eye) if eye > pos[2] - floor else Vector((pos[0], pos[1], floor + eye))
+    if eye > pos[2] - floor and eye > L.HANG_FROM_M:
+        low = place.hanging_under(Vector((pos[0], pos[1], floor + min(eye, L.HANG_FROM_M + 0.01))), L.FIGURE_EYE_RANGE[1])
+        if low is not None and at.z > low - L.FIGURE_HEADROOM_M:
+            at.z = max(floor + L.HANG_FROM_M, low - L.FIGURE_HEADROOM_M)
+            words += f"（天井・下がった物の {L.FIGURE_HEADROOM_M:.1f} m 下まで: {at.z - floor:.2f}m）"
     new = [round(pos[0], 3), round(pos[1], 3), round(float(at.z), 3)]
     # (Not to a height that sets the people past a wall or a glass wall: r12 3831, the eye lifted from 1.5 m to
     # 2.52 m put two of them on the terrace past the glass. Their size is the drawing's own: a manga's people grow

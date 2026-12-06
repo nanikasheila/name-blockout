@@ -548,3 +548,19 @@ def test_a_room_floor_mostly_paper_already_is_left_as_it_is():
     floor = np.ones((100, 100), dtype=bool)
     shown = np.ones((100, 100), dtype=bool)
     assert (F.floor_edges(out, floor, shown, steps=SCREEN) == out).all()
+
+
+def test_a_dark_things_lit_faces_in_a_room_are_a_dense_tone():
+    """r31 3786: a dark desk's front and shelf one sheet of ベタ, the darkest in the picture; its shade side stays."""
+    from name_blockout.finish import lit_black
+
+    keys = np.full((10, 10), -1, dtype=np.int64)
+    keys[0:5, 0:5] = 1  # the desk's lit front
+    keys[5:10, 0:5] = 2  # its side in the shade
+    own_black = keys >= 0
+    shade = np.zeros((10, 10), dtype=bool)
+    shade[5:10, 0:5] = True
+    shade[0:2, 0:5] = True  # a strip of shade over the front: still mostly lit
+    got = lit_black(own_black, shade, keys)
+    assert got[0:5, 0:5].all() and not got[5:10].any()
+    assert not lit_black(np.zeros((10, 10), dtype=bool), shade, keys).any()

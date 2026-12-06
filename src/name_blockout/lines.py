@@ -141,8 +141,11 @@ LINE_CAP_POWER = 3.0
 #: …and in a room by the square, as its boundaries fade (FADE_POWER_INDOOR): a room is a few foregrounds deep, and
 #: by the cube a desk three foregrounds off had the finest line round it (r24: "the middle band's lines all 0.169
 #: mm, 95 % at 0.169–0.208 mm" in seven rooms, "the outline and a shelf's divisions the same width, a CAD drawing";
-#: they asked the middle outlines 0.25–0.3 mm). Twice the foreground off 0.3 mm, three times 0.2 mm.
-LINE_CAP_POWER_INDOOR = 2.0
+#: they asked the middle outlines 0.25–0.3 mm). By the square, twice the foreground off 0.3 mm, three times 0.2 mm:
+#: still the finest over most of a room's middle band, which runs to OUTLINE_REACH foregrounds (r31: "the middle
+#: band's outlines 0.169–0.187 mm, as thin as the joints", five panels). By the power 1.5: twice 0.36 mm, three times
+#: 0.26 mm, four times 0.21 mm, then the finest by eight.
+LINE_CAP_POWER_INDOOR = 1.5
 OUTLINE_DEPTH = (OUTLINE_MM / W_MAX_MM) ** (1.0 / GAMMA)
 #: A boundary pixel with fewer than this many boundary pixels in the 5 × 5 round it is a speck (a face smaller
 #: than a pixel), not a line.

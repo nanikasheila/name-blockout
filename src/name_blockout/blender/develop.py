@@ -55,6 +55,7 @@ from ..finish import (
     leaf_gaps,
     leaf_masses,
     lighten_clear,
+    lit_black,
     near_lines,
     picture_beta,
     room_floor,
@@ -1614,7 +1615,11 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
     # (A thing's own black there too: a screen tone, finish.lighten_clear.)
     own = (tone[..., 3] > 0.5) & ~leaves & ~far_band
     own_black = own & (tone[..., 0] <= 0.02)
-    tone[..., :3] = (1.0 - lighten_clear(1.0 - tone[..., 0], whole_clear(clear, surfaces, own_black), own))[..., None]
+    lightened_black = whole_clear(clear, surfaces, own_black)
+    if light.get("key") == "interior":
+        # (In a room its lit faces too: finish.lit_black.)
+        lightened_black |= lit_black(own_black, toned_shadow, surfaces)
+    tone[..., :3] = (1.0 - lighten_clear(1.0 - tone[..., 0], lightened_black, own))[..., None]
     tone[beta, :3] = 0.0
     finish_info["betaShare"] = round(float(beta.mean()), 4)
     files["トーン"] = _save(out_dir / "トーン.png", tone)

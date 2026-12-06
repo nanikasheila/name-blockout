@@ -104,6 +104,9 @@ ABOVE_HANGING = "目が梁・照明（天井から下がった物）より上に
 #: beams and the lamps' boxes, over the ceiling a person could not be").
 HANG_FROM_M = 2.0
 HANG_REACH_M = 3.0
+#: An eye the tool lifts for the rough's people (figure_eye) stays this far under the ceiling and what hangs from
+#: it: a person's head's room, not the ceiling's face (r31: eyes at 2.95 and 3.0 m under a 3.0 m ceiling).
+FIGURE_HEADROOM_M = 0.3
 
 
 #: A place's object named in English (a model's names) for the kinds the words name (shapes.KINDS).

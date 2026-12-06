@@ -690,6 +690,28 @@ def whole_clear(clear: np.ndarray, keys: np.ndarray, where: np.ndarray, least: f
     return out
 
 
+#: In a room, a thing's own black (a dark desk's front, a dark shelf) is ベタ on the faces mostly in its shade only
+#: (under this share of a face's pixels lit); on its lit faces it is the dense screen tone (CLEAR_DARK). (r31: "a
+#: dark material's faces one sheet of ベタ, only a 1–2 px white rim left: the darkest two places in the picture are
+#: a desk and a shelf in the middle distance, stronger than where the chief stands", 3786; "the near thing 65 % ベタ,
+#: no lines in it, a chair or a desk cannot be told", 3780.)
+LIT_BLACK_SHADE_UNDER = 0.5
+
+
+def lit_black(own_black: np.ndarray, shade: np.ndarray, keys: np.ndarray, under: float = LIT_BLACK_SHADE_UNDER) -> np.ndarray:
+    """The surfaces (`keys`) of a thing's own black (`own_black`) with under `under` of their pixels in `shade`,
+    whole: its lit faces."""
+    out = np.zeros_like(own_black)
+    inside = own_black & (keys >= 0)
+    if not inside.any():
+        return out
+    ids, inverse = np.unique(keys[inside], return_inverse=True)
+    counts = np.bincount(inverse)
+    shaded = np.bincount(inverse, weights=shade[inside].astype(np.float64))
+    out[inside] = np.isin(keys[inside], ids[shaded < under * counts])
+    return out
+
+
 def clear_of(shape: tuple[int, int], boxes) -> np.ndarray:
     """The pixels inside `boxes` (x0, y0, x1, y1 px): the rough's heads and the balloons, where no ベタ goes (r2: "a
     black box behind the face, 21 % of the head's box black: it fights the figure's outline")."""
