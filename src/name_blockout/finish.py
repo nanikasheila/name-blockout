@@ -558,6 +558,10 @@ BETA_GAP_FLAT = 0.2
 BETA_LEAST_MM = 1.0
 #: …and no piece of it smaller than this square (mm on the paper).
 BETA_PIECE_MM = 2.0
+#: A standing face's black at least this wide (mm on the paper): a long thin face (a skirting board, a ledge) in its
+#: shade is a black band across the room, read as a heavy line through the people before it (r36: "the skirting a
+#: black band 3.0–3.4 mm across the picture, at the chests and waists of the two figures", 3794). Its line tells it.
+BETA_STANDING_LEAST_MM = 4.0
 
 
 def whole_beta(
@@ -579,7 +583,10 @@ def whole_beta(
     r = max(1, round(BETA_LEAST_MM * px_per_mm / 2))
     # A standing face's black no narrower than a floor's either (r27: "a rug's thin side black, a 12 px (1 mm) line
     # 2.4 times the near outlines, the strongest black in the picture", 3811 3831): a thin face is told by its line.
-    out = _grow(_erode(standing | flat, r), r) & (standing | flat)
+    # (A standing face's, no narrower than BETA_STANDING_LEAST_MM.)
+    rs = max(r, round(BETA_STANDING_LEAST_MM * px_per_mm / 2))
+    # (Measured with its pinholes closed: a lit speck in a chair's back makes no thin face of it.)
+    out = (_grow(_erode(flat, r), r) & flat) | (_grow(_erode(_erode(_grow(standing, r), r), rs), rs) & standing)
     # The black's ragged edges and pinholes closed up on the things it is on (r27: "a chair's curved back a jagged
     # black, its edge in steps, white squares in it", 3794: lit specks of a curved face in its shade).
     if out.any():

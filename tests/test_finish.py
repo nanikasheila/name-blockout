@@ -167,6 +167,10 @@ def test_a_thin_standing_face_gets_no_beta_and_a_black_s_pinholes_close():
     out = F.whole_beta(beta, sky, keys, upright, where, 4.0)
     assert not out[:, :30].any()
     assert out[5:35, 35:55].all()
+    # A skirting in its shade, 3.25 mm high (13 px) right across the picture: no black band (r36 3794).
+    where2 = np.zeros((h, w), dtype=bool)
+    where2[10:23, :] = True
+    assert not F.whole_beta(where2.copy(), sky, np.zeros((h, w), dtype=np.int64), upright, where2, 4.0).any()
 
 
 def test_a_picture_with_no_deep_dark_eases_its_beta_to_its_deepest():

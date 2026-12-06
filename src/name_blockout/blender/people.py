@@ -343,7 +343,16 @@ def make_room(plan: dict, built: dict, shot: dict, named=()) -> list[dict]:
                         if obj.name not in cache:
                             cache[obj.name] = pieces(obj)
                         boxes += [(p["min"], p["max"]) for p in cache[obj.name]]
-                seat = P.nearest_seat(boxes, guess, below[0][3].z, taken=seats)
+                # (Where the figure is drawn: the seated head over the seat within the figure's box's width of it,
+                # and in the picture.)
+                floor_z, box = below[0][3].z, person.box
+                wide = box[2] - box[0]
+
+                def drawn_there(mid, floor_z=floor_z, box=box, wide=wide):
+                    q = cam.project((mid[0], mid[1], floor_z + P.SIT_BODY_M))
+                    return q is not None and box[0] - wide <= q[0] <= box[2] + wide and 0.0 <= q[0] <= frame.width
+
+                seat = P.nearest_seat(boxes, guess, floor_z, taken=seats, keep=drawn_there)
                 if seat is not None:
                     guess = seat
                     seats.append(seat)

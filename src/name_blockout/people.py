@@ -286,7 +286,9 @@ def in_room(feet_xy, box_min, box_max, floor_z: float, room: float = ROOM_M, bod
 SEAT_SIDE_M = (0.3, 0.75)
 SEAT_TOP_M = (0.35, 1.15)
 SEAT_ASPECT = 1.3
-SEAT_REACH_M = 1.0
+#: (As far as 2 m, the seat still where the figure is drawn: r36 3793 "a seated figure 0.3 m from the window wall,
+#: the nearest chair 1.5 m away"; 3794 "the seated one put on a chair out of the picture, 0.15 m past its edge".)
+SEAT_REACH_M = 2.0
 
 
 def seat_like(box_min, box_max, floor_z: float) -> bool:
@@ -300,15 +302,18 @@ def seat_like(box_min, box_max, floor_z: float) -> bool:
     )
 
 
-def nearest_seat(boxes, at, floor_z: float, reach: float = SEAT_REACH_M, taken=()):
+def nearest_seat(boxes, at, floor_z: float, reach: float = SEAT_REACH_M, taken=(), keep=None):
     """The middle (x, y, floor z) of the seat among `boxes` ((min, max), world m) nearest to `at` (x, y), within
-    `reach`, and not one of `taken` (middles a seated figure already has); None if there is none."""
+    `reach`, not one of `taken` (middles a seated figure already has), and one `keep` (if given) keeps (where the
+    figure is drawn); None if there is none."""
     best, best_d = None, reach
     for lo, hi in boxes:
         if not seat_like(lo, hi, floor_z):
             continue
         mid = ((lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0, floor_z)
         if any(abs(mid[0] - t[0]) < 1e-3 and abs(mid[1] - t[1]) < 1e-3 for t in taken):
+            continue
+        if keep is not None and not keep(mid):
             continue
         d = math.hypot(mid[0] - at[0], mid[1] - at[1])
         if d <= best_d:

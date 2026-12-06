@@ -429,3 +429,7 @@ def test_a_seated_figure_is_guessed_on_the_nearest_chair_not_on_the_desk():
     # A seat taken goes to the next one; none within reach, none.
     assert P.nearest_seat(chairs, (1.223, 2.321), 0.0, taken=[seat]) == pytest.approx((1.25, 1.74, 0.0))
     assert P.nearest_seat(chairs, (5.0, 5.0), 0.0) is None
+    # As far as 2 m (r36 3793: 1.5 m from the window wall to the chair), but only where the figure is drawn.
+    assert P.nearest_seat(chairs, (1.25, 0.2), 0.0) == pytest.approx((1.25, 1.74, 0.0))
+    assert P.nearest_seat(chairs, (1.25, 0.8), 0.0, keep=lambda mid: mid[1] > 2.0) == pytest.approx((1.25, 2.69, 0.0))
+    assert P.nearest_seat(chairs, (1.25, 0.8), 0.0, keep=lambda mid: False) is None
