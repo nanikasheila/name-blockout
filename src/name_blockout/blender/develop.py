@@ -54,6 +54,7 @@ from ..finish import (
     lamp_shade,
     leaf_black_masses,
     leaf_gaps,
+    leaf_light,
     leaf_masses,
     lighten_clear,
     lit_black,
@@ -1458,6 +1459,8 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
                 seen = box_sum(np.where(leaves, lit[..., 0], 0.0), r_lit) / np.maximum(box_count(leaves, r_lit), 1)
                 bar = min(bar, float(np.quantile(seen[leaves], 1.0 - LEAF_LIT_SHARE)))
             facing = leaves & (seen > bar)
+        # (The light side as a pen gives a crown: its top lit, its shade under it, finish.leaf_light.)
+        facing = leaf_light(facing, massed, plan["render"]["dpi"] / 25.4)
         r_hole = max(1, round(LEAF_CLOSE_MM * plan["render"]["dpi"] / 25.4))
         facing = facing | (leaf_holes & (box_count(facing, r_hole) * 2 > box_count(leaves, r_hole)))
         masses = leaf_masses(

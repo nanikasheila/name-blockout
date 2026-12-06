@@ -595,3 +595,21 @@ def test_a_windows_view_is_white_with_slanting_streaks():
     assert not streaks[~view].any()
     # They slant: a band's pixels in one row are not in the same columns a hundred rows down.
     assert (streaks[100] != streaks[200]).any()
+
+
+def test_a_crowns_light_side_is_its_top_not_a_mottle():
+    """r36 r37: leaves a camouflage of round blots, the light's side unreadable. A clump lit on its top, shaded under."""
+    h, w = 120, 60
+    massed = np.zeros((h, w), dtype=bool)
+    massed[20:100, 5:55] = True
+    rng = np.random.default_rng(1)
+    facing = massed & (rng.random((h, w)) < 0.5)  # the cards' light: a scatter, no side to it
+    lit = F.leaf_light(facing, massed, 4.0)
+    top, bottom = lit[20:32, 10:50].mean(), lit[60:100, 10:50].mean()
+    assert top > 0.8 and bottom < 0.1
+    # A side the light reaches (most of its leaves lit) stays lit all down.
+    sunny = massed.copy()
+    sunny[:, 30:] = facing[:, 30:]
+    lit = F.leaf_light(sunny, massed, 4.0)
+    assert lit[60:100, 8:22].mean() > 0.9
+    assert not lit[~massed].any()
