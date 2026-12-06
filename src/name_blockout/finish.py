@@ -813,13 +813,15 @@ def leaf_gaps(leaves: np.ndarray, distance: np.ndarray, px_per_mm: float, close_
 
 
 #: A crown's light side as a pen gives it: the leaves' own light gathered over LEAF_LIGHT_GATHER_MM (mm on the
-#: paper), and, by LEAF_TOP_WEIGHT, how open each leaf is above it (the share of the LEAF_TOP_MM over it that is no
+#: paper) and, by LEAF_TOP_WEIGHT, how open each leaf is above it (the share of the LEAF_TOP_MM over it that is no
 #: crown): a clump lit on its top, its shade under it. The light leaf by leaf is the cards' render, a mottle of round
 #: blots with no side to them (r36 r37, every round: "the leaves a camouflage of 128 and 230 blots 50–150 px across,
 #: the light's side unreadable", 3796 3804 3818 3831).
 LEAF_LIGHT_GATHER_MM = 2.5
 LEAF_TOP_MM = 8.0
-LEAF_TOP_WEIGHT = 0.4
+LEAF_TOP_WEIGHT = 0.5
+#: …and the crown's lit share between these.
+LEAF_LIT_SHARE = (0.35, 0.65)
 
 
 def leaf_light(facing: np.ndarray, massed: np.ndarray, px_per_mm: float) -> np.ndarray:
@@ -837,7 +839,11 @@ def leaf_light(facing: np.ndarray, massed: np.ndarray, px_per_mm: float) -> np.n
     k = np.concatenate([np.zeros((h, 1)), np.cumsum(np.pad(above, ((0, 0), (q, q)), mode="edge"), axis=1)], axis=1)
     above = (k[:, 2 * q + 1 : 2 * q + 1 + w] - k[:, 0:w]) / (2 * q + 1)
     score = (1.0 - LEAF_TOP_WEIGHT) * lit + LEAF_TOP_WEIGHT * (1.0 - above)
-    return massed & (score > 0.5)
+    # (As much of the crown lit as its leaves are, but no less nor more than LEAF_LIT_SHARE: a crown the sun reaches
+    # all over keeps a shade under it, one in the shade a lit top.)
+    share = min(max(float(lit[massed].mean()), LEAF_LIT_SHARE[0]), LEAF_LIT_SHARE[1])
+    bar = float(np.quantile(score[massed], 1.0 - share))
+    return massed & (score > bar)
 
 
 def leaf_masses(
