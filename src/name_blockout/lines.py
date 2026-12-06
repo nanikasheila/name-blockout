@@ -297,11 +297,13 @@ def boundary_depths(
     fade_power: float = FADE_POWER,
     mass_px: int = 0,
     most: float | None = None,
+    room_folds: np.ndarray | None = None,
 ) -> tuple[np.ndarray, float, float]:
     """How deep the boundary at each pixel is (0: none … 1: the deepest), marked on the boundary's near side; the
     foreground distance (`d_ref`) and the deepest boundaries' distance (`deepest`) used.
 
-    `z`: each pixel's depth from the camera (m); `thing`: where there is a surface (not the sky); `normal`: each
+    `z`: each pixel's depth from the camera (m); `thing`: where there is a surface (not the sky); `room_folds`: see
+    boundary_lines; `normal`: each
     pixel's surface normal (unit, 3 values) for the folds; `soft`: surfaces whose folds are not drawn (a crown's
     lumps, a louvre's slats); `ground`: the ground's surfaces (a lot, a lawn: their far end against the sky is a
     horizon); `natural`: natural things (a tree, a bush: told by their shade, not by an outline)."""
@@ -369,7 +371,14 @@ def boundary_depths(
             fold |= bent
             nearest = np.maximum(nearest, np.where(bent, np.maximum(q, _shift(q, dy, dx)), 0.0))
         # (A fold fades by the square beyond the foreground: in the middle distance a thing is its outline only.)
-        depth = np.maximum(depth, np.where(fold, FOLD_DEPTH * np.minimum(1.0, nearest * d_ref) ** 2, 0.0))
+        # A room's own folds (the corner of two walls, a wall's foot on the floor) keep the finest line as far as
+        # an outline keeps its weight (OUTLINE_REACH): by the square alone they were gone three foregrounds off
+        # (r32: "the tone tells the faces apart, the line drawing has no line there", the far corner and the wall's
+        # foot in two rooms; r30 the same in three).
+        faded = FOLD_DEPTH * np.minimum(1.0, nearest * d_ref) ** 2
+        if room_folds is not None:
+            faded = np.where(room_folds, np.maximum(faded, FINEST_DEPTH * np.minimum(1.0, nearest * d_ref * OUTLINE_REACH)), faded)
+        depth = np.maximum(depth, np.where(fold, faded, 0.0))
         # A joint is drawn with the finest line: never more (its own gap counts nothing), less with distance.
         depth = np.where(joint, FINEST_DEPTH * np.minimum(1.0, q * d_ref) ** 2, depth)
     # However deep its boundary, a line is no wider than its distance allows: from the foreground on, by the
@@ -545,6 +554,7 @@ def boundary_lines(
     weight: float = 1.0,
     least: float = FOREGROUND_MIN_M,
     fade_power: float = FADE_POWER,
+    room_folds: np.ndarray | None = None,
 ) -> tuple[np.ndarray, dict]:
     """The lines' ink (0–1) at the picture's size, from passes drawn `by` times as large; and what was measured
     (the foreground distance, the deepest boundaries' distance, the share of the picture inked and the lines'
@@ -552,7 +562,8 @@ def boundary_lines(
     `ground`: the ground's surfaces (no line where they end against the sky far off); `natural`: natural things
     (trees, bushes: no outline of their own beyond the near band); `least`: the nearest the foreground is counted
     (FOREGROUND_MIN_M outdoors, FOREGROUND_MIN_INDOOR_M in a room); `fade_power`: how lines thin beyond the
-    foreground (FADE_POWER outdoors, FADE_POWER_INDOOR in a room)."""
+    foreground (FADE_POWER outdoors, FADE_POWER_INDOOR in a room); `room_folds`: a room's big surfaces (its walls,
+    floor and ceiling), whose folds keep the finest line to OUTLINE_REACH foregrounds."""
     lined = thing if flat is None else thing & ~flat
     if d_ref is None or deepest is None:
         # The picture's scales from the things that are lined (a backdrop's skyline is not its foreground).
@@ -561,7 +572,9 @@ def boundary_lines(
         deepest = found[1] if deepest is None else deepest
     joints: dict = {}
     mass_px = int(round(NATURAL_MASS_MM * px_per_mm * by / 2))
-    depth, d_ref, deepest = boundary_depths(z, thing, normal, soft, d_ref, deepest, ground, natural, least, joints, fade_power, mass_px)
+    depth, d_ref, deepest = boundary_depths(
+        z, thing, normal, soft, d_ref, deepest, ground, natural, least, joints, fade_power, mass_px, room_folds=room_folds
+    )
     if flat is not None:
         depth[flat] = 0.0
     depth[z > no_line_m(d_ref)] = 0.0

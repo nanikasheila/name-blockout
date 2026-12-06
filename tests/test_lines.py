@@ -589,3 +589,32 @@ def test_the_nearest_things_are_told_apart_from_the_foreground_s_least():
     z[10:30, 10:70] = 6.0  # a van 6 m off against the sky
     _ink, info = boundary_lines(z, thing, None, None, 600 / 25.4)
     assert info["foregroundM"] == 20.0 and info["nearestM"] == 6.0
+
+
+def test_a_rooms_far_corner_keeps_the_finest_line():
+    """r32: the far corner of two walls and a wall's foot had no line three foregrounds off, toned apart only."""
+    import numpy as np
+
+    from name_blockout.lines import FINEST_DEPTH, boundary_depths
+
+    h, w = 40, 60
+    z = np.full((h, w), 12.0, dtype=np.float32)
+    thing = np.ones((h, w), dtype=bool)
+    normal = np.zeros((h, w, 3), dtype=np.float32)
+    normal[:, :30] = (1.0, 0.0, 0.0)
+    normal[:, 30:] = (0.0, -1.0, 0.0)  # two walls meeting at x = 30, 12 m off, 3 foregrounds of 4 m
+    kw = dict(d_ref=4.0, deepest=1.0, least=0.5, fade_power=2.0)
+    plain = boundary_depths(z, thing, normal, **kw)[0]
+    room = boundary_depths(z, thing, normal, room_folds=thing, **kw)[0]
+    assert plain[20, 29:31].max() < FINEST_DEPTH
+    assert room[20, 29:31].max() >= FINEST_DEPTH - 1e-6
+
+
+def test_the_walls_of_a_window_wall_count_as_a_wall():
+    """r32 3793: open windows in a classroom's wall let a person be set outside it."""
+    from name_blockout.locate import walled
+
+    assert walled(lambda h: True)
+    assert walled(lambda h: h < 0.5 or h > 2.0)  # under the sill and over the window's head
+    assert not walled(lambda h: h < 0.8)  # a desk across the way
+    assert not walled(lambda h: False)

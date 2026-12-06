@@ -194,14 +194,15 @@ class Place:
         # (Over the higher of the two floors: a terrace a step under the room's floor is seen past its glass's sill.)
         under = self.tree.ray_cast(at, DOWN, L.NOTHING_M)[0]
         base = max(feet.z, under.z if under is not None else feet.z)
-        for h in L.WALL_HEIGHTS_M:
+        reach = flat.length - L.WALL_SLACK_M
+
+        def blocked(h: float) -> bool:
             origin = Vector((at.x, at.y, base + h))
-            reach = flat.length - L.WALL_SLACK_M
-            if self.tree.ray_cast(origin, way, reach)[0] is None and (
-                self.hidden is None or self.hidden.ray_cast(origin, way, reach)[0] is None
-            ):
-                return False
-        return True
+            return self.tree.ray_cast(origin, way, reach)[0] is not None or (
+                self.hidden is not None and self.hidden.ray_cast(origin, way, reach)[0] is not None
+            )
+
+        return L.walled(blocked)
 
     def on_thing(self, at: Vector, fz: float) -> bool:
         """Whether the eye at `at`, over its floor at `fz`, stands over a thing (locate.ON_THING_M): no one stands on

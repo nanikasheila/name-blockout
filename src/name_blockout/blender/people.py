@@ -118,7 +118,8 @@ def _hits(origin: Vector, direction: Vector, most: int = 8):
 
 def _walled(eye: Vector, at: Vector, floor_z: float, hidden=None) -> bool:
     """Whether a wall or a glass wall stands between the eye's spot and `at` (on a floor): something across the way at
-    a knee's, a waist's and a head's height over the higher floor, all three (locate.WALL_HEIGHTS_M)."""
+    a knee's, a waist's and a head's height over the higher floor, all three, or under a window and over it
+    (locate.walled)."""
     from .. import locate as L
 
     flat = Vector((at.x - eye.x, at.y - eye.y, 0.0))
@@ -129,13 +130,14 @@ def _walled(eye: Vector, at: Vector, floor_z: float, hidden=None) -> bool:
     scene = bpy.context.scene
     depsgraph = bpy.context.evaluated_depsgraph_get()
     reach = flat.length - L.WALL_SLACK_M
-    for h in L.WALL_HEIGHTS_M:
+
+    def blocked(h: float) -> bool:
         origin = Vector((eye.x, eye.y, base + h))
-        if not scene.ray_cast(depsgraph, origin, way, distance=reach)[0] and (
-            hidden is None or hidden.ray_cast(origin, way, reach)[0] is None
-        ):
-            return False
-    return True
+        return bool(scene.ray_cast(depsgraph, origin, way, distance=reach)[0]) or (
+            hidden is not None and hidden.ray_cast(origin, way, reach)[0] is not None
+        )
+
+    return L.walled(blocked)
 
 
 #: Words in a mesh's or its materials' names that make it a plant (a pot plant, a bush).
@@ -309,6 +311,8 @@ def make_room(plan: dict, built: dict, shot: dict, named=()) -> list[dict]:
             for piece in cache[obj.name]:
                 lo, hi = piece["min"], piece["max"]
                 if all(lo[k] - TOUCH_M <= at[k] <= hi[k] + TOUCH_M for k in range(3)) and P.movable(lo, hi):
+                    if not plantlike(obj) and P.own_place(lo, hi, entry.get("guessM")):
+                        break
                     if all(piece is not g for g in before.setdefault(obj.name, [])):
                         before[obj.name].append(piece)
                     break

@@ -405,6 +405,21 @@ def surface_keys(ids: np.ndarray, normals: np.ndarray, bins: int = SURFACE_BINS)
     return np.round(ids.astype(np.float64) * 1e6).astype(np.int64) * n**3 + turned
 
 
+#: A surface over this share of the picture is one of a room's big faces (a wall, the floor, the ceiling).
+BIG_FACE_SHARE = 0.02
+
+
+def big_faces(keys: np.ndarray, where: np.ndarray, share: float = BIG_FACE_SHARE) -> np.ndarray:
+    """The pixels (`where`) of the surfaces (`keys`) over `share` of the picture: a room's walls, floor and ceiling."""
+    inside = where & (keys >= 0)
+    out = np.zeros(keys.shape, dtype=bool)
+    if not inside.any():
+        return out
+    ids, counts = np.unique(keys[inside], return_counts=True)
+    out[inside] = np.isin(keys[inside], ids[counts > share * keys.size])
+    return out
+
+
 def by_surface(values: np.ndarray, keys: np.ndarray, where: np.ndarray) -> np.ndarray:
     """`values` with each surface's pixels (`keys`, where `where`) given the surface's mean: one tone to a face, as
     a manga tones a wall (not a render's grading across it, which cut into steps comes out as curved bands)."""

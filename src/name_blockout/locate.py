@@ -165,6 +165,16 @@ FEET_OUTSIDE = 2.0
 #: all of them, short of the feet by WALL_SLACK_M (the person's own room).
 WALL_HEIGHTS_M = (0.3, 1.0, 1.9)
 WALL_SLACK_M = 0.3
+#: …or at these: under a window's sill and over its head, a wall with an open window in it (r32 3793: a classroom's
+#: window wall, its windows open holes, let a rough's person be set 1.3 m outside it, "in the air outside the
+#: building", two groups of critics; a desk or a shelf is across the way at the knee, not over a window's head).
+WINDOW_WALL_HEIGHTS_M = (0.3, 2.3)
+
+
+def walled(blocked) -> bool:
+    """Whether a wall stands across the way, by `blocked(h)`: whether something is across it `h` m over the floor
+    (WALL_HEIGHTS_M, all of them, or WINDOW_WALL_HEIGHTS_M, all of them)."""
+    return all(blocked(h) for h in WALL_HEIGHTS_M) or all(blocked(h) for h in WINDOW_WALL_HEIGHTS_M)
 
 
 def feet_score(on_floor: int, on_thing: int, people: int, outside: int = 0) -> tuple[float, dict]:

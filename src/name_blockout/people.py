@@ -241,6 +241,23 @@ def cut_feet(eye, top_ray, floor_z: float, body: float = BODY_M):
     return (eye[0] + t * top_ray[0], eye[1] + t * top_ray[1], floor_z)
 
 
+#: A low thing (its top under OWN_PLACE_TOP_M over the floor) within OWN_PLACE_M of where a figure with no feet is
+#: guessed to stand (cut_feet) is its own place (the desk it sits at), not something before its face: it stays (r32
+#: 3862: two desks and a chair taken from before a seated pupil, "a chair turned to the camera with no desk before
+#: it", where the rough draws the pupil at a desk).
+OWN_PLACE_M = 1.2
+OWN_PLACE_TOP_M = 1.0
+
+
+def own_place(box_min, box_max, guess) -> bool:
+    """Whether a thing (its box, world m) is the place of a figure guessed to stand at `guess` (x, y, floor z)."""
+    if guess is None:
+        return False
+    dx = max(box_min[0] - guess[0], 0.0, guess[0] - box_max[0])
+    dy = max(box_min[1] - guess[1], 0.0, guess[1] - box_max[1])
+    return dx * dx + dy * dy <= OWN_PLACE_M * OWN_PLACE_M and box_max[2] <= guess[2] + OWN_PLACE_TOP_M
+
+
 def a_person(height: float) -> bool:
     return PERSON_M[0] <= height <= PERSON_M[1]
 

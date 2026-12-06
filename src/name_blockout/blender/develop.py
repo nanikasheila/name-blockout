@@ -43,6 +43,7 @@ from ..finish import (
     LEAF_CLOSE_MM,
     LEAF_HOLE_MM,
     SURFACE_BINS,
+    big_faces,
     blur,
     box_count,
     box_sum,
@@ -1187,6 +1188,7 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
     lot = seen & (np.abs(depths[..., 2] - GROUND_INDEX) < 0.5)
     # A natural thing's natural faces (marked above): its made parts are lined as any made thing.
     natural = seen & (np.abs(depths[..., 2] - NATURAL_INDEX) < 0.5) & (depths[..., 1] > 0.5)
+    indoor = light.get("setting") == "indoor"
     ink, line_info = boundary_lines(
         depths[..., 0],
         seen,
@@ -1199,7 +1201,8 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
         natural=natural,
         weight=touch["lineWeight"],
         least=FOREGROUND_MIN_INDOOR_M if light.get("setting") == "indoor" else FOREGROUND_MIN_M,
-        fade_power=FADE_POWER_INDOOR if light.get("setting") == "indoor" else FADE_POWER,
+        fade_power=FADE_POWER_INDOOR if indoor else FADE_POWER,
+        room_folds=big_faces(surface_keys(things, normals), seen) if indoor else None,
     )
     # (The plants at the picture's size: no texture stroke of another thing is drawn over them.)
     natural_px = natural[::by, ::by][:h, :w].copy()

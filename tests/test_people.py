@@ -371,3 +371,14 @@ def test_a_thing_resting_on_a_taken_one_goes_with_it():
     # Beside it, or over it but not on it (a lamp hanging over the desk): it stays.
     assert not rests_on((7.3, 5.9, 0.72), (7.5, 6.1, 0.97), *desk)
     assert not rests_on((6.6, 5.9, 1.6), (6.85, 6.1, 1.9), *desk)
+
+
+def test_the_desk_a_seated_figure_is_at_stays():
+    """r32 3862: the desks before a seated pupil were taken out as things before its face."""
+    from name_blockout.people import own_place
+
+    guess = (6.4, 7.3, 0.0)
+    assert own_place((5.9, 6.8, 0.0), (6.5, 7.2, 0.75), guess)  # its desk
+    assert not own_place((3.0, 6.8, 0.0), (3.6, 7.2, 0.75), guess)  # a desk 2.8 m off
+    assert not own_place((5.9, 6.8, 0.0), (6.5, 7.2, 1.8), guess)  # a tall shelf beside it
+    assert not own_place((5.9, 6.8, 0.0), (6.5, 7.2, 0.75), None)

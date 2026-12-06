@@ -564,3 +564,12 @@ def test_a_dark_things_lit_faces_in_a_room_are_a_dense_tone():
     got = lit_black(own_black, shade, keys)
     assert got[0:5, 0:5].all() and not got[5:10].any()
     assert not lit_black(np.zeros((10, 10), dtype=bool), shade, keys).any()
+
+
+def test_a_rooms_big_faces_are_its_walls_floor_and_ceiling():
+    from name_blockout.finish import big_faces
+
+    keys = np.zeros((10, 10), dtype=np.int64)
+    keys[0, 0] = 5  # a small thing's face
+    got = big_faces(keys, np.ones((10, 10), dtype=bool))
+    assert got[5, 5] and not got[0, 0]
