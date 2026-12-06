@@ -8,7 +8,7 @@
   top       <指示.json> [--shot ID …]       俯瞰図: the layout from straight above, to scale (俯瞰図/<コマ>.svg and .json;
                                           no Blender, but a place's contents are read with it when it is there)
   answer    <指示.json> --shot ID --set path=value …   answer a question (要求/<ID>.json)
-  people    <指示.json> --shot ID [--image 絵 --box/--cut x0,y0,x1,y1 … | --none]   the rough's people: what the tool takes
+  people    <指示.json> --shot ID [--image 絵 --box/--cut/--sit x0,y0,x1,y1 … | --none]   the rough's people: what the tool takes
                                           as them, or the boxes someone who read the rough gives (an answer)
   confirm   <指示.json> --shot ID           confirm the requirement (a new version when it changed)
   scope     <指示.json> --shot ID           what a rebuild would redo (design / develop / none)
@@ -311,9 +311,11 @@ def cmd_people(a) -> int:
     data = read_instruction(a.instruction)
     shot = find_shot(data, a.shot)
     folder = _folder(a, data)
-    boxes = [(raw, True) for raw in a.box or []] + [(raw, False) for raw in a.cut or []]
+    # (In the order given, --box, --cut and --sit together: the people's ids follow it. Seated, its feet behind a
+    # desk or a chair: --sit.)
+    boxes = a.people or []
     if boxes and a.none:
-        raise SystemExit("--box・--cut と --none は一緒に使えません")
+        raise SystemExit("--box・--cut・--sit と --none は一緒に使えません")
     if boxes or a.none:
         box = shot["frame"]["boxMm"]
         sx = sy = None
@@ -324,7 +326,7 @@ def cmd_people(a) -> int:
             # The request's picture of a panel is its frame's box (frame.boxMm), whole (name-studio bgrequest).
             sx, sy = (box[2] - box[0]) / size[0], (box[3] - box[1]) / size[1]
         given = []
-        for raw, feet in boxes:
+        for raw, feet, sit in boxes:
             try:
                 v = [float(t) for t in raw.split(",")]
             except ValueError:
@@ -336,7 +338,7 @@ def cmd_people(a) -> int:
             slack = PEOPLE_SLACK_MM
             if v[0] < box[0] - slack or v[1] < box[1] - slack or v[2] > box[2] + slack or v[3] > box[3] + slack:
                 raise SystemExit(f"--box がコマの範囲 {box} mm の外です: {[round(t, 1) for t in v]} mm（絵の px なら --image を）")
-            given.append({"boxMm": [round(t, 2) for t in v]} | ({} if feet else {"feet": False}))
+            given.append({"boxMm": [round(t, 2) for t in v]} | ({} if feet else {"feet": False}) | ({"sit": True} if sit else {}))
         answer(folder, shot, {"rough.people": given}, by=a.by)
     version = current(read_requirement(folder, shot["id"]))
     shot_now, _ = effective(shot, (version or {}).get("answers", {}))
@@ -348,12 +350,16 @@ def cmd_people(a) -> int:
         "source": source,
         "people": [
             {"id": p.id, "boxMm": [round(t, 2) for t in (*frame.mm(p.box[:2]), *frame.mm(p.box[2:]))], "feet": p.feet is not None}
+            | ({"sit": True} if p.sit else {})
             for p in persons
         ],
     }
     said = "読んだ人の答え" if source == "given" else "ラフの線のまとまりから"
     words = [f"{shot.get('label', shot['id'])}: 人物 {len(persons)} 人（{said}）"]
-    words += [f"  {p['id']}: {p['boxMm']} mm{'' if p['feet'] else '（足もとはコマの下で切れる）'}" for p in out["people"]]
+    words += [
+        f"  {p['id']}: {p['boxMm']} mm{'' if p['feet'] else '（足もとはコマの下で切れる）'}{'（座っている）' if p.get('sit') else ''}"
+        for p in out["people"]
+    ]
     _print(out, a.json, "\n".join(words))
     return 0
 
@@ -535,8 +541,27 @@ def parser() -> argparse.ArgumentParser:
     c = command("people", cmd_people, "ラフの人物: 道具が人物と取る所／ラフを読んだ人が枠を答える")
     c.add_argument("--shot", required=True)
     c.add_argument("--folder", help="作業フォルダー（既定: 指示書から）")
-    c.add_argument("--box", action="append", help="人物 1 人の枠 x0,y0,x1,y1（紙面の mm、--image なら その絵の px）。人数分")
-    c.add_argument("--cut", action="append", help="足もとが見えない人物（机の後ろ・コマの端で切れる）の枠。--box と同じ形")
+    c.add_argument(
+        "--box",
+        action="append",
+        dest="people",
+        type=lambda v: (v, True, False),
+        help="人物 1 人の枠 x0,y0,x1,y1（紙面の mm、--image なら その絵の px）。人数分",
+    )
+    c.add_argument(
+        "--cut",
+        action="append",
+        dest="people",
+        type=lambda v: (v, False, False),
+        help="足もとが見えない人物（机の後ろ・コマの端で切れる）の枠。--box と同じ形",
+    )
+    c.add_argument(
+        "--sit",
+        action="append",
+        dest="people",
+        type=lambda v: (v, False, True),
+        help="座っていて足もとが見えない人物（机・椅子の後ろ）の枠。--box と同じ形",
+    )
     c.add_argument("--image", help="--box の px の絵（依頼のコマの絵: コマの範囲 frame.boxMm そのまま）")
     c.add_argument("--none", action="store_true", help="ラフに人物はいない")
     c.add_argument("--by", default="ai", choices=["author", "ai", "tool"])

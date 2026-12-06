@@ -21,6 +21,7 @@ import math
 from html import escape
 from pathlib import Path
 
+from .people import BODY_M, SIT_BODY_M
 from .sizes import usual_size
 from .town import rect, town_words
 
@@ -168,8 +169,10 @@ def build_top(plan: dict, outlines: list[dict] | None = None, cut: dict | None =
             things.append(_thing({"id": p["id"], "label": f"ラフの人物 {p['id']}", "placed": placed}, "figure", pos))
         elif p.get("guessM"):
             # (Cut by the panel's edge: where its head says, a standing person's height over the floor.)
-            placed = {"centreM": [p["guessM"][0], p["guessM"][1], 0.0], "sizeM": [0.5, 0.5, 1.6]}
-            label = f"ラフの人物 {p['id']}（頭から）"
+            # (Seated: a seated head's height.)
+            tall = SIT_BODY_M if p.get("sit") else BODY_M
+            placed = {"centreM": [p["guessM"][0], p["guessM"][1], 0.0], "sizeM": [0.5, 0.5, tall]}
+            label = f"ラフの人物 {p['id']}（頭から{'・座る' if p.get('sit') else ''}）"
             things.append(_thing({"id": p["id"], "label": label, "placed": placed}, "figure", pos))
     room = plan.get("room")
     outlines = outlines or []

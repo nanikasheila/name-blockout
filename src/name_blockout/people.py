@@ -29,6 +29,10 @@ from dataclasses import dataclass
 #: A person's room round the feet (m, radius), and how tall (m) it reaches.
 ROOM_M = 0.3
 BODY_M = 1.6
+#: …a seated person's head this high (m: the same as locate.HEAD_TOP_M's), for where a seated figure with no feet
+#: sits (cut_feet): taken for a standing one, a pupil at a desk came out nearer, over the desk before it ("the
+#: circles of two seated pupils over the desk and the chair, 0.35 m apart", r34 3794, 3793, 3862).
+SIT_BODY_M = 1.25
 #: A thing larger than this (m, its longest side across) is the place's structure (a wall, a floor, a counter):
 #: not moved for a person.
 MOVABLE_M = 2.6
@@ -84,6 +88,7 @@ class Person:
     box: tuple[float, float, float, float]  # px in the panel's picture (the shot's frame)
     feet: tuple[float, float] | None  # px; None when cut by the panel's lower edge
     head: tuple[float, float, float, float]  # px: the top of the group
+    sit: bool = False  # seated (the reader of the rough said so: `name-blockout people --sit`)
 
     def head_points(self, across: int = HEAD_RAYS[0], down: int = HEAD_RAYS[1]) -> list[tuple[float, float]]:
         x0, y0, x1, y1 = self.head
@@ -140,15 +145,15 @@ def writing(groups) -> set[int]:
 
 def given_people(shot: dict) -> list[dict] | None:
     """The people someone who read the rough gave (shot.rough.people, an answer: `name-blockout people`): each its box
-    (boxMm, paper mm) and whether its feet are drawn (feet: false when a desk, the panel's edge or anything hides
-    them), or None when nobody did. An empty list: the rough has nobody in it."""
+    (boxMm, paper mm), whether its feet are drawn (feet: false when a desk, the panel's edge or anything hides
+    them) and whether it sits (sit: true), or None when nobody did. An empty list: the rough has nobody in it."""
     given = (shot.get("rough") or {}).get("people")
     if given is None:
         return None
     return [p if isinstance(p, dict) else {"boxMm": list(p)} for p in given]
 
 
-def _person(n: int, box, frame, feet: bool = True) -> Person | None:
+def _person(n: int, box, frame, feet: bool = True, sit: bool = False) -> Person | None:
     a, b = frame.px((box[0], box[1])), frame.px((box[2], box[3]))
     x0, y0 = max(0.0, min(a[0], b[0])), max(0.0, min(a[1], b[1]))
     x1, y1 = min(float(frame.width), max(a[0], b[0])), min(float(frame.height), max(a[1], b[1]))
@@ -156,7 +161,7 @@ def _person(n: int, box, frame, feet: bool = True) -> Person | None:
         return None
     cut = not feet or y1 >= frame.height * (1.0 - CUT_SHARE)
     head = (x0, y0, x1, y0 + min((y1 - y0) * HEAD_SHARE, frame.height * HEAD_MOST))
-    return Person(id=f"r{n}", box=(x0, y0, x1, y1), feet=None if cut else ((x0 + x1) / 2, y1), head=head)
+    return Person(id=f"r{n}", box=(x0, y0, x1, y1), feet=None if cut else ((x0 + x1) / 2, y1), head=head, sit=sit)
 
 
 def people_of(shot: dict, frame) -> list[Person]:
@@ -169,7 +174,7 @@ def people_of(shot: dict, frame) -> list[Person]:
     if given is not None:
         out = []
         for p in given:
-            if (person := _person(len(out) + 1, p["boxMm"], frame, p.get("feet", True))) is not None:
+            if (person := _person(len(out) + 1, p["boxMm"], frame, p.get("feet", True), bool(p.get("sit")))) is not None:
                 out.append(person)
         return out
     groups = (shot.get("rough") or {}).get("groupsMm") or []

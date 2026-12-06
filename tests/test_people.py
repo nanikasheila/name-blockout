@@ -293,6 +293,17 @@ def test_a_figure_with_no_feet_stands_where_its_head_is_a_person_s_height():
     assert cut_feet((0.0, 0.0, 1.5), ray, 0.0) is None
     shallow = (1.0, 0.0, -0.001)
     assert cut_feet(eye, shallow, 0.0) is None and (2.24 - BODY_M) / 0.001 > GUESS_MOST_M
+    # Seated (SIT_BODY_M): farther than a standing one by the same head, at the desk and not before it (r34 3794:
+    # two seated pupils' circles over their desk and chair).
+    from name_blockout.people import SIT_BODY_M, people_of
+
+    sat = cut_feet(eye, ray, 0.0, SIT_BODY_M)
+    assert abs(sat[0] - (2.24 - SIT_BODY_M) / math.tan(math.radians(20))) < 1e-6 and sat[0] > x
+    from name_blockout.instruction import frame_of
+
+    frame = frame_of({"boxMm": [0, 0, 100, 60], "dpi": 100})
+    shot = {"rough": {"people": [{"boxMm": [10, 5, 30, 50], "feet": False, "sit": True}, {"boxMm": [50, 5, 70, 55]}]}}
+    assert [(p.sit, p.feet is None) for p in people_of(shot, frame)] == [(True, True), (False, False)]
 
 
 def test_a_figure_cut_by_the_panel_s_top_has_no_head_to_go_by():

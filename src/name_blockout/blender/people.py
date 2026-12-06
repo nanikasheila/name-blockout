@@ -326,7 +326,9 @@ def make_room(plan: dict, built: dict, shot: dict, named=()) -> list[dict]:
             # (Not when its head is cut by the panel's top too: the box's top is the frame's, not the head's; nor
             # past a wall or a glass wall. r26: two figures cut at the top and the waist placed 8.8 m off, out past
             # the living room's glass, "the people stand outside", three groups of critics.)
-            guess = P.cut_feet(eye, top, below[0][3].z) if below and not P.head_cut(person.box, frame.height) else None
+            # (A seated one by a seated head's height: SIT_BODY_M.)
+            body = P.SIT_BODY_M if person.sit else P.BODY_M
+            guess = P.cut_feet(eye, top, below[0][3].z, body) if below and not P.head_cut(person.box, frame.height) else None
             if guess is not None and _left_the_room(eye, Vector(guess), below[0][3].z, hidden):
                 # Back toward the eye, into the room: as far as it goes, a wall's slack short of the way out.
                 guess = _into_the_room(eye, Vector(guess), below[0][3].z, hidden)
@@ -334,6 +336,8 @@ def make_room(plan: dict, built: dict, shot: dict, named=()) -> list[dict]:
                     entry["intoRoom"] = True
             if guess is not None:
                 entry["guessM"] = [round(v, 3) for v in guess]
+                if person.sit:
+                    entry["sit"] = True
         # A movable thing between the eye and a head (a chair's back over a face, r7: three classroom panels) goes
         # too, and a plant seen where the head is, before or behind it (r9: a pot plant's dark leaves behind a face
         # in four panels, none of them in the rough); the rest that stands before it is told.

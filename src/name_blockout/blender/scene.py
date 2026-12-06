@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import math
 import random
+import re
 from pathlib import Path
 
 import bmesh
@@ -28,6 +29,7 @@ from ..materials import (
     GROUND_AS,
     NATURAL_MATERIALS,
     NATURAL_WORDS,
+    SCREEN_WORDS,
     guess_part,
     natural_parts,
 )
@@ -1769,6 +1771,33 @@ def largest_patch(boxes, bounds) -> float:
     return best * cell * cell
 
 
+def _switch_word(name: str) -> tuple[str, str] | None:
+    """A screen's name as (its name without the word, "on" or "off") when it is one of a pair a place keeps for a
+    screen switched on and off (screen2_on, screen2_off), else None."""
+    words = re.split(r"[_.\-\s]+", name.lower())
+    state = next((w for w in ("on", "off") if w in words), None)
+    if state is None or not any(re.sub(r"\d+", "", w) in SCREEN_WORDS for w in words):
+        return None
+    return " ".join(w for w in words if w != state), state
+
+
+def switch_screens(objects, on: bool) -> list[str]:
+    """A place's screens kept as a pair (one on, one off: the same face twice) shown on when the shot brings someone
+    in over a screen (`on`: plan.screens_on), off otherwise; a screen with no twin stays as its file has it. Returns
+    the names shown. (r34: "the call goes on over three panels, the screen ベタ in two of them; the rough draws the
+    director in it", 3831・3842: the living room's file shows its screen off.)"""
+    pairs: dict[str, dict[str, object]] = {}
+    for o in objects:
+        if o.type == "MESH" and (said := _switch_word(o.name)) is not None:
+            pairs.setdefault(said[0], {})[said[1]] = o
+    shown = []
+    for pair in pairs.values():
+        if len(pair) == 2:
+            pair["on"].hide_render, pair["off"].hide_render = not on, on
+            shown.append(pair["on" if on else "off"].name)
+    return shown
+
+
 def add_place(place: dict, detail: bool = False, indoor: bool = False):
     """The place's collection from its .blend (appended, so the scene is whole on its own), without its cameras, its
     lights (the development lights the scene) and the mannequins left in it; what the author moves is moved, what
@@ -1806,6 +1835,7 @@ def add_place(place: dict, detail: bool = False, indoor: bool = False):
         if move.get("show"):
             for shown in (o, *o.children_recursive):
                 shown.hide_render = False
+    switch_screens(coll.all_objects, bool(place.get("screensOn")))
     # What the .blend leaves out of its renders (a van switched off for some takes) is not part of the place, unless
     # the author shows it (moves[].show): else it would cast shadows in the check that the picture does not show.
     # (Kept aside, out of the scene: a glass wall the file hides is still a wall no one walks through, for the

@@ -1568,3 +1568,26 @@ def test_glass_seen_from_a_room_by_day_is_white_with_streaks():
     assert indoor_glass(glass, "indoor", None) and indoor_glass(glass, "indoor", "noon")
     assert not indoor_glass(glass, "outdoor", "noon") and not indoor_glass(glass, "indoor", "night")
     assert not indoor_glass(LIBRARY["白壁"].as_dict(), "indoor", None)
+
+
+@needs_blender
+def test_a_place_s_screen_is_on_in_a_call_and_off_otherwise():
+    """A place keeps its screen twice, on and off (screen2_on, screen2_off): on when the shot brings someone in over
+    a screen (r34 3831・3842: the call's screen ベタ where the rough draws the director in it), off otherwise; a
+    screen with no twin and a lamp switched on stay as they are."""
+    import bpy
+
+    from name_blockout.blender.scene import switch_screens
+    from name_blockout.plan import screens_on
+
+    made = {}
+    for name, hidden in (("screen2_on", True), ("screen2_off", False), ("tv_frame", False), ("lamp_on", False)):
+        o = bpy.data.objects.new(name, bpy.data.meshes.new(name))
+        o.hide_render = hidden
+        made[name] = o
+    assert switch_screens(made.values(), True) == ["screen2_on"]
+    assert [made[n].hide_render for n in made] == [False, True, False, False]
+    assert switch_screens(made.values(), False) == ["screen2_off"]
+    assert [made[n].hide_render for n in made] == [True, False, False, False]
+    assert screens_on({"intent": {"scene": {"title": "局長の連絡"}}})
+    assert not screens_on({"intent": {"dialogue": ["叔母「行きましょう」"]}})

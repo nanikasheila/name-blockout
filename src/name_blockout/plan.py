@@ -257,7 +257,7 @@ def build_plan(
             "vanishingAxes": vp_axes,
         },
         "ground": None if use_place else (_floor(room) if room else _ground(camera, render_frame.dpi / frame.dpi, objects + figures)),
-        "place": _place_entry(place_asset, assets_dir, place, kit) if use_place else None,
+        "place": _place_entry(place_asset, assets_dir, place, kit, screens_on(shot)) if use_place else None,
         "room": room,
         "references": _references(camera) if (camera.points >= 3 and not objects and not use_place and not room) else [],
         "objects": objects,
@@ -426,10 +426,21 @@ def place_plants(kit: list[Asset]) -> list[Asset]:
     return [a for a in kit if a.kind == "thing" and any(k in PLACE_PLANT_KINDS for k in a.kinds) and len(a.sizeM) == 3]
 
 
-def _place_entry(asset, assets_dir, place: dict, kit: list[Asset] = ()) -> dict:
+def screens_on(shot: dict) -> bool:
+    """Whether the shot's words bring someone in over a screen (checks.CALL_WORDS: a call, a broadcast): then the
+    place's screens are on (blender/scene.switch_screens)."""
+    from .checks import CALL_WORDS, _shot_words
+
+    words = _shot_words(shot)
+    return any(w in words for w in CALL_WORDS)
+
+
+def _place_entry(asset, assets_dir, place: dict, kit: list[Asset] = (), screens: bool = False) -> dict:
     """The place's file, with what the author moves or hides in it (by the objects' names in the .blend), and the
-    kit's plants for its own (blender/plants.py)."""
+    kit's plants for its own (blender/plants.py); `screens`: its screens on (screens_on)."""
     entry = _asset_entry(asset, assets_dir)
+    if screens:
+        entry["screensOn"] = True
     for key in ("moves", "hide"):
         if place.get(key):
             entry[key] = place[key]

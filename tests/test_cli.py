@@ -59,6 +59,11 @@ def test_people_takes_the_boxes_a_reader_of_the_rough_gives(tmp_path, capsys):
     )
     out = json.loads(capsys.readouterr().out)
     assert [p["feet"] for p in out["people"]] == [True, False]
+    # Seated behind a desk: no feet, and sitting (its place by a seated head's height); the people in the order given.
+    sat, cut = f"{box[0] + 40},{box[1] + 5},{box[0] + 60},{box[1] + 40}", f"{box[0] + 5},{box[1] + 5},{box[0] + 20},{box[1] + 60}"
+    assert main(["people", str(path), "--shot", sid, "--sit", sat, "--cut", cut, "--json"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert [(p["boxMm"][0], p["feet"], p.get("sit")) for p in out["people"]] == [(box[0] + 40, False, True), (box[0] + 5, False, None)]
     assert main(["people", str(path), "--shot", sid, "--none", "--json"]) == 0
     out = json.loads(capsys.readouterr().out)
     assert out == {"shot": sid, "source": "given", "people": []}
