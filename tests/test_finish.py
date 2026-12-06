@@ -573,3 +573,15 @@ def test_a_rooms_big_faces_are_its_walls_floor_and_ceiling():
     keys[0, 0] = 5  # a small thing's face
     got = big_faces(keys, np.ones((10, 10), dtype=bool))
     assert got[5, 5] and not got[0, 0]
+
+
+def test_a_windows_view_is_white_with_slanting_streaks():
+    view = np.zeros((400, 600), dtype=bool)
+    view[50:350, 100:500] = True
+    streaks = F.window_streaks(view, 4.0)
+    share = streaks[view].mean()
+    # Two bands of 4 and 1.5 mm every 30 mm: about a fifth of the glass.
+    assert 0.1 < share < 0.3
+    assert not streaks[~view].any()
+    # They slant: a band's pixels in one row are not in the same columns a hundred rows down.
+    assert (streaks[100] != streaks[200]).any()

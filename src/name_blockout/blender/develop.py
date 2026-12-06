@@ -69,6 +69,7 @@ from ..finish import (
     tone_budget,
     value_steps,
     whole_clear,
+    window_streaks,
 )
 from ..groundmarks import KIND_CODES, laid_streets
 from ..groundmarks import counts as mark_counts
@@ -109,6 +110,8 @@ GROUND_INDEX = 2
 #: walls in shade keep their tone alone: no hatching).
 NATURAL_INDEX = 3
 ROOM_INDEX = 4
+#: The light's own ground (white, endless): GROUND_INDEX's, but told apart for what shows through a room's windows.
+LIGHT_GROUND_INDEX = 5
 #: Under this share of the light a white face gets facing the sun, a pixel is in shadow.
 SHADOW_SHARE = 0.12
 SHADOW_RGBA = (0.25, 0.25, 0.3, 0.55)
@@ -1136,7 +1139,7 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
     # smooth. A line is as thick as its boundary is deep; far things get none, and are told by their tones.
     setup(plan)
     tone_far()
-    ground.pass_index = GROUND_INDEX
+    ground.pass_index = LIGHT_GROUND_INDEX
     for obj in built.get("room") or []:
         obj.pass_index = ROOM_INDEX
     for obj in [*place, *(built.get("surroundings") or [])]:
@@ -1185,7 +1188,8 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
         grid.hide_render = False
     seen = depths[..., 3] > 0.5
     backdrop = seen & (np.abs(depths[..., 2] - BACKDROP_INDEX) < 0.5)
-    lot = seen & (np.abs(depths[..., 2] - GROUND_INDEX) < 0.5)
+    light_ground = seen & (np.abs(depths[..., 2] - LIGHT_GROUND_INDEX) < 0.5)
+    lot = (seen & (np.abs(depths[..., 2] - GROUND_INDEX) < 0.5)) | light_ground
     # A natural thing's natural faces (marked above): its made parts are lined as any made thing.
     natural = seen & (np.abs(depths[..., 2] - NATURAL_INDEX) < 0.5) & (depths[..., 1] > 0.5)
     indoor = light.get("setting") == "indoor"
@@ -1227,6 +1231,7 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
     faces_sun = ((normals @ (toward / max(float(np.linalg.norm(toward)), 1e-6))) > CAST_FACING)[::by, ::by][:h, :w].copy()
     far_band = backdrop[::by, ::by][:h, :w].copy()
     ground_px = lot[::by, ::by][:h, :w].copy()
+    light_ground_px = light_ground[::by, ::by][:h, :w].copy()
     # The faces turned down (a leaf cluster's underside).
     faces_down = (normals[..., 2] < LEAF_UNDER)[::by, ::by][:h, :w].copy()
     # A room's ceiling (faces turned down, over the eye), and how the walls turn to the eye (for their shade's steps).
@@ -1242,7 +1247,7 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
     facing_up = small_normals[..., 2] > UP_NORMAL
     del small_normals
     seen_px = seen[::by, ::by][:h, :w].copy()
-    del depths, normals, seen, backdrop, lot, standing
+    del depths, normals, seen, backdrop, lot, light_ground, standing
     # The marks that say what a white ground is made of (a lawn's blades, soil's dots), as far as texture goes.
     marks, mark_info, laid = ground_marks(plan, built, out_dir, distance, line_info["foregroundM"])
 
@@ -1601,6 +1606,16 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
             upright,
         )
     tone[..., :3] = (1.0 - finished)[..., None]
+    if indoor and word not in NO_DAYLIGHT:
+        # What a window with no pane shows of the outside (nothing, or the light's own ground below, not a place's
+        # terrace or street): glass by day, the daylight's white with its slanting streaks in a light screen tone.
+        view = (~seen_px | light_ground_px) & ~far_band
+        streaks = window_streaks(view, plan["render"]["dpi"] / 25.4)
+        palette = np.asarray(tones_of(touch), dtype=np.float32)
+        tone[view, :3] = 1.0
+        tone[view, 3] = 1.0
+        tone[streaks, :3] = 1.0 - palette[to_steps(np.array([GLASS_INDOOR_STREAK], dtype=np.float32), palette)[0]]
+        line_info["windowViewShare"] = round(float(view.mean()), 4)
     if tone_keys is not None and contact_steps.any():
         # A foot's contact band is the next screen tone over its face's (CONTACT_DEEPER would fall on the same one).
         palette = tones_of(touch)

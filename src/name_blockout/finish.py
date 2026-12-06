@@ -844,3 +844,27 @@ def shade_masses(
         cleaned = clean_edges(index, r)
         index = np.where(region & (cleaned < 3), cleaned, index)
     return index
+
+
+#: Seen from a room by day, what shows through a window with no pane (the sky, the ground far below) is the daylight's
+#: white with the slanting streaks a manga draws on glass: pairs of bands this wide (mm on the paper, the wide one
+#: first), this far apart, every WINDOW_STREAK_EVERY_MM along the picture, slanting this much across per unit down
+#: (r31–r33 3793, 3794, 3787: "the glass is pure white, nothing outside, no reflection", three groups).
+WINDOW_STREAK_MM = (4.0, 1.5)
+WINDOW_STREAK_APART_MM = 2.0
+WINDOW_STREAK_EVERY_MM = 30.0
+WINDOW_STREAK_SLANT = 0.6
+#: …starting this far along (mm), so that a pane at the picture's left edge does not begin with a band.
+WINDOW_STREAK_FROM_MM = 12.0
+
+
+def window_streaks(view: np.ndarray, px_per_mm: float) -> np.ndarray:
+    """The pixels of `view` (what shows through a room's windows) in the glass's slanting streaks."""
+    h, w = view.shape
+    y, x = np.mgrid[0:h, 0:w]
+    along = (x + (h - y) * WINDOW_STREAK_SLANT) / px_per_mm - WINDOW_STREAK_FROM_MM
+    phase = np.mod(along, WINDOW_STREAK_EVERY_MM)
+    wide, narrow = WINDOW_STREAK_MM
+    start = wide + WINDOW_STREAK_APART_MM
+    band = (phase < wide) | ((phase >= start) & (phase < start + narrow))
+    return view & band

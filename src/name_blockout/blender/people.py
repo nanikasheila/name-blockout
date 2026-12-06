@@ -140,6 +140,53 @@ def _walled(eye: Vector, at: Vector, floor_z: float, hidden=None) -> bool:
     return L.walled(blocked)
 
 
+#: A spot is under a roof when something stands over it within this (m) of a head's height over its floor.
+COVER_M = 10.0
+
+
+def _covered(at: Vector, floor_z: float, hidden=None) -> bool:
+    """Whether something stands over `at` (a ceiling, a roof) within COVER_M above a head's height over the floor."""
+    origin = Vector((at.x, at.y, floor_z + 1.0))
+    up = Vector((0.0, 0.0, 1.0))
+    scene = bpy.context.scene
+    if scene.ray_cast(bpy.context.evaluated_depsgraph_get(), origin, up, distance=COVER_M)[0]:
+        return True
+    return hidden is not None and hidden.ray_cast(origin, up, COVER_M)[0] is not None
+
+
+#: Steps (m) back toward the eye when a figure's spot is out of the room (_into_the_room).
+INTO_STEP_M = 0.1
+
+
+def _into_the_room(eye: Vector, at: Vector, floor_z: float, hidden=None):
+    """The spot on the way from the eye's foot to `at` farthest from the eye still in its room (_left_the_room), less
+    a wall's slack; None when there is none."""
+    from .. import locate as L
+
+    foot = Vector((eye.x, eye.y, at.z))
+    way = at - foot
+    length = way.length
+    if length < 1e-6:
+        return None
+    way /= length
+    d = length - INTO_STEP_M
+    while d > 2 * L.WALL_SLACK_M:
+        spot = foot + way * d
+        if not _left_the_room(eye, spot, floor_z, hidden):
+            return list((foot + way * max(0.0, d - L.WALL_SLACK_M))[:])
+        d -= INTO_STEP_M
+    return None
+
+
+def _left_the_room(eye: Vector, at: Vector, floor_z: float, hidden=None) -> bool:
+    """Whether `at` is out of the room the eye is in: past its wall (_walled), or with no roof over it where the eye
+    has one (a window with no pane lets the wall test's rays through: r31–r33 3793, a figure's spot 1.3 m out past
+    the classroom's open windows, "standing outside the glass", two groups of critics three rounds running)."""
+    if _walled(eye, at, floor_z, hidden):
+        return True
+    return _covered(eye, floor_z, hidden) and not _covered(at, floor_z, hidden)
+
+
 #: Words in a mesh's or its materials' names that make it a plant (a pot plant, a bush).
 PLANT_WORDS = ("plant", "leaf", "leaves", "foliage", "bush", "shrub", "fern", "ivy", "植", "葉", "観葉")
 
@@ -280,8 +327,11 @@ def make_room(plan: dict, built: dict, shot: dict, named=()) -> list[dict]:
             # past a wall or a glass wall. r26: two figures cut at the top and the waist placed 8.8 m off, out past
             # the living room's glass, "the people stand outside", three groups of critics.)
             guess = P.cut_feet(eye, top, below[0][3].z) if below and not P.head_cut(person.box, frame.height) else None
-            if guess is not None and _walled(eye, Vector(guess), below[0][3].z, hidden):
-                guess = None
+            if guess is not None and _left_the_room(eye, Vector(guess), below[0][3].z, hidden):
+                # Back toward the eye, into the room: as far as it goes, a wall's slack short of the way out.
+                guess = _into_the_room(eye, Vector(guess), below[0][3].z, hidden)
+                if guess is not None:
+                    entry["intoRoom"] = True
             if guess is not None:
                 entry["guessM"] = [round(v, 3) for v in guess]
         # A movable thing between the eye and a head (a chair's back over a face, r7: three classroom panels) goes

@@ -382,3 +382,26 @@ def test_the_desk_a_seated_figure_is_at_stays():
     assert not own_place((3.0, 6.8, 0.0), (3.6, 7.2, 0.75), guess)  # a desk 2.8 m off
     assert not own_place((5.9, 6.8, 0.0), (6.5, 7.2, 1.8), guess)  # a tall shelf beside it
     assert not own_place((5.9, 6.8, 0.0), (6.5, 7.2, 0.75), None)
+
+
+@needs_blender
+def test_a_spot_past_an_open_wall_comes_back_into_the_room(tmp_path):
+    """r33 3793: the window wall has no pane, so the wall test's rays pass; the spot past it has no roof over it."""
+    import bpy
+    from mathutils import Vector
+    from test_locate import _room_blend
+
+    from name_blockout.blender.people import _into_the_room, _left_the_room
+
+    _room_blend(tmp_path)
+    bpy.ops.wm.open_mainfile(filepath=str(tmp_path / "room.blend"))
+    # The west wall gone (all open, as a wall of windows with no panes), and the roof's eaves past it.
+    bpy.data.objects.remove(bpy.data.objects["wall_w"])
+    bpy.data.objects.remove(bpy.data.objects["roof"])
+    bpy.context.view_layer.update()
+    eye = Vector((4.0, 2.0, 1.5))
+    out = Vector((-1.5, 2.0, 0.1))
+    assert _left_the_room(eye, out, 0.1)
+    assert not _left_the_room(eye, Vector((1.0, 2.0, 0.1)), 0.1)
+    spot = _into_the_room(eye, out, 0.1)
+    assert spot is not None and 0.0 < spot[0] < 0.5 and abs(spot[1] - 2.0) < 1e-6
