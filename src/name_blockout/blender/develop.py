@@ -1074,6 +1074,7 @@ def plan_values(
     distance,
     keyed,
     upright,
+    floor_tone=False,
 ):
     """The finished densities with each face's value from one table (finish.value_steps): its material's tone lit
     (a pale paint white on a building outdoors), its shade and cast shadow a step over that; a room's walls and
@@ -1111,7 +1112,7 @@ def plan_values(
     lit_flat = facing_up & ~shadow
     out, _ = spread_tones(out, planned & ~shade & ~floor, lit_flat, distance, palette, faces=surfaces)
     out = shade_after(out, shade & planned, planned, surfaces, surfaces // (SURFACE_BINS + 1) ** 3, palette, paper=not indoors)
-    if indoors and floor.any():
+    if indoors and floor.any() and not floor_tone:
         out = floor_edges(out, floor & ~shadow & ~marks, where, palette)
     return out
 
@@ -1613,6 +1614,7 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
             distance,
             tone_keys >= 0,
             upright,
+            floor_tone=touch.get("floorTone", False),
         )
     tone[..., :3] = (1.0 - finished)[..., None]
     if indoor and word not in NO_DAYLIGHT:
@@ -1711,6 +1713,11 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
                 left = cut_pieces(layer[..., 3] > 0.0, cut, piece)
                 layer[left, 3] = 0.0
                 line_info["cutPieces"] = line_info.get("cutPieces", 0) + int(left.sum())
+        if touch.get("naturalOutline") and massed.any():
+            # (A trial, touch.TRIALS: a plant's mass with the finest line round it, not in the far band.)
+            edge = massed & ~erode(massed, max(1, round(line_px(dpi)))) & ~far_band
+            black[edge, 3] = 1.0
+            line_info["naturalOutlineShare"] = round(float(edge.mean()), 5)
         if touch["shade"] in ("hatch", "both"):
             # The shadows hatched in the finest pen (not leaves: told by their shade's tone; not the far band; not a
             # ベタ, where a stroke would come out white), ending where the texture lines end.

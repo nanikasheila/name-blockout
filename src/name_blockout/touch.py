@@ -56,6 +56,14 @@ DEFAULT = {
 }
 
 
+#: Trials of the touch the author has not taken (off unless the instruction turns them on; never asked about, never
+#: assumed): to see whether a criterion holds a picture's score down before asking the author to change it (r37: the
+#: critics' most frequent complaints, every round, ran against natural-by-shade and the white room floor).
+#:   - naturalOutline: a plant's mass gets the finest line round its edge;
+#:   - floorTone: a room's floor keeps its one light grey (no white paper beyond its cast shadows).
+TRIALS = ("naturalOutline", "floorTone")
+
+
 def touch_of(look: dict | None, work: dict | None = None) -> tuple[dict, list[dict]]:
     """The touch in numbers (the work's, work.touch, with the panel's own look.touch over it, item by item), and what
     was taken by default (as the plan's assumptions, when the author set some of it: a touch not set at all is the
@@ -83,6 +91,8 @@ def touch_of(look: dict | None, work: dict | None = None) -> tuple[dict, list[di
     # (Whether the author set the slant: if not, the shadows are hatched along the way they fall, develop.)
     out["hatchGiven"] = "hatchDeg" in given
     out["hatchMmGiven"] = "hatchMm" in given
+    for key in TRIALS:
+        out[key] = bool(given.get(key, False))
     return out, assumed
 
 

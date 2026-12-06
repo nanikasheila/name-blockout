@@ -73,3 +73,14 @@ def test_hatching_keeps_clear_of_the_screen_s_dots():
     assert T.hatch_over_dots(40.0, 0.6, 300, 0) == (40.0, 0.6)
     t, _ = T.touch_of({"touch": {"hatchMm": 0.8}})
     assert t["hatchMmGiven"] and not t["hatchGiven"]
+
+
+def test_trials_are_off_unless_turned_on_and_never_assumed():
+    """r37: trials to see whether a criterion holds the score down (touch.TRIALS), not the author's touch."""
+    from name_blockout.touch import TRIALS, touch_of
+
+    out, assumed = touch_of({"touch": {"lines": "bold"}})
+    assert all(out[k] is False for k in TRIALS)
+    assert not any(a["path"].split(".")[-1] in TRIALS for a in assumed)
+    out, _ = touch_of(None, {"touch": {"naturalOutline": True, "floorTone": True}})
+    assert out["naturalOutline"] and out["floorTone"]
