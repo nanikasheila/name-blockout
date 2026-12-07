@@ -412,9 +412,9 @@ def make_room(plan: dict, built: dict, shot: dict, named=()) -> list[dict]:
                     # None where it sits: one of the place's own seats (the nearest anywhere) brought under it, as
                     # the rough draws a chair under a seated figure (r36–r39 3793 3807: "seated, with no chair or
                     # desk anywhere near", four groups).
-                    found = _seat_under(place, cache, guess, floor_z, person.id)
-                    if found is not None:
-                        guess, entry["seatAdded"] = found
+                    brought = _seat_under(place, cache, guess, floor_z, person.id)
+                    if brought is not None:
+                        guess, entry["seatAdded"] = brought
                         seats.append(guess)
             if guess is not None:
                 entry["guessM"] = [round(v, 3) for v in guess]
