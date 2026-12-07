@@ -8,6 +8,8 @@
   top       <指示.json> [--shot ID …]       俯瞰図: the layout from straight above, to scale (俯瞰図/<コマ>.svg and .json;
                                           no Blender, but a place's contents are read with it when it is there)
   answer    <指示.json> --shot ID --set path=value …   answer a question (要求/<ID>.json)
+  people    <指示.json> --shot ID [--image 絵 --box/--cut/--sit x0,y0,x1,y1 … | --none]   the rough's people: what the tool takes
+                                          as them, or the boxes someone who read the rough gives (an answer)
   confirm   <指示.json> --shot ID           confirm the requirement (a new version when it changed)
   scope     <指示.json> --shot ID           what a rebuild would redo (design / develop / none)
   blockout  <指示.json> [--shot ID …]       build, check in numbers and draw the Blockout (needs Blender)
@@ -210,6 +212,7 @@ def cmd_parts(a) -> int:
 
 def cmd_top(a) -> int:
     from .checks import check_shot, is_buildable
+    from .locate import scene_place
     from .plan import build_develop_plan
     from .requirement import current, effective, read_requirement
     from .top import top_words, write_top
@@ -219,6 +222,7 @@ def cmd_top(a) -> int:
     folder = _folder(a, data)
     base = instruction_dir(Path(a.instruction).resolve())
     jobs = []
+    failed: list[str] = []
     for raw in data["shots"]:
         if a.shot and raw["id"] not in a.shot:
             continue
@@ -226,11 +230,28 @@ def cmd_top(a) -> int:
             continue
         version = current(read_requirement(folder, raw["id"]))
         shot, _ = effective(raw, (version or {}).get("answers", {}))
+        shot, _ = scene_place(data, shot)
         if not is_buildable(check_shot(data, shot, base), shot["id"]) and not a.force:
             print(f"{shot.get('label', shot['id'])}: 点検でエラーがあるので描きません（--force で描く）", file=sys.stderr)
             continue
         develop = shot.get("stage") == "develop"
-        jobs.append((build_develop_plan if develop else build_plan)(data, shot, Path(a.instruction).resolve(), None))
+        if (shot.get("place") or {}).get("asset") and not (shot.get("camera") or {}).get("positionM") and not a.no_place:
+            if not _has_bpy():
+                # The camera's spot in the place is found among the place's things: inside Blender.
+                if a.blender or find_blender():
+                    return _in_blender(a) or 0
+            else:
+                from .blender import locate as blocate
+
+                shot, located = blocate.fill_spot(data, shot, Path(a.instruction).resolve())
+                if located and not a.json:
+                    print(f"{shot.get('label', shot['id'])}: {located['words']}")
+        try:
+            jobs.append((build_develop_plan if develop else build_plan)(data, shot, Path(a.instruction).resolve(), None))
+        except CameraError as e:
+            # One panel's ruler does not stop the others.
+            failed.append(shot["id"])
+            print(f"{shot.get('label', shot['id'])}: {e}", file=sys.stderr)
     if any(plan.get("place") for plan in jobs) and not _has_bpy() and not a.no_place:
         # A place's contents are in its .blend: read them inside Blender when there is one.
         if a.blender or find_blender():
@@ -245,6 +266,7 @@ def cmd_top(a) -> int:
             bscene.reset()
             meshes = [o for o in bscene.add_place(plan["place"]).all_objects if o.type == "MESH"]
             cut = bmeasure.indoor_cut(plan["camera"]["positionM"])
+            plan["cameraFloorM"] = bmeasure.floor_under(plan["camera"]["positionM"])
             outlines = bmeasure.footprints(meshes, cut["cutM"] if cut else None)
             if (plan.get("surroundings") or {}).get("kind") == "town":
                 # The town as it will be built: beyond what the place holds.
@@ -262,7 +284,7 @@ def cmd_top(a) -> int:
                 print(f"  {line}")
     if a.json:
         _print(out, True)
-    return 0 if out else 1
+    return 0 if out and not failed else 1
 
 
 def _folder(a, data) -> Path:
@@ -279,6 +301,71 @@ def cmd_answer(a) -> int:
     version = answer(_folder(a, data), shot, _values(a.set), by=a.by)
     _print(version, a.json, f"{shot.get('label', shot['id'])}: 要求の版 {version['version']}（下書き）に {', '.join(a.set)}")
     return 0
+
+
+def cmd_people(a) -> int:
+    from .imagesize import image_size
+    from .people import given_people, people_of
+    from .requirement import answer, current, effective, read_requirement
+
+    data = read_instruction(a.instruction)
+    shot = find_shot(data, a.shot)
+    folder = _folder(a, data)
+    # (In the order given, --box, --cut and --sit together: the people's ids follow it. Seated, its feet behind a
+    # desk or a chair: --sit.)
+    boxes = a.people or []
+    if boxes and a.none:
+        raise SystemExit("--box・--cut・--sit と --none は一緒に使えません")
+    if boxes or a.none:
+        box = shot["frame"]["boxMm"]
+        sx = sy = None
+        if a.image:
+            size = image_size(a.image)
+            if size is None:
+                raise SystemExit(f"絵の大きさが読めません: {a.image}")
+            # The request's picture of a panel is its frame's box (frame.boxMm), whole (name-studio bgrequest).
+            sx, sy = (box[2] - box[0]) / size[0], (box[3] - box[1]) / size[1]
+        given = []
+        for raw, feet, sit in boxes:
+            try:
+                v = [float(t) for t in raw.split(",")]
+            except ValueError:
+                v = []
+            if len(v) != 4 or v[2] <= v[0] or v[3] <= v[1]:
+                raise SystemExit(f"--box は x0,y0,x1,y1（左上と右下）で: {raw}")
+            if sx is not None:
+                v = [box[0] + v[0] * sx, box[1] + v[1] * sy, box[0] + v[2] * sx, box[1] + v[3] * sy]
+            slack = PEOPLE_SLACK_MM
+            if v[0] < box[0] - slack or v[1] < box[1] - slack or v[2] > box[2] + slack or v[3] > box[3] + slack:
+                raise SystemExit(f"--box がコマの範囲 {box} mm の外です: {[round(t, 1) for t in v]} mm（絵の px なら --image を）")
+            given.append({"boxMm": [round(t, 2) for t in v]} | ({} if feet else {"feet": False}) | ({"sit": True} if sit else {}))
+        answer(folder, shot, {"rough.people": given}, by=a.by)
+    version = current(read_requirement(folder, shot["id"]))
+    shot_now, _ = effective(shot, (version or {}).get("answers", {}))
+    frame = frame_of(shot_now["frame"])
+    persons = people_of(shot_now, frame)
+    source = "given" if given_people(shot_now) is not None else "rough"
+    out = {
+        "shot": shot["id"],
+        "source": source,
+        "people": [
+            {"id": p.id, "boxMm": [round(t, 2) for t in (*frame.mm(p.box[:2]), *frame.mm(p.box[2:]))], "feet": p.feet is not None}
+            | ({"sit": True} if p.sit else {})
+            for p in persons
+        ],
+    }
+    said = "読んだ人の答え" if source == "given" else "ラフの線のまとまりから"
+    words = [f"{shot.get('label', shot['id'])}: 人物 {len(persons)} 人（{said}）"]
+    words += [
+        f"  {p['id']}: {p['boxMm']} mm{'' if p['feet'] else '（足もとはコマの下で切れる）'}{'（座っている）' if p.get('sit') else ''}"
+        for p in out["people"]
+    ]
+    _print(out, a.json, "\n".join(words))
+    return 0
+
+
+#: A person's box given may reach this far (mm) out of the panel's box (a figure cut by the border, drawn past it).
+PEOPLE_SLACK_MM = 3.0
 
 
 def cmd_confirm(a) -> int:
@@ -416,6 +503,7 @@ def cmd_blockout(a) -> int:
         render=not a.no_render,
         log=(lambda *_: None) if a.json else print,
         develop=a.command == "develop",
+        keep_ng=getattr(a, "keep_ng", False),
     )
     if a.json:
         _print(reports, True)
@@ -450,6 +538,33 @@ def parser() -> argparse.ArgumentParser:
     c.add_argument("--force", action="store_true", help="点検のエラーがあっても描く")
     c.add_argument("--no-place", action="store_true", help="場所（.blend）の中身を読まない（Blender を使わない）")
     c.add_argument("--blender", help="Blender の場所")
+    c = command("people", cmd_people, "ラフの人物: 道具が人物と取る所／ラフを読んだ人が枠を答える")
+    c.add_argument("--shot", required=True)
+    c.add_argument("--folder", help="作業フォルダー（既定: 指示書から）")
+    c.add_argument(
+        "--box",
+        action="append",
+        dest="people",
+        type=lambda v: (v, True, False),
+        help="人物 1 人の枠 x0,y0,x1,y1（紙面の mm、--image なら その絵の px）。人数分",
+    )
+    c.add_argument(
+        "--cut",
+        action="append",
+        dest="people",
+        type=lambda v: (v, False, False),
+        help="足もとが見えない人物（机の後ろ・コマの端で切れる）の枠。--box と同じ形",
+    )
+    c.add_argument(
+        "--sit",
+        action="append",
+        dest="people",
+        type=lambda v: (v, False, True),
+        help="座っていて足もとが見えない人物（机・椅子の後ろ）の枠。--box と同じ形",
+    )
+    c.add_argument("--image", help="--box の px の絵（依頼のコマの絵: コマの範囲 frame.boxMm そのまま）")
+    c.add_argument("--none", action="store_true", help="ラフに人物はいない")
+    c.add_argument("--by", default="ai", choices=["author", "ai", "tool"])
     c = command("parts", cmd_parts, "部品: 作る形の寸法表・三面図と、浮いている部品がないかの点検")
     c.add_argument("--shot", action="append", help="このコマだけ（何度でも）")
     c.add_argument("--folder", help="作業フォルダー（既定: 指示書から）")
@@ -476,6 +591,8 @@ def parser() -> argparse.ArgumentParser:
         c.add_argument("--force", action="store_true", help="点検のエラーがあっても組む")
         c.add_argument("--only-changed", action="store_true", help="前に組んだときから変わったコマだけ")
         c.add_argument("--no-render", action="store_true", help="組んで照合するだけ（描き出さない）")
+        if name == "develop":
+            c.add_argument("--keep-ng", action="store_true", help="照合 NG の絵も案にする（既定: 作業フォルダーに残すだけ）")
         c.add_argument("--blender", help="Blender の場所")
     c = command("read", cmd_read, "読み取り: 何も知らない読み手に渡す、絵だけの一式を作る")
     c.add_argument("--shot", required=True)
@@ -492,7 +609,33 @@ def parser() -> argparse.ArgumentParser:
     m = sub.add_parser("materials", help="材質のライブラリ（3D と漫画での描き方の組）")
     m.add_argument("--json", action="store_true")
     m.set_defaults(func=cmd_materials)
+    k = sub.add_parser("kit", help="キット: 落とした CC0 の物（机・椅子・車…）のフォルダーに 素材.json を書く")
+    k.add_argument("folder", help="キットのフォルダー（指示書の folders.kit か環境変数 NAME_BLOCKOUT_KIT で使う）")
+    k.add_argument("--json", action="store_true")
+    k.set_defaults(func=cmd_kit)
     return p
+
+
+def cmd_kit(a) -> int:
+    from .kit import index_kit
+    from .shapes import KIND_LABELS
+
+    if not Path(a.folder).is_dir():
+        print(f"フォルダーがありません: {a.folder}", file=sys.stderr)
+        return 1
+    entries, missing = index_kit(a.folder)
+    if a.json:
+        _print({"assets": entries, "kindsWithout": missing}, True)
+        return 0
+    by_kind: dict[str, int] = {}
+    for e in entries:
+        for kind in e["kinds"]:
+            by_kind[kind] = by_kind.get(kind, 0) + 1
+    labels = {**KIND_LABELS, "houseplant": "観葉植物（鉢なし）"}
+    print(f"素材.json に {len(entries)} 件: " + "・".join(f"{labels.get(k, k)} {n}" for k, n in by_kind.items()))
+    if missing:
+        print("キットのない物（道具の形のまま）: " + "・".join(KIND_LABELS.get(k, k) for k in missing))
+    return 0 if entries else 1
 
 
 def cmd_materials(a) -> int:

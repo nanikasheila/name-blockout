@@ -7,7 +7,7 @@ import random
 import pytest
 from conftest import shot_from_camera, true_camera
 
-from name_blockout.camera import CameraError, fit_camera, hint_differences
+from name_blockout.camera import CameraError, aim_down, aim_ruler, fit_camera, hint_differences
 from name_blockout.instruction import frame_of
 
 BOX = (10.0, 20.0, 210.0, 120.0)
@@ -141,3 +141,68 @@ def test_hint_differences():
     assert hint_differences(cam, good) == []
     bad = {**good, "shiftY": sy + 0.05}
     assert [d["field"] for d in hint_differences(cam, bad)] == ["shiftY"]
+
+
+def test_third_point_too_near_is_moved_out():
+    # The third point between the first two but too near the eye level (an obtuse triangle): it is moved out
+    # along its vertical, the eye level and points 1-2 kept, and the camera says so.
+    shot = {
+        "id": "s",
+        "frame": {"boxMm": list(BOX), "dpi": DPI},
+        "ruler": {"points": 3, "horizonMm": [[10, 60], [210, 60]], "vanishingMm": [[-150, 60], [350, 60], [100, -20]]},
+    }
+    cam = fit_camera(shot)
+    assert cam.lens_mm == pytest.approx(20.0, abs=0.01)
+    assert any("消失点 3" in n for n in cam.notes)
+    frame = frame_of(shot["frame"])
+    for i, axis in enumerate(((1, 0, 0), (0, -1, 0))):
+        assert cam.project(axis, direction=True) == pytest.approx(frame.px(shot["ruler"]["vanishingMm"][i]), abs=1e-6)
+    third = cam.project((0, 0, 1), direction=True)
+    assert third[0] == pytest.approx(frame.px([100, -20])[0], abs=1e-6)
+    assert third[1] < frame.px([100, -20])[1]
+
+
+def test_a_camera_without_a_ruler_is_aimed_at_the_place():
+    frame = {"boxMm": [0, 0, 297, 86.8], "dpi": 300, "sizePx": [3508, 1025]}
+    f = frame_of(frame)
+    for eye, target in (((-316, -260, 229), (0, 0, 20)), ((0, 0, 1.5), (10, 0, 1.5)), ((0, 0, 10), (-5, -20, 0))):
+        aimed, words = aim_ruler(f, eye, target)
+        shot = {"frame": frame, "ruler": aimed["ruler"], "place": {"axes": aimed["axes"]}, "camera": {"positionM": list(eye)}}
+        cam = fit_camera(shot)
+        x, y = cam.project(target)
+        assert abs(x - f.width / 2) < 1 and abs(y - f.height / 2) < 1
+        # Level: the uprights stay upright (the eye level moved, not the camera tilted).
+        assert abs(cam.tilt_deg) < 1e-6 and words
+    with pytest.raises(CameraError):
+        aim_ruler(f, (0, 0, 50), (0, 0, 0))
+
+
+def test_a_camera_above_a_place_looks_down_on_it():
+    f = frame_of({"boxMm": [0, 0, 297, 86.8], "dpi": 100})
+    target = (10.0, 20.0, 30.0)
+    eye, aimed, words = aim_down(f, target, 200.0, 229.0)
+    cam = fit_camera({"frame": {"boxMm": [0, 0, 297, 86.8], "dpi": 100}, "ruler": aimed["ruler"]})
+    assert cam.mode == "tilt" and abs(cam.heading_deg - 45.0) < 1e-6
+    pitch = math.degrees(math.atan2(eye[2] - target[2], math.hypot(target[0] - eye[0], target[1] - eye[1])))
+    assert abs(cam.tilt_deg - pitch) < 0.01
+    # The place's middle in the picture's middle (the camera stands at its own origin, its height up).
+    rel = (target[0] - eye[0], target[1] - eye[1], target[2] - eye[2] + cam.position[2])
+    x, y = cam.project(rel)
+    assert abs(x - f.width / 2) < 0.5 and abs(y - f.height / 2) < 0.5
+    # Never steeper than AIM_DOWN_MOST_DEG, and never from under the place.
+    eye, _, _ = aim_down(f, target, 5.0, 2000.0)
+    assert math.degrees(math.atan2(eye[2] - target[2], math.hypot(target[0] - eye[0], target[1] - eye[1]))) <= 65.0 + 1e-6
+    with pytest.raises(CameraError):
+        aim_down(f, target, 50.0, 10.0)
+
+
+@pytest.mark.parametrize("tilt", [0.0, 25.0, -10.0])
+def test_the_eye_height_a_person_drawn_says_at_any_tilt(tilt):
+    # r7: a looking-down panel's person said nothing of the eye's height (only a level camera did).
+    from name_blockout.solve import camera_height_from_figure
+
+    cam = true_camera(1000, 800, 900.0, 30.0, tilt, 0.0, (500.0, 400.0), position=(0.0, 0.0, 2.7))
+    feet_at = (4.0, 3.0, 0.0)
+    feet, head = cam.project(feet_at), cam.project((4.0, 3.0, 1.6))
+    box = (feet[0] - 40, head[1], feet[0] + 40, feet[1])
+    assert camera_height_from_figure(cam, box, 1.6) == pytest.approx(2.7, abs=0.03)

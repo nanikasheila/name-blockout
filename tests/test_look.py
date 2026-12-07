@@ -3,6 +3,7 @@
 
 import math
 
+import numpy as np
 import pytest
 
 from name_blockout.look import (
@@ -104,7 +105,8 @@ def test_indoors_the_light_is_the_room_s():
     assert setting == "indoor" and assumed["path"] == "look.setting" and "ソファ" in assumed["note"]
     light, notes = lighting(shot["look"], 90.0, setting)
     assert light["setting"] == "indoor" and light["sun"]["side"] == "interior" and light["sun"]["strength"] > 0
-    assert light["sun"]["elevationDeg"] == 80.0 and light["sun"]["angleDeg"] >= 20
+    # (Soft, but not so soft that a chair's shadow on the floor is a blob: r12.)
+    assert light["sun"]["elevationDeg"] == 80.0 and 5 < light["sun"]["angleDeg"] <= 12
     assert [n["path"] for n in notes] == ["look.weather", "look.light.key"]
     # Through a window: low, from the left of the view; none at night.
     window, _ = lighting({"timeOfDay": "noon", "light": {"key": "window"}}, 90.0, "indoor")
@@ -131,6 +133,20 @@ def test_glass_is_dark_from_outside_by_day_and_light_from_inside():
     assert glass == LIBRARY["ガラス"].as_dict()  # the library's own entry is not changed
 
 
+def test_wood_in_a_room_is_light_and_a_screen_tone_deeper_in_the_lamps_shade():
+    from name_blockout.finish import lamp_shade
+    from name_blockout.materials import seen
+    from name_blockout.touch import SCREEN_TONES
+
+    wood, board = LIBRARY["木"].as_dict(), LIBRARY["黒い塗装"].as_dict()
+    inside = seen(wood, "indoor", "noon")
+    assert seen(wood, "outdoor", "noon") == wood  # a fence outdoors as before
+    shaded = lamp_shade(np.array([inside["tone"], 0.68], dtype=np.float32), SCREEN_TONES, screen=True)
+    # The chair's back out of the lamps' light 30 %, a painted blackboard 50 %: told apart (r16: both 50 %).
+    assert shaded[0] == pytest.approx(0.3) and shaded[1] == pytest.approx(0.5)
+    assert seen(board, "indoor", "noon") == board
+
+
 def test_a_ground_keeps_what_it_is_made_of_and_a_cast_shadow_is_deeper_under_a_clear_sky():
     from name_blockout.materials import CAST_DEEPER, GROUND_AS, cast_deeper, guess_part
 
@@ -143,6 +159,12 @@ def test_a_ground_keeps_what_it_is_made_of_and_a_cast_shadow_is_deeper_under_a_c
         None,
     ]
     assert LIBRARY["敷石"].tone < LIBRARY["芝"].tone < LIBRARY["アスファルト"].tone and LIBRARY["白線"].tone == 0.0
+    # A classroom's blackboard is its ベタ, whatever grey it was modelled in.
+    assert {guess_part("cl_room", n) for n in ("blackboard", "chalkboard_frame", "黒板")} == {"黒い塗装"}
+    assert LIBRARY["黒い塗装"].beta
+    # A screen that is off, a television, a monitor: black glass; a screen that is on stays as its words say.
+    assert {guess_part(n, "") for n in ("screen2_off", "tv", "monitor.001", "television")} == {"黒い塗装"}
+    assert guess_part("screen2_on", "") != "黒い塗装" and guess_part("tv_stand", "") != "黒い塗装"
     # Under a clear sky outdoors a cast shadow is denser than a thing's own shade; not indoors, nor with no sun.
     sun = {"strength": 4.0, "direction": [0, -0.7, 0.7]}
     assert cast_deeper({"setting": "outdoor", "weather": "clear", "sun": sun}) == CAST_DEEPER > 0.2

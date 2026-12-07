@@ -11,20 +11,23 @@ import math
 from pathlib import Path
 
 from .assets import Asset, object_asset, read_assets
-from .camera import AXES, DEFAULT_HEIGHT_M, Camera, CameraError, fit_camera
+from .camera import AXES, DEFAULT_HEIGHT_M, Camera, CameraError, fit_camera, ruler_px
 from .far import BAND_LABELS, FAR_M, NEAR_M, band_of, far_layers, level_distance, panorama_width_needed, parallax_free_m
 from .far import KIND_LABELS as FAR_LABELS
 from .imagesize import image_size
 from .instruction import Frame, frame_of
+from .kit import read_kit
 from .look import DEFAULT_NORTH, aimed, lighting, setting_of
 from .materials import assign
 from .parts import assembly, floating_words
+from .people import people_of
 from .room import WALL_LABELS, build_room, room_of, room_words, window_heading
 from .scope import hashes, object_hashes
 from .shapes import KIND_LABELS as SHAPE_LABELS
 from .shapes import kind_of, shape_of
 from .sizes import usual_size
 from .solve import DEFAULT_FIGURE_M, fit_box, fit_figure, place_box
+from .touch import touch_of
 from .town import beyond, town
 
 PREVIEW_DPI = 150
@@ -74,7 +77,9 @@ def targets(shot: dict, frame: Frame) -> dict:
         slope = (b[1] - a[1]) / dx if abs(dx) > 1e-9 else 0.0
         out["horizonPx"] = [a[1] + (0 - a[0]) * slope, a[1] + (frame.width - a[0]) * slope]
         points = int(ruler.get("points", 0))
-        out["vanishingPx"] = [list(frame.px(p)) for p in (ruler.get("vanishingMm") or [])[: points or 0]]
+        # As the camera takes them (a third point drawn too near the eye level moved out: camera.ruler_px).
+        vanishing = ruler_px(shot, frame)[2]
+        out["vanishingPx"] = [list(p) for p in vanishing[: points or 0]]
     out["objectsPx"] = {o["id"]: list(frame.px_box(o["shapeMm"])) for o in shot.get("objects") or []}
     out["figuresPx"] = {f["id"]: list(frame.px_box(f["shapeMm"])) for f in shot.get("figures") or []}
     return out
@@ -118,6 +123,7 @@ def build_plan(
 
     assets_dir = folder_of(data, "assets", base)
     assets: list[Asset] = read_assets(assets_dir)[0] if assets_dir else []
+    kit = read_kit(data, base)
     place = shot.get("place") or {}
     place_asset = next((a for a in assets if a.kind == "place" and a.name == place.get("asset")), None) if place.get("asset") else None
     use_place = bool(place_asset and cam_cfg.get("positionM"))
@@ -126,7 +132,8 @@ def build_plan(
 
     t = targets(shot, frame)
     vp_axes = vanishing_axes(camera, t.get("vanishingPx", []))
-    used: list[Asset] = [place_asset] if use_place else []
+    # (A place's plants may be the kit's: those offered are credited with it.)
+    used: list[Asset] = [place_asset, *place_plants(kit)] if use_place else []
 
     objects = []
     for obj in shot.get("objects") or []:
@@ -135,7 +142,6 @@ def build_plan(
         index = 1 if obj.get("axis") == 2 else 0
         axis = vp_axes[index] if index < len(vp_axes) and vp_axes[index] else ("+Y" if index else "+X")
         along = axis[1]
-        asset = object_asset(obj, assets)
         size = obj.get("sizeM")
         placed = fit_box(
             camera, target, size=size, along=along, on_ground=obj.get("onGround", True), prior=None if size else usual_size(obj["label"])
@@ -152,6 +158,8 @@ def build_plan(
             entry["footless"] = True
         if obj.get("positionM"):
             entry["fixedPlace"] = True
+            if obj.get("turnDeg") is not None:
+                entry["turnDeg"] = float(obj["turnDeg"])
             if placed.iou < PLACED_OVERLAP:
                 notes.append(
                     f"物「{obj['label']}」: 俯瞰図の位置に置くと、ネームの範囲との重なりは {placed.iou * 100:.0f}%（位置か大きさ、どちらかがネームと違う）"
@@ -162,6 +170,8 @@ def build_plan(
                 f"物「{obj['label']}」は {entry['distanceM']:.0f}m 先: カメラの高さを 1m 変えても下見で 1px も動かないので、遠景の層"
                 "（街並み・山並み・全天球の画像）でも足ります"
             )
+        # Its 素材: the one named, the work's own of its kind, else the kit's that best fills its box.
+        asset = object_asset(obj, assets, kit, size=placed.size)
         if asset:
             entry["asset"] = _asset_entry(asset, assets_dir)
             used.append(asset)
@@ -247,7 +257,7 @@ def build_plan(
             "vanishingAxes": vp_axes,
         },
         "ground": None if use_place else (_floor(room) if room else _ground(camera, render_frame.dpi / frame.dpi, objects + figures)),
-        "place": _place_entry(place_asset, assets_dir, place) if use_place else None,
+        "place": _place_entry(place_asset, assets_dir, place, kit, screens_on(shot)) if use_place else None,
         "room": room,
         "references": _references(camera) if (camera.points >= 3 and not objects and not use_place and not room) else [],
         "objects": objects,
@@ -272,8 +282,15 @@ def _corners(placed: dict) -> list[tuple[float, float]]:
 
 
 def _asset_entry(asset: Asset, folder: Path | None) -> dict:
+    folder = Path(asset.folder) if asset.folder else folder
     path = (folder / asset.file) if folder else Path(asset.file)
-    return {"name": asset.name, "kind": asset.kind, "file": str(path), "collection": asset.collection or asset.name}
+    out = {"name": asset.name, "kind": asset.kind, "file": str(path), "collection": asset.collection or asset.name}
+    if asset.turnDeg:
+        out["turnDeg"] = asset.turnDeg
+    if asset.objects:
+        out["objects"] = list(asset.objects)
+        out["objectsFar"] = list(asset.objectsFar or asset.objects)
+    return out
 
 
 def _band(camera: Camera, item: dict, centre, notes: list[str], label: str) -> dict:
@@ -400,13 +417,107 @@ DEVELOP_DPI = 300
 TOWN_KINDS = {"house", "building", "shed", "van", "car", "truck", "bus", "pole", "fence", "wall"}
 
 
-def _place_entry(asset, assets_dir, place: dict) -> dict:
-    """The place's file, with what the author moves or hides in it (by the objects' names in the .blend)."""
+#: The kit's kinds that stand in for a place's own balls of leaves (plants.py).
+PLACE_PLANT_KINDS = ("tree", "bush", "houseplant")
+
+
+def place_plants(kit: list[Asset]) -> list[Asset]:
+    """The kit's models a place's trees, bushes and pot plants are replaced by (none: the place's own are kept)."""
+    return [a for a in kit if a.kind == "thing" and any(k in PLACE_PLANT_KINDS for k in a.kinds) and len(a.sizeM) == 3]
+
+
+def screens_on(shot: dict) -> bool:
+    """Whether the shot's words bring someone in over a screen (checks.CALL_WORDS: a call, a broadcast): then the
+    place's screens are on (blender/scene.switch_screens)."""
+    from .checks import CALL_WORDS, _shot_words
+
+    words = _shot_words(shot)
+    return any(w in words for w in CALL_WORDS)
+
+
+def _place_entry(asset, assets_dir, place: dict, kit: list[Asset] = (), screens: bool = False) -> dict:
+    """The place's file, with what the author moves or hides in it (by the objects' names in the .blend), and the
+    kit's plants for its own (blender/plants.py); `screens`: its screens on (screens_on)."""
     entry = _asset_entry(asset, assets_dir)
+    if screens:
+        entry["screensOn"] = True
     for key in ("moves", "hide"):
         if place.get(key):
             entry[key] = place[key]
+    plants = place_plants(list(kit))
+    if plants:
+        entry["plants"] = [{**_asset_entry(a, None), "kinds": list(a.kinds), "sizeM": list(a.sizeM)} for a in plants]
+    props = place_props(list(kit))
+    if props:
+        entry["props"] = [{**_asset_entry(a, None), "kinds": list(a.kinds), "sizeM": list(a.sizeM)} for a in props]
+    furnish = place_furnish(asset, list(kit))
+    if furnish:
+        entry["furnish"] = furnish
+    elif not getattr(asset, "furnishGiven", False):
+        # No word on its furniture: the tool tells its boxes of furniture by their size and puts the kit's in
+        # (blender/furnish.auto_entries; the author does not name every thing in a picture, 2026-12-04).
+        auto = furnish_kit(list(kit), f"{getattr(asset, 'name', '')} {getattr(asset, 'note', '') or ''}")
+        if auto:
+            entry["furnishAuto"] = auto
     return entry
+
+
+#: For each kind of box of furniture the tool tells by its size (blender/furnish.ROLES), the kit's models to stand
+#: in for it, the first the kit has.
+FURNISH_MODELS = {
+    "sofa": ("kit:loungeDesignSofa", "kit:loungeSofa"),
+    "armchair": ("kit:loungeSofa",),
+    "chair": ("kit:chairCushion", "kit:chair"),
+    "table": ("kit:table", "kit:desk"),
+    "low_table": ("kit:tableRound", "kit:table"),
+}
+
+
+#: …and, for a place whose name or note has one of these words, its own kind of them first (a classroom's desks and
+#: chairs are a school's, an office's an office's).
+FURNISH_MODELS_BY_WORDS = (
+    (("教室", "学校", "校舎"), {"chair": ("kit:SchoolChair_01",), "table": ("kit:SchoolDesk_01",)}),
+    (("執務室", "事務所", "オフィス", "局長", "社長室"), {"chair": ("kit:chairDesk",), "table": ("kit:metal_office_desk", "kit:desk")}),
+)
+
+
+def furnish_kit(kit: list[Asset], words: str = "") -> dict:
+    """The kit's models for the boxes of furniture the tool tells apart ({role: model entry}): those it has, a
+    place's own kind first by the `words` of its name and note (FURNISH_MODELS_BY_WORDS)."""
+    by_name = {a.name: a for a in kit}
+    out = {}
+    first = next((m for keys, m in FURNISH_MODELS_BY_WORDS if any(k in words for k in keys)), {})
+    for role, names in FURNISH_MODELS.items():
+        names = (*first.get(role, ()), *names)
+        model = next((by_name[n] for n in names if n in by_name and len(by_name[n].sizeM) == 3), None)
+        if model is not None:
+            out[role] = {**_asset_entry(model, None), "sizeM": list(model.sizeM), "turnDeg": model.turnDeg}
+    return out
+
+
+def place_furnish(asset, kit: list[Asset]) -> list[dict]:
+    """The place's furnishings (its 素材.json `furnish`) with each kit model's file: those whose model the kit has."""
+    by_name = {a.name: a for a in kit}
+    out = []
+    for f in getattr(asset, "furnish", ()) or ():
+        model = by_name.get(f["kit"]) or by_name.get("kit:" + f["kit"])
+        if model is None or len(model.sizeM) != 3:
+            continue
+        out.append({**f, "model": {**_asset_entry(model, None), "sizeM": list(model.sizeM), "turnDeg": model.turnDeg}})
+    return out
+
+
+def place_props(kit: list[Asset]) -> list[Asset]:
+    """The kit's small things set on a place's desks (props.py): the first model of each kind."""
+    from .props import PROP_WIDTH_M
+
+    out, seen = [], set()
+    for a in kit:
+        kinds = [k for k in a.kinds if k in PROP_WIDTH_M and k not in seen]
+        if a.kind == "thing" and kinds and len(a.sizeM) == 3:
+            out.append(a)
+            seen.update(kinds)
+    return out
 
 
 def horizon_in_frame(plan: dict) -> bool:
@@ -416,16 +527,28 @@ def horizon_in_frame(plan: dict) -> bool:
     return bool(rows) and any(0 <= y <= height for y in rows)
 
 
-def default_far(shot: dict) -> list[dict]:
-    """Far layers for a place outdoors whose author named none: a town's skyline where houses, buildings or cars
-    stand, else trees with mountains behind (seeded by the shot, so the same each time)."""
+def default_far(shot: dict, indoor: bool = False) -> list[dict]:
+    """Far layers for a place whose author named none: a town's skyline where houses, buildings or cars stand (and
+    out of a room's windows: a room is in a town), else trees with mountains behind (seeded by the shot, so the same
+    each time)."""
     seed = sum(ord(ch) for ch in str(shot.get("id") or "shot"))
     kinds = {kind_of(o) for o in shot.get("objects") or []}
     # Low hills between the near trees and the far mountains, so the distance steps back in layers.
     hills = {"kind": "mountains", "seed": seed + 2, "distanceM": 1800.0, "heightM": [30.0, 140.0]}
+    if indoor:
+        # (No mountains out of a window: through a pane's narrow view a ridge 2–8° high filled it grey to its top,
+        # T18.)
+        return [{"kind": "skyline", "seed": seed}]
     if kinds & TOWN_KINDS:
         return [{"kind": "skyline", "seed": seed}, hills, {"kind": "mountains", "seed": seed + 1}]
     return [{"kind": "trees", "seed": seed}, hills, {"kind": "mountains", "seed": seed + 1}]
+
+
+def clear_boxes(shot: dict, frame: Frame) -> list[list[float]]:
+    """Where the picture keeps clear of ベタ (px at the frame's dpi): the rough's heads and the balloons."""
+    heads = [p.head for p in people_of(shot, frame)]
+    balloons = [frame.px_box([b["boxMm"][:2], b["boxMm"][2:]]) for b in shot.get("balloons") or [] if b.get("boxMm")]
+    return [[round(float(v), 1) for v in box] for box in heads + balloons]
 
 
 def build_develop_plan(data: dict, shot: dict, instruction_path: str | Path | None = None, dpi: float | None = None) -> dict:
@@ -438,7 +561,10 @@ def build_develop_plan(data: dict, shot: dict, instruction_path: str | Path | No
     # Outdoors the finished picture has a distance: far layers the author did not ask for are made (and noted).
     # A place (a .blend) ends somewhere: past it, when the eye level shows, the far layers too.
     dpi = dpi or DEVELOP_DPI
-    far_assumed = default_far(shot) if setting == "outdoor" and not shot.get("far") else []
+    # A place's room shows out of its windows too (r19: an office's windows white paper, "no town, no sky": the
+    # author names the room, not what its windows look on; the tool fills it in, criteria fill-in-what-is-not-named).
+    indoor_place = setting == "indoor" and bool(shot.get("place"))
+    far_assumed = default_far(shot, indoor_place) if (setting == "outdoor" or indoor_place) and not shot.get("far") else []
     if far_assumed and shot.get("place") and not horizon_in_frame(build_plan(data, shot, instruction_path, dpi, finer=True)):
         far_assumed = []
     built_from = {**shot, "far": far_assumed} if far_assumed else shot
@@ -456,7 +582,8 @@ def build_develop_plan(data: dict, shot: dict, instruction_path: str | Path | No
     if toward and light.get("sun"):
         light["sun"] = aimed(light["sun"], toward[0], (shot.get("look") or {}).get("north") or DEFAULT_NORTH)
         plan["notes"].append(f"窓の光は{WALL_LABELS[toward[1]]}の壁の窓から")
-    plan["develop"] = {"lighting": light, "materials": materials}
+    touch, touch_assumed = touch_of(shot.get("look"), data.get("work"))
+    plan["develop"] = {"lighting": light, "materials": materials, "touch": touch, "clear": clear_boxes(shot, frame.at_dpi(dpi))}
     # The development draws each thing as its 素材 where it has one (the Blockout keeps the boxes).
     plan["detail"] = True
     swapped = [f"{o['label']}（{o['asset']['name']}）" for o in plan["objects"] if o.get("asset")]
@@ -489,7 +616,7 @@ def build_develop_plan(data: dict, shot: dict, instruction_path: str | Path | No
         kinds = "・".join(dict.fromkeys(FAR_LABELS[layer["kind"]] for layer in far_assumed))
         plan["notes"].append(f"遠景が決まっていないので {kinds} を置いた")
         plan["assumptions"].append({"path": "far", "value": far_assumed, "by": "tool", "note": f"遠景が決まっていないので{kinds}"})
-    plan["assumptions"] += ([setting_assumed] if setting_assumed else []) + light_assumed + material_assumed
+    plan["assumptions"] += ([setting_assumed] if setting_assumed else []) + light_assumed + material_assumed + touch_assumed
     passes = ["完成", "線画", "トーン", "影"] + (["遠景"] if "遠景" in plan["render"]["passes"] else [])
     plan["render"]["passes"] = passes
     return plan

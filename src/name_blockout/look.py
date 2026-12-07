@@ -69,8 +69,10 @@ KEY_LABELS = {
     "interior": "天井の明かり",
     "street": "街灯",
 }
-#: How wide the light looks (degrees: soft shadows) for the lights that are not the sun.
-KEY_ANGLES = {"window": 6.0, "interior": 30.0, "street": 3.0}
+#: How wide the light looks (degrees: soft shadows) for the lights that are not the sun. (The ceiling's light was
+#: 30°: r12 "the shadows are swollen blobs with round corners, a CG soft shadow cut at a threshold: they follow no
+#: leg, seat or top", four rooms; 10° keeps a chair's legs apart in its shadow on the floor.)
+KEY_ANGLES = {"window": 6.0, "interior": 10.0, "street": 3.0}
 #: Indoors: how strong the light is, and the light from outside (the sky's part).
 INDOOR_LIGHT = 3.0
 INDOOR_SKY = 0.25
@@ -83,6 +85,10 @@ INDOOR_WORDS = (
     "部屋", "室内", "屋内", "居間", "リビング", "寝室", "台所", "キッチン", "教室", "廊下", "玄関", "店内", "車内",
     "ソファ", "ベッド", "布団", "机", "椅子", "棚", "テレビ", "冷蔵庫", "本棚", "押し入れ", "畳", "床", "天井",
 )  # fmt: skip
+
+
+#: The time of a sunny day when none is said.
+DEFAULT_TIME = "afternoon"
 
 
 def day_of_year(date: str | None) -> int:
@@ -237,6 +243,13 @@ def lighting(look: dict | None, camera_heading: float, setting: str = "outdoor")
     north = look.get("north") or DEFAULT_NORTH
     word = look.get("timeOfDay")
     key = (look.get("light") or {}).get("key")
+    if setting != "indoor" and not word and key not in KEY_DIRECTIONS and w["direct"]:
+        # A sunny day with no time said: the sun of an afternoon (without it a sunny picture has no shadow at all,
+        # and reads as overcast).
+        word = DEFAULT_TIME
+        assumed.append(
+            {"path": "look.timeOfDay", "value": word, "by": "tool", "note": "時間帯が決まっていないので午後（晴れの日差しと影）"}
+        )
     out = {
         "setting": setting,
         "weather": weather,

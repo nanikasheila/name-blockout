@@ -118,6 +118,14 @@ def test_a_thing_placed_on_the_top_view_stands_there(tmp_path):
     shot["objects"][0]["positionM"] = before["centreM"][:2]
     same = {o["id"]: o for o in build_plan(data, shot, TWO_POINT)["objects"]}["o1"]["placed"]
     assert abs(same["iou"] - before["iou"]) < 1e-3
+    # Turned on the top view (a van at 38° along its drive): its footprint is turned as the scene turns it (r7: drawn
+    # square to the axes).
+    shot["objects"][0]["turnDeg"] = 38.0
+    plan = build_plan(data, shot, TWO_POINT)
+    t = {x["id"]: x for x in build_top(plan)["things"]}["o1"]
+    (ax, ay), (bx, by) = t["footprintM"][0], t["footprintM"][1]
+    assert abs(math.degrees(math.atan2(by - ay, bx - ax)) - 38.0) < 0.1
+    assert abs(math.hypot(bx - ax, by - ay) - plan["objects"][0]["placed"]["sizeM"][0]) < 2e-3
 
 
 def test_top_command_writes_the_drawing_and_takes_a_correction(tmp_path, capsys):
@@ -181,6 +189,15 @@ def test_a_place_is_drawn_by_its_true_shapes_and_indoors_as_a_floor_plan():
     svg = to_svg(top)
     assert 'stroke="#222" stroke-width="2.2"' in svg
     assert "床から 1.2 m の高さで切った間取り" in "\n".join(top_words(top))
+    # A low thing under the cut says how high it is; the words under the drawing stay whole lines (r12: a low
+    # thing's name took their place, one letter a line).
+    desk = [ahead(4.5, -0.5), ahead(4.5, 0.5), ahead(5.5, 0.5), ahead(5.5, -0.5)]
+    low = [*outlines, {"name": "desk", "footprintM": desk, "ringsM": [desk], "heightM": [0.3, 1.05], "ground": False}]
+    top = build_top(plan, low, cut)
+    svg = to_svg(top)
+    assert "・高さ 0.8 m" in svg
+    legend = [row for row in svg.splitlines() if 'x="16.0"' in row and 'font-size="12.5"' in row]
+    assert len(legend) == len(top_words(top)) and all(len(row.split(">")[1].split("<")[0]) > 3 for row in legend)
     # North and the world's axes are on the drawing, the camera's place in its words.
     assert top["north"]["axis"] in ("+X", "-X", "+Y", "-Y") and ("北" in svg)
     assert f"位置 ({cam[0]:.1f}, {cam[1]:.1f})" in top_words(top)[0]
@@ -227,3 +244,35 @@ def test_the_drawing_reaches_as_far_as_the_view_does():
     height = float(svg.split('<clipPath id="map"><rect width="')[1].split('height="')[1].split('"')[0])
     # The page is tall enough for the reach at its scale.
     assert height >= top["reachM"] * bar / step
+
+
+def test_the_top_view_says_what_the_picture_reaches_up_and_down():
+    """A camera 229 m up looking level sees the ground only from 2.5 km off: the top view says so in numbers, so a
+    tower 400 m off below the picture's lower edge is found before drawing (r1 of the production check)."""
+    from name_blockout.top import camera_words
+
+    cam = {"positionM": [0, 0], "headingDeg": 0, "heightM": 229, "lensMm": 35, "tiltDeg": 0, "viewDeg": 54}
+    words = camera_words({"camera": {**cam, "upDownDeg": [11.8, -5.1], "groundFromM": 2566.0, "groundToM": None}})
+    assert "上端 +12°〜下端 -5°" in words and "2566.0 m 先から地平線まで" in words
+    assert "地面は写らない" in camera_words({"camera": {**cam, "upDownDeg": [30.0, 5.0], "groundFromM": None, "groundToM": None}})
+
+
+def test_the_rough_s_people_stand_in_the_top_view_where_their_feet_or_heads_say():
+    plan = _plan()
+    plan["people"] = [{"id": "r1", "feetM": [1.0, 4.0, 0.0]}, {"id": "r2", "guessM": [-1.0, 2.0, 0.0]}, {"id": "r3"}]
+    by_id = {t["id"]: t for t in build_top(plan)["things"]}
+    assert by_id["r1"]["kind"] == "figure" and by_id["r1"]["centreM"] == [1.0, 4.0]
+    assert by_id["r2"]["centreM"] == [-1.0, 2.0] and "頭から" in by_id["r2"]["label"]
+    assert "r3" not in by_id
+
+
+def test_indoors_the_ground_seen_through_a_window_is_not_the_room_s_floor():
+    import math
+
+    plan = copy.deepcopy(_plan())
+    cam = plan["camera"]["positionM"]
+    plan["seenFloorM"] = [[cam[0] + 3.0, cam[1]], [cam[0], cam[1] + 450.0]]
+    top = build_top(plan, cut={"floorM": 0.0, "ceilingM": 3.0, "cutM": 1.2, "roomReachM": 10.0})
+    far = max(math.hypot(q[0] - cam[0], q[1] - cam[1]) for q in top["groundSeenM"])
+    assert far <= top["reachM"] + 1e-3 and top["reachM"] < 30
+    assert top["groundSeenM"][0] == [cam[0] + 3.0, cam[1]]

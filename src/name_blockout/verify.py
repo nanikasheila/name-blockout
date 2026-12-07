@@ -160,6 +160,8 @@ def summary_words(result: dict) -> str:
             parts.append(f"{c['name']}: 測れず")
         elif c.get("unit") == "deg":
             parts.append(f"{c['name']} {c['value']:.2f}°")
+        elif c.get("unit") == "share":
+            parts.append(f"{c['name']} {c['value'] * 100:.0f}%" + (f"（{c['note']}）" if c.get("note") else ""))
         elif c.get("unit") == "IoU":
             parts.append(f"{c['name']} 重なり {c['value'] * 100:.0f}%")
         else:

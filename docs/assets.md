@@ -25,6 +25,27 @@ Blockout を速くし、開発（本番）で詳しくするための素材は�
 
 使わないもの: 非商用（NC）・改変禁止（ND）・ライセンスの書かれていない配布物・利用規約で競合ツールの参考を禁じているサービス。継承（SA）は既定では使いません（使うと決めたら `allowLicenses` に足す）。
 
+## キット（道具が使う CC0 の物）
+
+作品の素材がない物（ネームの言葉が「机」「椅子」「バン」などの、道具が種類を知っている物）は、キットの物を道具の形の代わりに置きます（開発のとき）。物の箱にいちばん形が合う物を選び（詳しい物を少しひいきする）、同じ形が並ぶときは物ごとに入れ替えます。作品の素材にその種類の物があれば（`逃亡用バン` は バン）、そちらが先です。
+
+キットの物はリポジトリに入れません。下の出どころから自分で落としたフォルダーで `name-blockout kit <フォルダー>` を動かすと、見つかった物の 素材.json（種類・ライセンス・出どころ・作者・向き・寸法）ができます。指示書の `folders.kit`（なければ環境変数 `NAME_BLOCKOUT_KIT`）でそのフォルダーを指します。表は `src/name_blockout/kit.py` の `KIT`。
+
+| 出どころ | ライセンス（確かめた所） | 物 | 版・日付 |
+| --- | --- | --- | --- |
+| [Poly Haven](https://polyhaven.com/models)（1k の .blend） | CC0（https://polyhaven.com/license 。クレジット不要。API で落とす機能を道具に入れるなら「Powered by Poly Haven」の表示が要る） | 机 metal_office_desk（Ulan Cabanilla）・SchoolDesk_01・WoodenTable_01・SchoolChair_01（Ethan Place）・steel_frame_shelves_01・potted_plant_04（James Ray Cock） | 2026-12-02 に落とした files_hash: 687c6d374d・6de377a9a6・acee43a646・f78668ddf3・07b34991c0・c71ad499bc |
+| Poly Haven（植木・木。1k の .blend、2026-12-02 に作者の OK で追加） | CC0（同上） | 鉢植え potted_plant_01・02（Rico Cilliers）／庭木 searsia_lucida の a・b、searsia_burchellii の medium・large（James Ray Cock, Jenelle van Heerden）／低木 searsia_lucida の c・d・e、wild_rooibos_bush の a（同）／鉢なしの観葉植物 pachira_aquatica_01 の c・d、calathea_orbifolia_01 の a、anthurium_botany_01 の a、fern_02 の b（Rob Tuytel, Rico Cilliers）。パックの中の 1 本ずつを `objects`（近く）と `objectsFar`（30 m より遠く、軽い版）で指す | files_hash: potted_plant_01 9fa70d49cb・02 155661c96a・searsia_lucida 86fd827ff7・searsia_burchellii eb6e265dc3・wild_rooibos_bush e36b891ede・pachira_aquatica_01 26f491dc4d・calathea_orbifolia_01 5b3ad0b035・anthurium_botany_01 9a98182475・fern_02 36e2a53d7f |
+| [Kenney Furniture Kit](https://kenney.nl/assets/furniture-kit) | CC0（ページの表示と zip の License.txt） | 椅子・机・ソファ・ベッド・本棚・冷蔵庫・テレビ・植木・ベンチ・カウンター、机の上の小物（本・ノートパソコン・キーボード・電気スタンド・段ボール箱、2026-12-03 から。props.py）（GLB） | v2.0（2018-10-20） |
+| [Kenney Car Kit](https://kenney.nl/assets/car-kit) | CC0（同上） | バン・乗用車・トラック（GLB。長さを X に回して使う） | v3.1（2026-04-02） |
+| [Kenney Building Kit](https://kenney.nl/assets/building-kit) | CC0（同上） | 壁・窓・扉の部品（まだ使っていない） | v1.0（2024-06-19） |
+
+使わないもの（2026-12-02）:
+- **Quaternius**: パックの頁と License.txt は CC0 だが、サイト全体のライセンス頁（https://quaternius.com/license.html）が 2026-08-28 から Quaternius Asset License v1.0（素材そのものの再配布は不可、権利は Quaternius に残る、どこで入手してもこれが効く）。CC0 と言い切れないので作者の決定で見送り。
+- Poly Haven の shrub_01・02: 葉が細く少なく、低木として見ると枝ばかりに見える（shrub_02 の c、2026-12-02 に切り抜いて確かめた）。tree_small_02: 葉を切り抜くと 1 本 720 万面で重すぎる。
+- （葉が透明の絵で切り抜いた板の物は、置くときに道具が葉の形に切る: `blender/cards.py`。透明を持たない描き方のどの段でも葉が葉の形に出る。）
+
+場所の植物の入れ替え: 場所（.blend）の植物が球の葉で作ってある（木 = 細い幹＋上の球、植え込み = 地面の球、鉢植え = 鉢の上の球）とき、キットに木・低木・鉢なしの観葉植物があれば、道具は球と幹を消して、その箱にいちばん合うキットの植物を置きます（`plants.py`・`blender/plants.py`。同じ形が並ぶときは立つ場所で入れ替える）。鉢や花壇はそのまま。名前か入っているコレクションに indoor・室内などがあれば観葉植物をひいきします。何を置いたかは場所のコレクションの `nb_kit_plants` に残り、キットの植物はクレジットに載ります。
+
 ## 素材.json の例
 
 ```json
