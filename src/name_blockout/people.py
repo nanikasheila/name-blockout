@@ -289,6 +289,10 @@ SEAT_ASPECT = 1.3
 #: (As far as 2 m, the seat still where the figure is drawn: r36 3793 "a seated figure 0.3 m from the window wall,
 #: the nearest chair 1.5 m away"; 3794 "the seated one put on a chair out of the picture, 0.15 m past its edge".)
 SEAT_REACH_M = 2.0
+#: A seat brought under a seated figure with none near (blender.people): kept this far off a wall or a sill (m),
+#: probed this high over the floor (a seat's height).
+SEAT_WALL_M = 0.05
+SEAT_PROBE_M = 0.4
 
 
 def seat_like(box_min, box_max, floor_z: float) -> bool:

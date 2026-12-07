@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import bmesh
 import bpy
-from mathutils import Vector
+from mathutils import Matrix, Vector
 
 from .. import people as P
 from ..camera import CameraError, fit_camera
@@ -216,6 +216,57 @@ def _delete(obj, verts: list[int]) -> None:
     obj.data.update()
 
 
+def _copy_piece(obj, verts: list[int], offset: Vector, name: str):
+    """A copy of one piece of a mesh (its `verts`), moved by `offset` (world m), in the same collections."""
+    new = obj.copy()
+    new.data = obj.data.copy()
+    new.name = name
+    keep = set(verts)
+    _delete(new, [i for i in range(len(new.data.vertices)) if i not in keep])
+    new.matrix_world = Matrix.Translation(offset) @ obj.matrix_world
+    for col in obj.users_collection:
+        col.objects.link(new)
+    return new
+
+
+def _clear_of_walls(at: Vector, half: float) -> Vector:
+    """`at` (a seat's middle at its seat's height) moved off what stands within `half` of it across (a wall, a
+    window's sill), each way along the floor."""
+    out = at.copy()
+    for d in (Vector((1.0, 0.0, 0.0)), Vector((-1.0, 0.0, 0.0)), Vector((0.0, 1.0, 0.0)), Vector((0.0, -1.0, 0.0))):
+        hits = _hits(out, d, 1)
+        if hits and hits[0][0] < half + P.SEAT_WALL_M:
+            out -= d * (half + P.SEAT_WALL_M - hits[0][0])
+    return out
+
+
+def _seat_under(place, cache: dict, at, floor_z: float, ident: str):
+    """A copy of the place's seat nearest to `at` (any distance) set at `at` on the floor, clear of the walls: its
+    middle and its name; None if the place has no seat."""
+    best = None
+    for obj in place:
+        if obj.name not in bpy.data.objects:
+            continue
+        if obj.name not in cache:
+            cache[obj.name] = pieces(obj)
+        for p in cache[obj.name]:
+            if not P.seat_like(p["min"], p["max"], floor_z):
+                continue
+            mid = ((p["min"][0] + p["max"][0]) / 2.0, (p["min"][1] + p["max"][1]) / 2.0)
+            d = (mid[0] - at[0]) ** 2 + (mid[1] - at[1]) ** 2
+            if best is None or d < best[0]:
+                best = (d, obj, p, mid)
+    if best is None:
+        return None
+    _d, obj, p, mid = best
+    half = max(p["max"][0] - p["min"][0], p["max"][1] - p["min"][1]) / 2.0
+    there = _clear_of_walls(Vector((at[0], at[1], floor_z + P.SEAT_PROBE_M)), half)
+    name = f"NB_seat_{ident}"
+    _copy_piece(obj, p["verts"], Vector((there.x - mid[0], there.y - mid[1], floor_z - p["min"][2])), name)
+    bpy.context.view_layer.update()
+    return (there.x, there.y, floor_z), f"{_name(obj)} の写し"
+
+
 def _kit_siblings_gone(obj) -> list[tuple]:
     """A kit's plant is several meshes under one holder: the rest of it goes too (hidden), and their boxes."""
     if not obj.get("nb_kit_plant") or obj.parent is None:
@@ -357,6 +408,14 @@ def make_room(plan: dict, built: dict, shot: dict, named=()) -> list[dict]:
                     guess = seat
                     seats.append(seat)
                     entry["onSeat"] = True
+                else:
+                    # None where it sits: one of the place's own seats (the nearest anywhere) brought under it, as
+                    # the rough draws a chair under a seated figure (r36–r39 3793 3807: "seated, with no chair or
+                    # desk anywhere near", four groups).
+                    found = _seat_under(place, cache, guess, floor_z, person.id)
+                    if found is not None:
+                        guess, entry["seatAdded"] = found
+                        seats.append(guess)
             if guess is not None:
                 entry["guessM"] = [round(v, 3) for v in guess]
                 if person.sit:
