@@ -61,7 +61,9 @@ DEFAULT = {
 #: critics' most frequent complaints, every round, ran against natural-by-shade and the white room floor).
 #:   - naturalOutline: a plant's mass gets the finest line round its edge;
 #:   - floorTone: a room's floor keeps its one light grey (no white paper beyond its cast shadows).
-TRIALS = ("naturalOutline", "floorTone")
+#:   - leafOwn (2026-12-08): every crown's leaves each as the light finds them, no masses drawn over them and no gap
+#:     between them closed (a kit's plants are drawn so without it: develop.py; this is for the others' too).
+TRIALS = ("naturalOutline", "floorTone", "leafOwn")
 
 
 def touch_of(look: dict | None, work: dict | None = None) -> tuple[dict, list[dict]]:

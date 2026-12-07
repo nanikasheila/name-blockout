@@ -82,5 +82,5 @@ def test_trials_are_off_unless_turned_on_and_never_assumed():
     out, assumed = touch_of({"touch": {"lines": "bold"}})
     assert all(out[k] is False for k in TRIALS)
     assert not any(a["path"].split(".")[-1] in TRIALS for a in assumed)
-    out, _ = touch_of(None, {"touch": {"naturalOutline": True, "floorTone": True}})
-    assert out["naturalOutline"] and out["floorTone"]
+    out, _ = touch_of(None, {"touch": {"naturalOutline": True, "floorTone": True, "leafOwn": True}})
+    assert out["naturalOutline"] and out["floorTone"] and out["leafOwn"]

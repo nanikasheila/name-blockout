@@ -28,6 +28,7 @@ quietly.
 
 from __future__ import annotations
 
+import json
 import math
 import os
 from pathlib import Path
@@ -53,6 +54,7 @@ from ..finish import (
     floor_edges,
     lamp_shade,
     leaf_black_masses,
+    leaf_each,
     leaf_gaps,
     leaf_light,
     leaf_masses,
@@ -1035,7 +1037,11 @@ def _set_materials(built: dict, plan: dict, which: str, ground, foreground: floa
             if not materials.get(_part_name(obj.name)) and i < len(painted) and painted[i] >= 0.0:
                 d = float(painted[i])
                 m = {**m, "name": f"塗り{d:.2f}", "tone": d, "shadowTone": min(d + PAINTED_SHADE, 0.9)}
-            slot.link = "OBJECT"
+            # (A kit's plant is one model set down many times, its mesh shared by them all and its slots the same on
+            # each: its tones go on the mesh. Given object by object, Cycles no longer drew the copies as one mesh:
+            # 13 trees of 670 thousand faces took over 14 GB at the next pass and the picture was never made,
+            # 2026-12-08; on the mesh, 3.5 GB.)
+            slot.link = "DATA" if obj.get("nb_kit_plant") else "OBJECT"
             # A solar panel: dark cells with light joints between them, as a manga draws one (too fine for the pen).
             # Where the model's faces are the cells, the joints go between them on the picture (cell_gaps);
             # where a panel is one face, a grid is laid over it.
@@ -1405,8 +1411,13 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
     leaf_holes = np.zeros(tone.shape[:2], dtype=bool)
     if clumps is not None:
         leaves = (clumps[..., 3] > 0.5) & (clumps[..., 2] > 0.5) & (tone[..., 3] > 0.5)
-        leaf_holes = leaf_gaps(leaves, distance, plan["render"]["dpi"] / 25.4)
-        leaf_holes |= leaf_gaps(leaves, distance, plan["render"]["dpi"] / 25.4, close_mm=LEAF_HOLE_MM)
+        # A kit's plant's leaves (a model's own, cut to their shapes: plants.py) are drawn each as the light finds
+        # it, below; the others' (a place's ball of leaves, the tool's crowns) as masses, their small gaps closed.
+        own_leaves = leaves if touch.get("leafOwn") else leaves & (clumps[..., 1] > 0.5)
+        crowd = leaves & ~own_leaves
+        if crowd.any():
+            leaf_holes = leaf_gaps(crowd, distance, plan["render"]["dpi"] / 25.4)
+            leaf_holes |= leaf_gaps(crowd, distance, plan["render"]["dpi"] / 25.4, close_mm=LEAF_HOLE_MM)
     contact_steps = np.zeros(tone.shape[:2], dtype=np.int64)
     if light.get("setting", "outdoor") == "outdoor":
         # A thing's foot, the wall under the eaves, an inner corner: a step denser (not leaves: they have their
@@ -1436,6 +1447,7 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
         # camouflage, r20 "black specks of 0.85–3.4 mm spread evenly over the 179 tone", four street panels.)
         if sunny:
             black &= ~in_light
+        raw_black = black
         black = leaf_black_masses(black, plan["render"]["dpi"] / 25.4, leaves=leaves)
         # The leaves told by their shade as masses a pen would draw, indoors (a pot plant under the lamps) and
         # outdoors alike: the side turned to the light the lightest tone, the shade one tone, black only the
@@ -1471,6 +1483,19 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
             depth=open_sky,
             black_most=LEAF_BLACK_SUNNY if sunny else LEAF_BLACK_MOST,
         )
+        if own_leaves.any() and sunny and light.get("key") != "interior":
+            # A kit's plant in the sun: each leaf as the light finds it (in the light the lightest tone; out of it
+            # black where leaf_black and the crevices tell it, which on a model's small leaves is nearly all of the
+            # shade; the shade's tone elsewhere), no masses drawn over its crown and no gap of it closed, so that a
+            # tree's trunk and boughs show between its leaves.
+            # (2026-12-08, three readers each time, pairs differing in one point. Under the masses a real tree read
+            # as "a grey cloud with white holes", a little worse than the shrub it replaced, all three. Leaf by leaf
+            # with the shade black, as a tree, all three, and the amount of redrawing changed. With the black kept
+            # to the crown's depths (under half of the sky open: a sixth of the leaves), "grains that do not part
+            # from the ground", worse than the shrub, all three: the black is what tells the crown. With the trees
+            # alone leaf by leaf and the bushes still masses, "white lumps with neither line nor tone" where the
+            # bushes are, a little worse than all of them leaf by leaf, all three.)
+            masses = leaf_each(masses, own_leaves, in_light, raw_black)
         near_face = grow(clear_of(masses.shape, plan["develop"].get("clear")), round(FACE_CLEAR_MM * plan["render"]["dpi"] / 25.4))
         masses[massed & near_face & (masses == 2)] = 1
         tone[leaf_holes, 3] = 1.0
@@ -1793,6 +1818,13 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
         check["groundMarks"] = mark_info
     if leaf_info:
         check["leafMasses"] = leaf_info
+    # The kit's plants set down for the place's own, and those made many times their size (plants.BLOWN_UP: a
+    # shrub for a tall tree; told in numbers before anyone looks at the picture).
+    from ..plants import told
+
+    kit_plants = told([d for c in bpy.data.collections for d in json.loads(c.get("nb_kit_plants") or "[]")])
+    if kit_plants:
+        check["kitPlants"] = kit_plants
     if not os.environ.get(KEEP_ENV):
         for name in (
             "_lit.png",
@@ -1914,8 +1946,8 @@ FAR_FOOT_UP = 0.1
 
 def _leaf_clumps():
     """A material showing, on a leaf's face (nb_leaf), how high it stands in its clump (1 at the clump's middle,
-    less toward the gaps between clumps: the same pattern as the light pass's bump) and that it is a leaf; black
-    elsewhere. To be read back exactly."""
+    less toward the gaps between clumps: the same pattern as the light pass's bump), whether its object is a kit's plant
+    (leaves of a model's own), and that it is a leaf; black elsewhere. To be read back exactly."""
     mat = bpy.data.materials.get(PREFIX + "leaf_clumps") or bpy.data.materials.new(PREFIX + "leaf_clumps")
     mat.use_nodes = True
     nodes, links = mat.node_tree.nodes, mat.node_tree.links
@@ -1924,6 +1956,11 @@ def _leaf_clumps():
     height, leaf, _ = _clump_height(nodes, links)
     rgb = nodes.new("ShaderNodeCombineXYZ")
     links.new(height, rgb.inputs[0])
+    # (Whether its object is a kit's plant, its leaves a model's own: the object's nb_own_leaves, blender/plants.py.)
+    own = nodes.new("ShaderNodeAttribute")
+    own.attribute_type = "OBJECT"
+    own.attribute_name = "nb_own_leaves"
+    links.new(own.outputs["Fac"], rgb.inputs[1])
     links.new(leaf, rgb.inputs[2])
     emit = nodes.new("ShaderNodeEmission")
     links.new(rgb.outputs[0], emit.inputs["Color"])

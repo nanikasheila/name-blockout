@@ -846,6 +846,14 @@ def leaf_light(facing: np.ndarray, massed: np.ndarray, px_per_mm: float) -> np.n
     return massed & (score > bar)
 
 
+def leaf_each(masses: np.ndarray, own: np.ndarray, in_light: np.ndarray, black: np.ndarray) -> np.ndarray:
+    """`masses` (leaf_masses' three values) with the leaves in `own` drawn each as the light finds it: in the light
+    the lightest value (0), out of it black (2) where `black` tells it and the shade's tone (1) elsewhere. Nothing of
+    them is gathered into a mass and no gap between them is closed: a model's own leaves, between which its trunk
+    and boughs show."""
+    return np.where(own, np.where(in_light, 0, np.where(black, 2, 1)), masses)
+
+
 def leaf_masses(
     white: np.ndarray,
     black: np.ndarray,

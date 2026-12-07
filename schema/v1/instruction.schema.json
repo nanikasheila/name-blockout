@@ -67,7 +67,8 @@
         "hatchDeg": { "type": "number" },
         "hatchMm": { "type": "number", "minimum": 0.3, "maximum": 2.0 },
         "naturalOutline": { "type": "boolean", "description": "試し（作者の基準ではない）: 植物の塊のまわりにいちばん細い線" },
-        "floorTone": { "type": "boolean", "description": "試し（作者の基準ではない）: 部屋の床のいちばん薄いトーンを白にしない" }
+        "floorTone": { "type": "boolean", "description": "試し（作者の基準ではない）: 部屋の床のいちばん薄いトーンを白にしない" },
+        "leafOwn": { "type": "boolean", "description": "試し（比べるためだけ）: 場所の玉の葉・道具の木の葉も 1 枚ずつ光のまま描き、塊にまとめない・すき間を閉じない（キットの植物はこれがなくてもそう描く）" }
       },
       "additionalProperties": false
     },

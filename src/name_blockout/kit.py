@@ -97,6 +97,9 @@ KIT: dict[str, dict] = {
             ["searsia_burchellii_large_LOD1"],
             ["searsia_burchellii_large_LOD2"],
         ),
+        # (A tree with a trunk and boughs of its own, 4.6 m: a garden's tall tree is made of it rather than of a
+        # shrub many times its size, plants.BLOWN_UP. Its lighter level of detail: 376 thousand faces.)
+        _pv("tree_small_02", "a", RICO, ["tree"], [2.92, 4.29, 4.56], ["tree_small_02_LOD1"]),
         # Bushes: leaves from the ground.
         _pv("searsia_lucida", "c", JAMES_JENELLE, ["bush"], [1.509, 1.249, 1.68], ["searsia_lucida_c_LOD0"], ["searsia_lucida_c_LOD2"]),
         _pv("searsia_lucida", "d", JAMES_JENELLE, ["bush"], [1.095, 0.954, 1.424], ["searsia_lucida_d_LOD0"], ["searsia_lucida_d_LOD2"]),

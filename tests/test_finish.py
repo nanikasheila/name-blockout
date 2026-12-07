@@ -425,6 +425,19 @@ def test_leaves_come_out_as_masses_at_least_three_millimetres_square():
     assert (index[region] == 2).mean() <= F.LEAF_BLACK_MOST + 1e-6
 
 
+def test_a_model_s_own_leaves_are_each_as_the_light_finds_them():
+    """A kit's plant's leaves (a model's own, cut to their shapes) are not gathered into masses: in the light the
+    lightest value, out of it black where the black is told and the shade's tone elsewhere, pixel by pixel; the
+    other leaves keep their masses (2026-12-08: under the masses a real tree read as "a grey cloud with white
+    holes")."""
+    masses = np.array([[0, 1, 2, 3], [1, 1, 1, 3], [2, 0, 1, 3]])
+    own = np.array([[True, True, True, False], [True, True, False, False], [False, False, False, False]])
+    in_light = np.array([[True, False, False, False], [False, True, True, False], [True, True, False, False]])
+    black = np.array([[False, True, False, False], [False, False, True, False], [True, False, False, False]])
+    out = F.leaf_each(masses, own, in_light, black)
+    assert out.tolist() == [[0, 2, 1, 3], [1, 0, 1, 3], [2, 0, 1, 3]]
+
+
 def test_tone_budget_lightens_the_far_faces_first():
     from name_blockout.finish import TONE_STEPS, tone_budget
 
