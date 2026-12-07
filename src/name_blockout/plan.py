@@ -214,7 +214,9 @@ def build_plan(
     # What lies round the place: a town laid on the ground beyond it, clear of the author's own things (the
     # place's contents are kept clear of when it is built: they are in its .blend).
     around = None
-    about = shot.get("surroundings") or {}
+    about, from_place = place_around(shot, place_asset if use_place else None)
+    if from_place:
+        assumptions.append(from_place)
     if about.get("kind") == "town":
         around = town(camera, about)
         own = [q for item in objects + figures for q in _corners(item["placed"])]
@@ -419,6 +421,24 @@ TOWN_KINDS = {"house", "building", "shed", "van", "car", "truck", "bus", "pole",
 
 #: The kit's kinds that stand in for a place's own balls of leaves (plants.py).
 PLACE_PLANT_KINDS = ("tree", "bush", "houseplant")
+
+
+def place_around(shot: dict, place_asset: Asset | None) -> tuple[dict, dict | None]:
+    """What lies round the shot's place, and the assumption made for it: the shot's own `surroundings` (the author's
+    word for this panel, none made), else, drawn outdoors, what its place's 素材.json says once for the place (a house
+    in a town has the town round it in every panel of it: the set-up's 22 panels named none, and looking down on the
+    house drew one flat tone to the picture's edges; with the town three readers of three took the picture, 2 → 3 of
+    5). Indoors the far layers show through the windows as before."""
+    own = shot.get("surroundings")
+    if own is not None:
+        return own, None
+    said = place_asset.surroundings if place_asset else None
+    if not said or setting_of(shot)[0] != "outdoor":
+        return {}, None
+    from .town import KIND_LABELS
+
+    note = f"まわりが決まっていないので、場所「{place_asset.name}」の素材.json のまわり（{KIND_LABELS[said['kind']]}）"
+    return dict(said), {"path": "surroundings", "value": dict(said), "by": "tool", "note": note}
 
 
 def place_plants(kit: list[Asset]) -> list[Asset]:

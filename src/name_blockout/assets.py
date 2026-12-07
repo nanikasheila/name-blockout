@@ -87,6 +87,9 @@ class Asset:
     #: Whether its 素材.json says anything of its furniture (`furnish`, even an empty list: nothing to change). Without
     #: a word the tool tells its boxes of furniture by their size and puts the kit's in (plan.furnish_kit).
     furnishGiven: bool = False
+    #: What lies round a place ({kind: "town" | "open", seed, reachM, street}: the instruction's `surroundings`), said
+    #: once for the place: every panel drawn outdoors there that names none of its own has it (plan.place_around).
+    surroundings: dict | None = None
 
     @property
     def needs_credit(self) -> bool:
@@ -124,6 +127,21 @@ def license_problem(asset: Asset, allowed=ALLOWED_LICENSES) -> str | None:
             "作者が OK したときだけ、素材.json の allowLicenses に足して使います"
         )
     return f"素材「{asset.name}」のライセンス {asset.license} は、無料で商用にも使えるものの一覧にありません（使いません）"
+
+
+def _surroundings(value) -> dict | None:
+    """A place's `surroundings` as the instruction writes one (kind town or open; a seed, a reach, a street): None
+    for anything else, so that a mistyped kind builds nothing rather than a town nobody asked for."""
+    if not isinstance(value, dict) or value.get("kind") not in ("town", "open"):
+        return None
+    out: dict = {"kind": value["kind"]}
+    if isinstance(value.get("seed"), int) and not isinstance(value.get("seed"), bool) and value["seed"] >= 0:
+        out["seed"] = value["seed"]
+    if isinstance(value.get("reachM"), (int, float)) and not isinstance(value.get("reachM"), bool) and value["reachM"] > 0:
+        out["reachM"] = float(value["reachM"])
+    if isinstance(value.get("street"), dict):
+        out["street"] = dict(value["street"])
+    return out
 
 
 def _in_folder(value) -> str | None:
@@ -209,6 +227,7 @@ def read_assets(folder: str | Path, usable_only: bool = True) -> tuple[list[Asse
                 if isinstance(f, dict) and isinstance(f.get("kit"), str) and isinstance(f.get("atM"), list) and len(f["atM"]) in (2, 3)
             ),
             furnishGiven="furnish" in item,
+            surroundings=_surroundings(item.get("surroundings")),
             things=tuple(
                 {
                     "name": str(t["name"]),

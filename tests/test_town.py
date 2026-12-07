@@ -347,3 +347,44 @@ def test_a_look_down_without_surroundings_is_asked_and_an_unknown_kind_is_an_err
     data, shot = looking_down(kind="village")
     assert schema_problems(data)
     assert "surroundings.kind" in {f["code"] for f in check_shot(data, shot)}
+
+
+def in_a_place(tmp_path, around=None, **own):
+    """looking_down() in a place whose 素材.json says what lies round it (`around`)."""
+    data, shot = looking_down(**own)
+    folder = tmp_path / "素材"
+    folder.mkdir(exist_ok=True)
+    place = {"name": "家", "kind": "place", "file": "house.blend", "license": "CC0-1.0"}
+    if around is not None:
+        place["surroundings"] = around
+    (folder / "素材.json").write_text(json.dumps({"assets": [place]}, ensure_ascii=False), encoding="utf-8")
+    data["folders"] = {"assets": str(folder)}
+    shot["place"] = {"asset": "家"}
+    return data, shot
+
+
+def test_a_place_s_surroundings_are_every_outdoor_panel_s_that_names_none(tmp_path):
+    # The set-up's 22 panels named no surroundings (name-studio writes none), and looking down on the house drew one
+    # flat tone to the picture's edges: said once in the place's 素材.json, the town is round every panel of it.
+    said = {"kind": "town", "seed": 4, "street": {"axis": "X", "atM": -17.0}}
+    data, shot = in_a_place(tmp_path, said)
+    plan = build_plan(data, shot, EXAMPLE)
+    assert plan["surroundings"]["houses"] and plan["surroundings"]["street"]["atM"] == -17.0
+    noted = [a for a in plan["assumptions"] if a["path"] == "surroundings"]
+    assert len(noted) == 1 and noted[0]["value"] == said and "家" in noted[0]["note"]
+    # ...and the question is not asked of each panel.
+    assert "surroundings.open" not in {f["code"] for f in check_shot(data, shot, tmp_path)}
+    # The panel's own word wins (open: nothing round it), with no assumption made.
+    data, shot = in_a_place(tmp_path, said, kind="open")
+    plan = build_plan(data, shot, EXAMPLE)
+    assert plan["surroundings"] is None and not [a for a in plan["assumptions"] if a["path"] == "surroundings"]
+    # Indoors the far layers show through the windows, as before.
+    data, shot = in_a_place(tmp_path, said)
+    shot.setdefault("look", {})["setting"] = "indoor"
+    assert build_plan(data, shot, EXAMPLE)["surroundings"] is None
+    # A place that says nothing: asked, as before; a kind nobody knows builds nothing.
+    data, shot = in_a_place(tmp_path)
+    assert build_plan(data, shot, EXAMPLE)["surroundings"] is None
+    assert "surroundings.open" in {f["code"] for f in check_shot(data, shot, tmp_path)}
+    data, shot = in_a_place(tmp_path, {"kind": "village"})
+    assert build_plan(data, shot, EXAMPLE)["surroundings"] is None
