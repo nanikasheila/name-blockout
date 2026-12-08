@@ -222,6 +222,8 @@ def build_plan(
         own = [q for item in objects + figures for q in _corners(item["placed"])]
         if own:
             around = beyond(around, own, camera.position[:2])
+        around, models = town_models(around, kit)
+        used += models
     room = None
     spec = None if use_place else room_of(shot)
     if spec is not None:
@@ -421,6 +423,21 @@ TOWN_KINDS = {"house", "building", "shed", "van", "car", "truck", "bus", "pole",
 
 #: The kit's kinds that stand in for a place's own balls of leaves (plants.py).
 PLACE_PLANT_KINDS = ("tree", "bush", "houseplant")
+
+
+def town_models(around: dict, kit, folder: Path | None = None) -> tuple[dict, list[Asset]]:
+    """The town with each of its cars given the kit's model of one (a minivan a van's, the rest a car's: the one
+    that best fills its box, the ties shared out among the cars), where the kit has one; else as it was (the tool's
+    own car). And the models given, each once."""
+    cars, models = [], []
+    for n, car in enumerate(around.get("cars") or []):
+        w, long, h = car["sizeM"]
+        thing = {"id": f"town_car_{n}", "label": "バン" if car.get("kind") == "minivan" else "車"}
+        asset = object_asset(thing, [], kit, size=(long, w, h)) if kit else None
+        cars.append({**car, "asset": _asset_entry(asset, folder)} if asset else car)
+        if asset and asset not in models:
+            models.append(asset)
+    return ({**around, "cars": cars} if models else around), models
 
 
 def place_around(shot: dict, place_asset: Asset | None) -> tuple[dict, dict | None]:

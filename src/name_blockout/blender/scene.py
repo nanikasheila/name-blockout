@@ -884,6 +884,22 @@ CAR_WHEEL_M = (0.3, 0.17)
 CAR_WHEEL_CORNERS = 12
 
 
+#: Which way a town's car points (degrees, counter-clockwise from +X), by its front.
+CAR_TURN_DEG = {"+X": 0.0, "+Y": 90.0, "-X": 180.0, "-Y": -90.0}
+
+
+def _car_thing(car: dict, n: int) -> dict:
+    """A town's car as a thing for add_thing: its box long side along X, turned nose to its front."""
+    w, long, h = car["sizeM"]
+    return {
+        "id": f"town_car_{n}",
+        "label": "車",
+        "asset": car["asset"],
+        "turnDeg": CAR_TURN_DEG[car["front"]],
+        "placed": {"centreM": list(car["centreM"]), "sizeM": [long, w, h], "along": "X"},
+    }
+
+
 def _town_car(bm, car: dict, detail: bool = True) -> None:
     """A parked car of a town into `bm` (its nose to its front): a body; a cabin of glass leaning in to its roof,
     a pillar between the doors on each side; round wheels with their hubs; lamps, number plates and door mirrors.
@@ -1156,8 +1172,17 @@ def add_surroundings(made: dict, points, camera_at, grounds=(), level: float = 0
         made_of("town_walls", bm, ("コンクリート",))
     if kept["cars"]:
         bm = bmesh.new()
-        for car in kept["cars"]:
-            _town_car(bm, car, near(car))
+        for n, car in enumerate(kept["cars"]):
+            # A near car as the kit's model of one where the plan found one (plan.town_models): the tool's own car is
+            # boxes on boxes, and three readers of three took the kit's for the better car (round body, wheel arches).
+            parts = add_thing(_car_thing(car, n), camera_at, coll) if car.get("asset") and near(car) else []
+            for part in parts:
+                part["nb_band"] = "middle"
+                if not part.data.materials:
+                    part.data.materials.append(material)
+                out.append(part)
+            if not parts:
+                _town_car(bm, car, near(car))
         made_of("town_cars", bm, TOWN_SLOTS)
     if kept["poles"]:
         bm = bmesh.new()
