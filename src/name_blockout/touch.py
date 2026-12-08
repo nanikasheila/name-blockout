@@ -59,7 +59,8 @@ DEFAULT = {
 #: Trials of the touch the author has not taken (off unless the instruction turns them on; never asked about, never
 #: assumed): to see whether a criterion holds a picture's score down before asking the author to change it (r37: the
 #: critics' most frequent complaints, every round, ran against natural-by-shade and the white room floor).
-#:   - naturalOutline: a plant's mass gets the finest line round its edge;
+#:   - naturalOutline: the crowns a model's own leaves make (a kit's plants) get the finest line just inside their
+#:     edge (finish.leaf_outline; measured 2026-12-08: taken six times of six, the score as before);
 #:   - floorTone: a room's floor keeps its one light grey (no white paper beyond its cast shadows).
 #:   - leafOwn (2026-12-08): every crown's leaves each as the light finds them, no masses drawn over them and no gap
 #:     between them closed (a kit's plants are drawn so without it: develop.py; this is for the others' too).

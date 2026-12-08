@@ -19,6 +19,8 @@ So the tones are finished in two parts (numbers only; develop.py calls in here):
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 
 from .lines import fragments
@@ -894,6 +896,45 @@ def leaf_each(masses: np.ndarray, own: np.ndarray, light: np.ndarray, px_per_mm:
     gathered = box_sum(np.where(own, light, 0.0).astype(np.float64), r) / np.maximum(box_count(own, r), 1)
     value = np.where(gathered > LEAF_EACH_LIT, 0, np.where(gathered < LEAF_EACH_BLACK, 2, 1))
     return np.where(own, value, masses)
+
+
+#: A trial (touch.TRIALS naturalOutline; not the author's standard, which draws a plant by its shade): the outer
+#: edge of a model's own leaves as a pen would ring a crown. The leaves softened by this (mm on the page, a
+#: gaussian's sigma) and cut at this level are the crown; its pieces and its holes under this square (mm) are not
+#: ringed.
+#: (2026-12-08, three readers, two pictures, pairs differing in this line alone: the ringed one all six times, by
+#: 1–2 of 3, "the tree parts from the building and the roof", "five shrubs can be counted"; the score 3 as before:
+#: "an amoeba's edge, not a tuft's", "the trunk and boughs are not read".)
+LEAF_OUTLINE_SOFT_MM = 0.35
+LEAF_OUTLINE_LEVEL = 0.4
+LEAF_OUTLINE_LEAST_MM = 1.5
+
+
+def soft(a: np.ndarray, sigma: float) -> np.ndarray:
+    """`a` under a gaussian of `sigma` pixels (to three sigmas, the picture's edge carried on)."""
+    r = max(1, math.ceil(3 * sigma))
+    k = np.exp(-0.5 * (np.arange(-r, r + 1) / max(sigma, 1e-6)) ** 2)
+    k /= k.sum()
+    out = a.astype(np.float32)
+    for axis in (0, 1):
+        pad = [(0, 0), (0, 0)]
+        pad[axis] = (r, r)
+        p = np.pad(out, pad, mode="edge")
+        n = out.shape[axis]
+        out = sum(w * np.take(p, np.arange(i, i + n), axis=axis) for i, w in enumerate(k.astype(np.float32)))
+    return out
+
+
+def leaf_outline(own: np.ndarray, px_per_mm: float, width: int) -> np.ndarray:
+    """Where a line `width` pixels wide runs just inside the edge of the crowns a model's `own` leaves make
+    (LEAF_OUTLINE_*): round a crown, not round each leaf, a stray leaf or a gap between leaves."""
+    if not own.any():
+        return np.zeros_like(own)
+    crown = soft(own, LEAF_OUTLINE_SOFT_MM * px_per_mm) > LEAF_OUTLINE_LEVEL
+    least = round((LEAF_OUTLINE_LEAST_MM * px_per_mm) ** 2)
+    crown |= fragments(~crown, least)
+    crown &= ~fragments(crown, least)
+    return crown & (box_count(~crown, max(1, width)) > 0)
 
 
 def leaf_masses(

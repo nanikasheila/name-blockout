@@ -682,3 +682,34 @@ def test_a_crowns_light_side_is_its_top_not_a_mottle():
     lit = F.leaf_light(sunny, massed, 4.0)
     assert lit[60:100, 8:22].mean() > 0.9
     assert not lit[~massed].any()
+
+
+def test_a_trial_outline_rings_the_crown_its_leaves_make_not_each_leaf():
+    """2026-12-08 trial (touch naturalOutline): one line just inside the edge of the crown a model's own leaves
+    make; none round a leaf alone, a stray tuft under 1.5 mm square or a gap between the leaves."""
+    px = 12.0  # 300 dpi
+    rng = np.random.default_rng(3)
+    yy, xx = np.mgrid[0:300, 0:400]
+    disc = (yy - 150) ** 2 + (xx - 150) ** 2 < 100**2
+    own = disc & (rng.random((300, 400)) < 0.7)  # leaves with gaps between them
+    own[140:148, 140:148] = False  # a gap in the crown, 0.7 mm
+    own[40:48, 340:348] = True  # a stray tuft, 0.7 mm
+    edge = F.leaf_outline(own, px, 2)
+    assert edge.any()
+    r = np.hypot(yy - 150, xx - 150)
+    assert r[edge].min() > 90 and r[edge].max() < 104  # the crown's rim alone
+    assert not edge[30:60, 330:360].any()  # no ring round the stray tuft
+    # A closed ring: every direction from the crown's middle meets it, two pixels deep.
+    turn = np.round(np.degrees(np.arctan2(yy - 150, xx - 150)) / 5)
+    assert len(np.unique(turn[edge])) == len(np.unique(turn))
+    assert 1.5 < edge.sum() / (2 * np.pi * 97) < 3.5
+    assert not F.leaf_outline(np.zeros((20, 20), dtype=bool), px, 2).any()
+
+
+def test_soft_is_a_gaussian_that_keeps_the_sum_and_the_edge():
+    a = np.zeros((41, 41))
+    a[20, 20] = 1.0
+    out = F.soft(a, 3.0)
+    assert abs(out.sum() - 1.0) < 1e-3 and out[20, 20] == out.max()
+    assert abs(out[20, 23] / out[20, 20] - np.exp(-0.5)) < 1e-3  # one sigma off
+    assert np.allclose(F.soft(np.ones((9, 9)), 2.0), 1.0, atol=1e-5)
