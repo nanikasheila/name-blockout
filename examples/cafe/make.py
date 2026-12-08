@@ -333,8 +333,9 @@ def main(argv: list[str]) -> int:
     folder = Path(argv[1])
     folder.mkdir(parents=True, exist_ok=True)
     data = name()
-    data["$schema"] = "https://raw.githubusercontent.com/nanikasheila/name-blockout/main/schema/v1/instruction.schema.json"
-    (folder / "指示.json").write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    if folder.resolve() != Path(__file__).resolve().parent:  # beside this file the schema is two folders up
+        data["$schema"] = "https://raw.githubusercontent.com/nanikasheila/name-blockout/main/schema/v1/instruction.schema.json"
+    (folder / "指示.json").write_text(json.dumps(data, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     place(folder)
     return 0
 

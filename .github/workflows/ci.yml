@@ -22,6 +22,7 @@ jobs:
         run: pytest -q
       - name: Blockout of the examples
         run: |
+          python examples/cafe/make.py examples/cafe  # the café's place is made, not kept
           for f in examples/*/指示.json; do
             python -m name_blockout check "$f"
             python -m name_blockout blockout "$f" --dpi 100
