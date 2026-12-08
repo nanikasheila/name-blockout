@@ -525,14 +525,58 @@ def standing_points(objects, most: int = 3000) -> list[tuple[float, float]]:
 
 
 def ground_rects(objects) -> list[tuple[float, float, float, float]]:
-    """A place's own grounds (a lot, a lawn, a terrace) from above: each as x0, y0, x1, y1 along the world's axes."""
+    """A place's own grounds (a lot, a lawn, a terrace) from above: each as x0, y0, x1, y1 along the world's axes.
+    One that is no rectangle from above (a lot with the street along it in one mesh: its faces looking up cover
+    under FLAT_SHARE of the box round it) comes as the rectangles its faces cover (cell_rects), not as that box:
+    the box of a lot of 20 × 15 m with its street of 88 × 6 m held the 34 m of land on either side of the lot too,
+    and no house of the town stood there ("a wide white ground at the left", 2026-12-08)."""
     out = []
     for o in objects:
         if o.type != "MESH" or not o.get("nb_ground"):
             continue
-        corners = [o.matrix_world @ Vector(c) for c in o.bound_box]
-        out.append((min(q.x for q in corners), min(q.y for q in corners), max(q.x for q in corners), max(q.y for q in corners)))
+        mw = o.matrix_world
+        corners = [mw @ Vector(c) for c in o.bound_box]
+        bounds = (min(q.x for q in corners), min(q.y for q in corners), max(q.x for q in corners), max(q.y for q in corners))
+        turn = mw.to_3x3().inverted_safe().transposed()
+        boxes = []
+        for p in o.data.polygons:
+            if (turn @ p.normal).normalized().z > 0.9:
+                at = [mw @ o.data.vertices[i].co for i in p.vertices]
+                boxes.append((min(c.x for c in at), min(c.y for c in at), max(c.x for c in at), max(c.y for c in at)))
+        cells, cell = covered(boxes, bounds)
+        box_cells = max(1, math.ceil((bounds[2] - bounds[0]) / cell)) * max(1, math.ceil((bounds[3] - bounds[1]) / cell))
+        if len(cells) >= FLAT_SHARE * box_cells:
+            out.append(bounds)
+        else:
+            out.extend(
+                (bounds[0] + i0 * cell, bounds[1] + j0 * cell, bounds[0] + i1 * cell, bounds[1] + j1 * cell)
+                for i0, j0, i1, j1 in cell_rects(cells)
+            )
     return out
+
+
+def cell_rects(cells) -> list[tuple[int, int, int, int]]:
+    """The cells of a grid (i, j) as rectangles (i0, j0, i1, j1, the upper ends past the last cell): each row's
+    runs of cells side by side, the same run in the rows after it joined to it."""
+    rows: dict[int, list[int]] = {}
+    for i, j in cells:
+        rows.setdefault(j, []).append(i)
+    out, open_runs = [], {}
+    for j in sorted(rows):
+        runs, start, last = [], None, None
+        for i in sorted(rows[j]):
+            if start is None or i != last + 1:
+                if start is not None:
+                    runs.append((start, last + 1))
+                start = i
+            last = i
+        runs.append((start, last + 1))
+        # A run goes on from the row before when that row had the same one; the others end there.
+        going = {run: open_runs[run] if run in open_runs and open_runs[run][1] == j else (j, j) for run in runs}
+        out.extend((i0, j0, i1, j1) for (i0, i1), (j0, j1) in open_runs.items() if (i0, i1) not in going or going[(i0, i1)][0] != j0)
+        open_runs = {run: (j0, j + 1) for run, (j0, _) in going.items()}
+    out.extend((i0, j0, i1, j1) for (i0, i1), (j0, j1) in open_runs.items())
+    return sorted(out)
 
 
 #: How far under a place's lowest surface the ground round it lies (m): on the same plane as a floor of the place

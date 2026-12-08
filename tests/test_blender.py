@@ -904,6 +904,50 @@ def test_a_ground_that_is_no_rectangle_from_above_is_a_ground():
 
 
 @needs_blender
+def test_a_lot_with_its_street_keeps_the_town_off_what_it_covers_not_off_the_box_round_it():
+    """The place's own ground as the town keeps off it (ground_rects): a lot and its street in one mesh are the two
+    rectangles they cover, so the land beside the lot along the street is the town's to stand on."""
+    import bpy
+
+    from name_blockout.blender.scene import cell_rects, ground_rects
+
+    def ground(name: str, slabs) -> object:
+        verts, faces = [], []
+        for (x0, y0), (x1, y1), z in slabs:
+            n = len(verts)
+            verts += [(x0, y0, z), (x1, y0, z), (x1, y1, z), (x0, y1, z)]
+            faces.append((n, n + 1, n + 2, n + 3))
+        mesh = bpy.data.meshes.new(name)
+        mesh.from_pydata(verts, [], faces)
+        mesh.update()
+        obj = bpy.data.objects.new(name, mesh)
+        obj["nb_ground"] = True
+        return obj
+
+    # A T of cells: a street three rows deep, a lot on it; cells apart come apart.
+    street_and_lot = {(i, j) for i in range(20) for j in range(3)} | {(i, j) for i in range(5, 12) for j in range(3, 9)}
+    assert cell_rects(street_and_lot) == [(0, 0, 20, 3), (5, 3, 12, 9)]
+    assert cell_rects({(0, 0), (1, 0), (3, 0), (0, 1), (1, 1), (0, 3)}) == [(0, 0, 2, 2), (0, 3, 1, 4), (3, 0, 4, 1)]
+    assert cell_rects(set()) == []
+
+    def on(rects, x: float, y: float) -> bool:
+        return any(x0 <= x <= x1 and y0 <= y <= y1 for x0, y0, x1, y1 in rects)
+
+    # A lot of 20 × 15 m, a street of 88 × 6 m along it.
+    rects = ground_rects([ground("lot_and_street", [((-6, -3), (14, 12), 0.0), ((-40, -9), (48, -3), -0.02)])])
+    assert len(rects) == 2, rects
+    for want in ((-40, -9, 48, -3), (-6, -3, 14, 12)):
+        assert any(all(abs(a - b) <= 0.26 for a, b in zip(r, want, strict=True)) for r in rects), rects
+    assert on(rects, 4, 5) and on(rects, -30, -6) and on(rects, 40, -6)  # the lot, the street
+    assert not on(rects, -25, 5) and not on(rects, 30, 5)  # the land on either side of the lot
+    # A rectangle is its box, as before; and what is no ground is not told.
+    lawn = ground("lawn", [((0, 0), (6, 4), 0.0)])
+    assert ground_rects([lawn]) == [(0.0, 0.0, 6.0, 4.0)]
+    del lawn["nb_ground"]
+    assert ground_rects([lawn]) == []
+
+
+@needs_blender
 def test_cell_gaps_between_faces_not_at_the_panel_edge():
     import numpy as np
 
