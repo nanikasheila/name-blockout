@@ -63,6 +63,84 @@ def test_a_short_run_gets_no_skirting():
     assert W.skirting([wall]) == []
 
 
+def test_a_doorway_is_an_opening_from_the_floor_with_the_wall_on_both_sides():
+    nv, nu = 26, 60
+    gone = np.zeros((nv, nu), dtype=bool)
+    gone[:21, 10:19] = True  # a doorway 0.9 m wide, 2.1 m high
+    gone[9:20, 30:45] = True  # a window: not from the floor
+    gone[:21, 55:] = True  # an opening at the wall's end: a passage
+    gone[:21, 48:51] = True  # a slit 0.3 m wide
+    assert W.doorways(gone) == [(10, 9, 21)]
+    # An opening as high as the wall is no doorway (the wall ends there), nor one wider than a pair of doors.
+    whole = np.zeros((nv, nu), dtype=bool)
+    whole[:, 10:19] = True
+    whole[:21, 25:50] = True
+    assert W.doorways(whole) == []
+
+
+@needs_blender
+def test_a_doorway_with_nothing_behind_it_gets_a_shut_door_and_a_notice_board_its_frame():
+    """A place of one room shows the far skyline through its doorway: a door there, shut, with its lever; where the
+    next room is modelled behind the doorway, none. A notice board has a frame and sheets pinned askew (2026-12-08,
+    three readers of three each: "the doorway's tones not to be told", "a plate, of what not to be told")."""
+    import bmesh
+    import bpy
+    from mathutils import Vector
+
+    from name_blockout.blender.walldress import dress_walls
+
+    def build(corridor: bool):
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        coll = bpy.data.collections.new("事務室")
+        bpy.context.scene.collection.children.link(coll)
+
+        def box(name, lo, hi):
+            bm = bmesh.new()
+            r = bmesh.ops.create_cube(bm, size=1.0)
+            for v in r["verts"]:
+                v.co = Vector([(lo[k] + hi[k]) / 2 + v.co[k] * (hi[k] - lo[k]) for k in range(3)])
+            mesh = bpy.data.meshes.new(name)
+            bm.to_mesh(mesh)
+            obj = bpy.data.objects.new(name, mesh)
+            coll.objects.link(obj)
+
+        # A room 8 × 6 m, 2.8 m high, of slabs; in its north wall a doorway 0.9 m wide, 2.1 m high, at x 3–3.9 m.
+        box("floor", (-0.2, -0.2, -0.2), (8.2, 6.2, 0.0))
+        box("ceiling", (-0.2, -0.2, 2.8), (8.2, 6.2, 3.0))
+        box("south", (-0.2, -0.2, 0.0), (8.2, 0.0, 2.8))
+        box("west", (-0.2, 0.0, 0.0), (0.0, 6.0, 2.8))
+        box("east", (8.0, 0.0, 0.0), (8.2, 6.0, 2.8))
+        box("north_a", (0.0, 6.0, 0.0), (3.0, 6.2, 2.8))
+        box("north_b", (3.9, 6.0, 0.0), (8.0, 6.2, 2.8))
+        box("north_over", (3.0, 6.0, 2.1), (3.9, 6.2, 2.8))
+        if corridor:
+            box("corridor_floor", (0.0, 6.2, -0.2), (8.0, 8.2, 0.0))
+            box("corridor_wall", (0.0, 8.2, 0.0), (8.0, 8.4, 2.8))
+        bpy.context.view_layer.update()
+        return coll, dress_walls(coll, (4.0, 3.0, 1.5), ("事務室",))
+
+    coll, done = build(corridor=False)
+    doors = [d for d in done if d["kind"] == "door"]
+    assert len(doors) == 1 and doors[0]["label"] == "ドア", done
+    leaf = next(o for o in coll.objects if o.name.startswith("NB_wall_door_") and not o.name.endswith("_lever"))
+    pts = [leaf.matrix_world @ Vector(c) for c in leaf.bound_box]
+    lo = [min(p[k] for p in pts) for k in range(3)]
+    hi = [max(p[k] for p in pts) for k in range(3)]
+    # In the opening (0.1 m cells: within a cell of it), from the floor to its top, in the wall's thickness.
+    assert abs(lo[0] - 3.0) <= 0.11 and abs(hi[0] - 3.9) <= 0.11 and abs(lo[2]) < 0.01 and abs(hi[2] - 2.1) <= 0.11
+    assert 6.0 <= lo[1] and hi[1] <= 6.2
+    assert any(o.name.endswith("_lever") for o in coll.objects)
+    # The notice boards: each with the four sides of its frame, and two sheets or more, not all square on.
+    boards = [o for o in coll.objects if o.name.startswith("NB_wall_notice") and "_rim" not in o.name and "_paper" not in o.name]
+    assert boards
+    for b in boards:
+        assert len([o for o in coll.objects if o.name.startswith(b.name + "_rim")]) == 4
+        assert len([o for o in coll.objects if o.name.startswith(b.name + "_paper")]) >= 2
+    # The next room modelled behind the doorway: no door (what is there is seen through it).
+    _coll, done = build(corridor=True)
+    assert not [d for d in done if d["kind"] == "door"], done
+
+
 @needs_blender
 def test_a_rooms_walls_are_dressed_and_a_wall_under_the_sky_is_not():
     import json

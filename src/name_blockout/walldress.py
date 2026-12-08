@@ -41,6 +41,7 @@ LABELS = {
     "clock_small": "時計",
     "skirting": "巾木",
     "socket": "コンセント",
+    "door": "ドア",
 }
 #: The big things a room's walls get, in turn, by the kind of room (one clock in a room: on its widest wall).
 HUNG = {
@@ -59,6 +60,35 @@ SKIRT_LEAST_M = 0.4
 SOCKET_EVERY_M = 3.2
 SOCKET_AT_M = 0.25
 SOCKET_SIZE_M = (0.07, 0.12)
+
+
+#: A doorway: a wall's opening from the floor up, this wide and this high (m), the wall on both its sides and over it.
+DOOR_WIDE_M = (0.6, 1.8)
+DOOR_HIGH_M = (1.8, 2.5)
+
+
+def doorways(gone: np.ndarray) -> list[tuple[int, int, int]]:
+    """The doorways among a wall's cells with nothing behind them (`gone[v, u]`, rows from the floor up): each as
+    (its first column, its columns, its rows)."""
+    nv, nu = gone.shape
+    # How high each column is open from the floor.
+    high = np.where(gone.all(axis=0), nv, np.argmin(gone, axis=0))
+    lo, hi = (round(m / CELL_M) for m in DOOR_HIGH_M)
+    out = []
+    u = 0
+    while u < nu:
+        if not lo <= high[u] <= min(hi, nv - 1):
+            u += 1
+            continue
+        end = u
+        while end + 1 < nu and abs(int(high[end + 1]) - int(high[u])) <= 1 and lo <= high[end + 1] <= min(hi, nv - 1):
+            end += 1
+        wide = (end - u + 1) * CELL_M
+        # (The wall on both sides: an opening at the wall's end is a passage, not a door.)
+        if DOOR_WIDE_M[0] <= wide <= DOOR_WIDE_M[1] and u > 0 and end < nu - 1 and high[u - 1] == 0 and high[end + 1] == 0:
+            out.append((u, end - u + 1, int(high[u : end + 1].min())))
+        u = end + 1
+    return out
 
 
 @dataclass

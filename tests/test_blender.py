@@ -110,6 +110,8 @@ def test_develop_example(tmp_path):
     light = next(c for c in check["checks"] if c["name"] == "影の向き")
     assert r["pass"] and light["pass"] and light["tested"] >= 2, light
     assert light["faces"]["shadow"][1] >= 20 and light["faces"]["sunny"][1] >= 20, light
+    # (Outdoors the joints end where they crowd, as before.)
+    assert "jointsToWall" not in light["lines"], light["lines"]
     # The check sees a wrong light: the shadows the other way round fail it (the scene is still the one built).
     from name_blockout.blender.develop import shadow_check
 
@@ -198,6 +200,9 @@ def test_develop_under_a_ceiling_light(tmp_path):
     assert r["pass"] and light["pass"], light
     assert light["shadowSide"][1] == 0 and light["sunnySide"][1] == 0 and light["faces"]["sunny"][1] >= 20, light
     assert "天井の明かり" in r["note"]
+    # A room's floor keeps its joints to its wall, not ended where they crowd (2026-12-08: a strip of bare floor
+    # before the wall, "another floor, the sofas afloat"; three readers of three chose them run to the wall).
+    assert light["lines"].get("jointsToWall") is True, light["lines"]
 
 
 @needs_blender
@@ -364,11 +369,10 @@ def _desk_blend(folder: Path) -> None:
 
 
 @needs_blender
-def test_the_floor_under_a_desk_is_black(tmp_path):
-    """The floor under a desk (covered by its top 0.7 m up, closed by its panels) is ベタ, though within CONTACT_M
-    its sky is open (r7: no ベタ under the desks of an office and a classroom); the foot of the room's corners not."""
-    import numpy as np
-
+def test_in_a_room_the_floor_under_a_desk_is_no_black_bar(tmp_path):
+    """In a room the floor under a desk keeps its shade's tone: no ベタ on a floor or a top (2026-12-08: the black
+    under a desk and the sofas read as "a vent or a stand", and three readers of three, in two rooms, chose the
+    picture without it; r7 had asked for it). The picture's black is on standing faces."""
     from name_blockout.blender.picture import load
     from name_blockout.camera import fit_camera
     from name_blockout.pipeline import run_blockout
@@ -384,7 +388,6 @@ def test_the_floor_under_a_desk_is_black(tmp_path):
     take = tmp_path / "blockout" / "panel1" / r["take"]
     check = json.loads((take / "check.json").read_text(encoding="utf-8"))
     tones = next(c["tones"] for c in check["checks"] if "tones" in c)
-    assert tones["betaShare"] > 0.002, tones
     plan = json.loads((take / "plan.json").read_text(encoding="utf-8"))
     desk = next(o for o in plan["objects"] if o["id"] == "o2")["placed"]
     tone = load(take / "render" / "トーン.png")
@@ -395,7 +398,9 @@ def test_the_floor_under_a_desk_is_black(tmp_path):
     under = [camera.project((cx + dx, cy + dy, 0.01)) for dx in (-0.3, 0.0, 0.3) for dy in (-0.1, 0.0, 0.1)]
     seen = [(round(q[1] * sy), round(q[0] * sx)) for q in under if q is not None]
     seen = [(y, x) for y, x in seen if 0 <= y < tone.shape[0] and 0 <= x < tone.shape[1]]
-    assert seen and np.mean([tone[y, x, 0] < 0.05 for y, x in seen]) > 0.5, [tone[y, x, 0] for y, x in seen]
+    assert seen and not any(tone[y, x, 0] < 0.05 for y, x in seen), [tone[y, x, 0] for y, x in seen]
+    # (What black the picture has is still reported.)
+    assert "betaShare" in tones
 
 
 @needs_blender

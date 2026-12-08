@@ -1674,6 +1674,14 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
     beta, finish_info["betaUnder"] = picture_beta(
         open_wide, surfaces, upright, beta_where, plan["render"]["dpi"] / 25.4, faces=light.get("key") == "interior"
     )
+    if indoor:
+        # In a room, no ベタ on a floor or a top: the standing faces' alone (inside a shelf, a recess, a thing's dark
+        # side). Under a desk and a sofa it came out as a level black bar, "a vent or a stand: a shadow or a thing,
+        # not to be told" (r40, three readers); without it, the shade's tone and its hatching there, three readers of
+        # three in an office and three of three in a living room chose it (2026-12-08; "the sofa's feet and the gap
+        # under it show", and two of them: "it stands a little less firmly on the floor").
+        # (r7 asked for black under the desks to hold the page: the standing faces' and the darkest faces' still do.)
+        beta &= upright
     clear = clear_of(beta.shape, plan["develop"].get("clear"))
     # (Whole surfaces, not the boxes: finish.whole_clear.)
     beta &= ~whole_clear(clear, surfaces, beta)
@@ -1718,6 +1726,14 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
         for part in (facing_up, ~facing_up):
             crowd = crowded_from(textured, distance, (alpha > 0.5) & part)
             crowds.append(round(crowd, 2) if math.isfinite(crowd) else None)
+            if part is facing_up and indoor:
+                # A room's floor keeps its joints to its wall (as far as the texture lines reach: texture_reach). Ended
+                # where they crowd, they left a strip of bare floor before the wall: "another floor, the sofas on it
+                # afloat" (an office 12.6 m deep, its joints ended at 9.5 m). Run to the wall: three readers of three,
+                # "one floor, the sofas stand on it and their distance can be counted", though "close at the wall,
+                # 0.85 mm apart: to be thinned" (2026-12-08; r12 had asked for the end: "a net far off").
+                line_info["jointsToWall"] = True
+                continue
             if math.isfinite(crowd):
                 kept = np.clip((crowd * (1.0 + TEXTURE_END) - distance) / (crowd * TEXTURE_END), 0.0, 1.0)
                 lines[..., 3] *= np.where(part, kept, 1.0)
