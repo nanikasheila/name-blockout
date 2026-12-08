@@ -81,6 +81,10 @@ LEDGE = "目のすぐ下に段の上の面がある（段の下から、上の�
 #: over the garden 0.3 m in front of them: "a camera 0.1 m off the ground").
 LEDGE_REACH_M = 1.0
 LEDGE_UNDER_M = 0.6
+#: …and a top one could stand on: it goes on at its height (within LEDGE_LEVEL_M) this far (m) on three sides of
+#: four (a step met near its edge ends on one side; a window's sill, the top of the wall under it end on two).
+LEDGE_WIDE_M = 0.75
+LEDGE_LEVEL_M = 0.05
 ABOVE_CEILING = "目が天井（床板）より上にある"
 #: The camera's feet stand over a thing (a table, a desk, a sofa's seat) when, down from the eye at its spot and
 #: BODY_R_M round it, something is more than ON_THING_M over the floor it stands on (r20–r22: 3811 and 3802's

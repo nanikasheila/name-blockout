@@ -102,3 +102,18 @@ def test_a_model_made_many_times_its_size_counts_for_less_and_is_told():
     assert said["set"] == 3 and said["largestScale"] == 6.0 and said["blownUpCount"] == 2
     assert [b["model"] for b in said["blownUp"]] == ["kit:shrub", "kit:small_tree"] and said["blownUp"][0]["tallM"] == 12.0
     assert BLOWN_UP == 2.0 and told([done[2]]) == {"set": 1, "largestScale": 1.0} and told([done[3]]) == {}
+
+
+def test_a_hedge_of_balls_is_a_row_of_bushes_not_one():
+    """Seven balls 0.9 m across, 0.6 m apart: a box 4.5 m long and 0.9 m deep is five bushes side by side, every ball
+    in one of them; three balls in a clump are one bush still."""
+    hedge = [_p(i, (9.15 + i * 0.6, -3.05, 0.0), (10.05 + i * 0.6, -2.15, 0.9)) for i in range(7)]
+    row = sorted(gather(hedge), key=lambda p: p.lo[0])
+    assert [p.kind for p in row] == ["bush"] * 5
+    assert sorted(i for p in row for i in p.pieces) == list(range(7))
+    assert row[0].lo == (9.15, -3.05, 0.0) and row[-1].hi == (13.65, -2.15, 0.9)
+    assert all(abs(a.hi[0] - b.lo[0]) < 1e-9 and abs(a.size[0] - 0.9) < 1e-9 for a, b in zip(row, row[1:]))
+    # Along Y as well.
+    assert len(gather([_p(i, (0.0, i * 0.6, 0.0), (0.9, 0.9 + i * 0.6, 0.9)) for i in range(7)])) == 5
+    clump = [_p(0, (0.0, 0.0, 0.0), (1.0, 1.0, 1.0)), _p(1, (0.5, 0.2, 0.0), (1.5, 1.2, 1.0)), _p(2, (0.3, 0.6, 0.0), (1.3, 1.6, 1.2))]
+    assert len(gather(clump)) == 1

@@ -173,6 +173,8 @@ def test_a_rooms_walls_are_dressed_and_a_wall_under_the_sky_is_not():
     box("room", (0.0, 0.0, 0.0), (8.0, 6.0, 2.8), inward=True)
     box("shelf", (1.0, 5.6, 0.0), (3.0, 6.0, 2.0))
     box("garden_wall", (12.0, 0.0, 0.0), (12.2, 6.0, 2.0))
+    # A shelf's board 4 cm thick on the west wall, between two rows of the rays that measure it (z 1.60–1.64).
+    box("board", (0.0, 1.0, 1.6), (0.3, 5.0, 1.64))
     box("garden", (10.0, -2.0, -0.1), (16.0, 8.0, 0.0))
     bpy.context.view_layer.update()
     meshes = [o for o in coll.objects]
@@ -184,6 +186,9 @@ def test_a_rooms_walls_are_dressed_and_a_wall_under_the_sky_is_not():
     us = [w["along"].dot(Vector((x, 6.0, 0.0))) - w["along"].dot(north["origin"]) for x in (2.0, 5.0) for w in [north]]
     col_shelf, col_bare = (int(u / 0.1) for u in us)
     assert not north["free"][10, col_shelf] and north["free"][22, col_shelf] and north["free"][10, col_bare]
+    west = next(w for w in walls if round(w["normal"].x) == 1)
+    col = int((west["along"].dot(Vector((0.0, 3.0, 0.0))) - west["along"].dot(west["origin"])) / 0.1)
+    assert not west["free"][16, col] and west["free"][14, col] and west["free"][18, col]
     done = dress_walls(coll, (4.0, 3.0, 1.5), ("教室",))
     kinds = [d["kind"] for d in done]
     assert kinds.count("clock") == 1 and "notice" in kinds and "socket" in kinds, kinds
@@ -194,3 +199,6 @@ def test_a_rooms_walls_are_dressed_and_a_wall_under_the_sky_is_not():
     for o in things:
         pts = [o.matrix_world @ Vector(c) for c in o.bound_box]
         assert all(-0.01 <= p.x <= 8.01 and -0.01 <= p.y <= 6.01 and 0.0 <= p.z <= 2.8 for p in pts), o.name
+        # None is hung through the board.
+        through = min(p.x for p in pts) < 0.3 and min(p.z for p in pts) < 1.64 and max(p.z for p in pts) > 1.6
+        assert not (through and min(p.y for p in pts) < 5.0 and max(p.y for p in pts) > 1.0), o.name

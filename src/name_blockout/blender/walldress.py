@@ -28,6 +28,9 @@ WALL_HIGH_M = 1.8
 #: Rays from this far before the wall (m) to tell its bare surface (from inside a cupboard set flush against the
 #: wall, a nearer ray would meet the wall behind it).
 FRONT_M = 0.8
+#: A cell is not bare where something stands out of the wall across it, met this far before the wall (m): farther
+#: out than what is hung on a wall is thick.
+PROUD_M = 0.06
 #: Walls farther than this from the eye (m) are not dressed (a large house's far rooms).
 REACH_M = 25.0
 #: The room before a wall: a ceiling over these points before it (m out), at most CEILING_M over the floor.
@@ -151,7 +154,13 @@ def find_walls(meshes, eye) -> list[dict]:
                 loc, normal, index, obj = h
                 # (The wall's own face, looking into the room: not the back of a cupboard the ray set out inside.)
                 if obj.name in g["objects"] and abs((loc - q).dot(n)) < 0.02 and normal.dot(n) > 0.9 and not _glassy(obj, index):
-                    free[iv, iu] = True
+                    # (And nothing thin stands out of the wall between this ray and the next: a shelf's board, a
+                    # rail. 2026-12-08: a café's shelves 4 cm thick lay between the rows of rays, and a clock was
+                    # hung through one.)
+                    # (Within the cell: its edge may lie on the floor or on the next wall.)
+                    half = W.CELL_M / 2 - 0.002
+                    low, side = q + n * PROUD_M - up * half, q + n * PROUD_M - along * half
+                    free[iv, iu] = _hit(scene, dg, low, up, 2 * half) is None and _hit(scene, dg, side, along, 2 * half) is None
         origin = base + along * u0
         origin.z = floor
         walls.append({"origin": origin, "along": along, "normal": n, "free": free, "gone": gone, "key": int(abs(ang * 31 + d))})

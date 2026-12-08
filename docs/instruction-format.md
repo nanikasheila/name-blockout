@@ -168,3 +168,5 @@ name-studio と同じ `素材.json`（`{"assets": [{"name", "kind", "file", ...}
 ## 例
 
 [`examples/two-point/指示.json`](../examples/two-point/指示.json)（2 点透視の街角、物 2 つと人物 1 人）、[`examples/three-point/指示.json`](../examples/three-point/指示.json)（見上げの 3 点透視）、[`examples/far/指示.json`](../examples/far/指示.json)（近景の小屋・中景の倉庫・遠景の山並み・街並み・木立）。
+
+[`examples/cafe/`](../examples/cafe/)は、場所の素材を使う例です。`python examples/cafe/make.py <フォルダー>` が、箱と玉で作った喫茶店の `.blend`・`素材.json`（まわりは市街地）と、その中のコマ・通りの向かいの上から見たコマの `指示.json` を書きます。道具の数字を合わせるのに使っていない場所として取ってあるので（要求定義書 NBW4.5）、この例に合わせて決まりを調整しません。

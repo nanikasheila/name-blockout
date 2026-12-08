@@ -179,7 +179,17 @@ class Place:
             origin = Vector((at.x + L.LEDGE_REACH_M * math.cos(a), at.y + L.LEDGE_REACH_M * math.sin(a), at.z))
             loc, normal, index, _d = self.tree.ray_cast(origin, DOWN, L.LEDGE_UNDER_M)
             # (The ground or a floor, not a thing's top: a counter beside the eye is no step.)
-            if loc is not None and abs(normal.z) >= L.STAND_NZ and index is not None and self.floorlike[self.owner[index]]:
+            if loc is None or abs(normal.z) < L.STAND_NZ or index is None or not self.floorlike[self.owner[index]]:
+                continue
+            # (And a top with room to stand on: a room's shell is often one mesh with its floor, and a window's sill
+            # or the wall under it is no step. 2026-12-08: an eye 0.7 m from a café's window was moved off for the
+            # sill 0.55 m under it.)
+            wide = 0
+            for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                beside = Vector((loc.x + dx * L.LEDGE_WIDE_M, loc.y + dy * L.LEDGE_WIDE_M, loc.z + L.LEDGE_LEVEL_M))
+                near = self.tree.ray_cast(beside, DOWN, 2 * L.LEDGE_LEVEL_M)
+                wide += near[0] is not None and abs(near[1].z) >= L.STAND_NZ
+            if wide >= 3:
                 return True
         return False
 

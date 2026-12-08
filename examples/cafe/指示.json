@@ -1,0 +1,184 @@
+{
+ "$schema": "../../schema/v1/instruction.schema.json",
+ "format": "name-blockout/instruction",
+ "formatVersion": 1,
+ "createdBy": {
+  "app": "hand",
+  "version": "0"
+ },
+ "request": {
+  "id": "example-cafe",
+  "note": "例: 作った場所（喫茶店）の中と、通りの向かいの上から"
+ },
+ "work": {
+  "title": "例",
+  "paperMm": [
+   297,
+   420
+  ],
+  "binding": "right"
+ },
+ "folders": {
+  "assets": "素材"
+ },
+ "shots": [
+  {
+   "id": "panel1",
+   "label": "p1 コマ1",
+   "page": 1,
+   "order": 1,
+   "stage": "blockout",
+   "frame": {
+    "boxMm": [
+     58.5,
+     60.0,
+     238.5,
+     160.0
+    ],
+    "dpi": 300,
+    "shapeMm": [
+     [
+      238.5,
+      60.0
+     ],
+     [
+      238.5,
+      160.0
+     ],
+     [
+      58.5,
+      160.0
+     ],
+     [
+      58.5,
+      60.0
+     ]
+    ]
+   },
+   "intent": {
+    "brief": "喫茶店の中"
+   },
+   "ruler": {
+    "points": 2,
+    "horizonMm": [
+     [
+      58.5,
+      106.73
+     ],
+     [
+      238.5,
+      106.73
+     ]
+    ],
+    "vanishingMm": [
+     [
+      255.56,
+      106.73
+     ],
+     [
+      -34.58,
+      106.73
+     ]
+    ]
+   },
+   "camera": {
+    "positionM": [
+     0.9,
+     0.7,
+     1.35
+    ]
+   },
+   "rough": {
+    "people": []
+   },
+   "place": {
+    "asset": "喫茶店",
+    "axes": [
+     "+X",
+     "+Y"
+    ]
+   }
+  },
+  {
+   "id": "panel2",
+   "label": "p1 コマ2",
+   "page": 1,
+   "order": 2,
+   "stage": "blockout",
+   "frame": {
+    "boxMm": [
+     58.5,
+     200.0,
+     238.5,
+     320.0
+    ],
+    "dpi": 300,
+    "shapeMm": [
+     [
+      238.5,
+      200.0
+     ],
+     [
+      238.5,
+      320.0
+     ],
+     [
+      58.5,
+      320.0
+     ],
+     [
+      58.5,
+      200.0
+     ]
+    ]
+   },
+   "intent": {
+    "brief": "通りの向かいの上から見た喫茶店"
+   },
+   "ruler": {
+    "points": 3,
+    "horizonMm": [
+     [
+      58.5,
+      186.02
+     ],
+     [
+      238.5,
+      186.02
+     ]
+    ],
+    "vanishingMm": [
+     [
+      268.5,
+      186.02
+     ],
+     [
+      -152.33,
+      186.02
+     ],
+     [
+      148.5,
+      673.96
+     ]
+    ]
+   },
+   "camera": {
+    "positionM": [
+     16.0,
+     -16.0,
+     11.0
+    ]
+   },
+   "rough": {
+    "people": []
+   },
+   "place": {
+    "asset": "喫茶店",
+    "axes": [
+     "+Y",
+     "-X"
+    ]
+   }
+  }
+ ]
+}

@@ -26,6 +26,10 @@ TRUNK_REACH_M = 0.5
 CROWN_ABOVE_M = 0.5
 #: Two balls are one plant when this share of the smaller one's footprint is under the other (a pot plant's two).
 SAME_PLANT_SHARE = 0.3
+#: Balls joined into a box this many times as long as it is deep are a row of plants (a hedge made of balls), not one:
+#: one model set in its middle left the rest of the row bare (2026-12-08: a café's hedge of seven balls, 4.5 m long,
+#: became one bush 0.9 m across).
+ROW_LONG = 2.0
 #: Pieces flatter than this (height over width) or wider than WIDEST_M are no plant's leaves (a lawn, a hedge row
 #: drawn as a slab is left as it is).
 FLATTEST = 0.25
@@ -149,8 +153,27 @@ def gather(pieces: list[Piece], indoor: bool = False) -> list[Plant]:
     for i, b in enumerate(loose):
         groups.setdefault(root(i), []).append(b)
     for group in groups.values():
-        plants.append(_plant("houseplant" if indoor else "bush", group))
+        plants += _row("houseplant" if indoor else "bush", group)
     return plants
+
+
+def _row(kind: str, pieces: list[Piece]) -> list[Plant]:
+    """The plants a group of joined balls makes: one, or where its box is ROW_LONG times as long as it is deep (a
+    hedge of balls), one for each stretch as long as the row is deep, each with the balls whose middle is in it."""
+    whole = _plant(kind, pieces)
+    along = 0 if whole.size[0] >= whole.size[1] else 1
+    long, deep = whole.size[along], whole.size[1 - along]
+    if len(pieces) < 2 or long < ROW_LONG * max(deep, 1e-6):
+        return [whole]
+    count = max(2, round(long / deep))
+    step = long / count
+    row = []
+    for k in range(count):
+        lo, hi = list(whole.lo), list(whole.hi)
+        lo[along], hi[along] = whole.lo[along] + k * step, whole.lo[along] + (k + 1) * step
+        own = [p.index for p in pieces if min(int((p.centre[along] - whole.lo[along]) / step), count - 1) == k]
+        row.append(Plant(kind=kind, pieces=own, lo=tuple(lo), hi=tuple(hi)))  # type: ignore[arg-type]
+    return row
 
 
 def _plant(kind: str, pieces: list[Piece]) -> Plant:
