@@ -1700,6 +1700,8 @@ FLAT_AREA = 12.0
 FLAT_SHARE = 0.5
 #: …and its top at most this far above the place's lowest surface (a ground lies low; a flat roof is not one).
 GROUND_RISE = 3.0
+#: A ground that is no rectangle from above (under FLAT_SHARE of the box round it) is this wide (m) at least.
+GROUND_WIDE_M = 1.5
 FLAT = "白地"
 #: What a flat surface keeps: ベタ, glass and water are not ground.
 KEEP_ON_FLAT = ("黒い塗装", "ガラス", "水")
@@ -1726,14 +1728,30 @@ def _flat_and_large(obj, lowest: float) -> bool:
     scale = abs(mw.to_scale().x * mw.to_scale().y)
     ups = [p for p in obj.data.polygons if (turn @ p.normal).normalized().z > 0.9]
     up = sum(p.area * scale for p in ups)
-    if not (up >= FLAT_AREA and up >= FLAT_SHARE * footprint):
+    if up < FLAT_AREA:
         return False
-    # One surface, not many small tops apart (a classroom's desks are a mesh of 36 tops, not a ground).
-    boxes = []
-    for p in ups:
+
+    def box(p) -> tuple[float, float, float, float]:
         corners = [mw @ obj.data.vertices[i].co for i in p.vertices]
-        boxes.append((min(c.x for c in corners), min(c.y for c in corners), max(c.x for c in corners), max(c.y for c in corners)))
-    return largest_patch(boxes, (min(xs), min(ys), max(xs), max(ys))) >= FLAT_AREA
+        return (min(c.x for c in corners), min(c.y for c in corners), max(c.x for c in corners), max(c.y for c in corners))
+
+    bounds = (min(xs), min(ys), max(xs), max(ys))
+    boxes = [box(p) for p in ups]
+    if up < FLAT_SHARE * footprint:
+        # Not a rectangle from above (a lot with the street along it, an L of garden: under half of the box round
+        # it): then against the ground its faces cover. (2026-12-08: a lot of 20 × 15 m with its street of 88 × 6 m
+        # in one mesh, 46 % of its box, was no ground: its lawn a crown, bumped into clumps of leaves, and the
+        # building's shadow on it rounded off as a crown's shade, "a smooth blob".)
+        # (And wide: FLAT_AREA of it GROUND_WIDE_M across at least. The tops of a lot's low walls, 120 m of them in
+        # one mesh, are all that mesh covers from above, and joined make 12 m²: a strip, not a ground.)
+        over, cell = covered([box(p) for p in obj.data.polygons], bounds)
+        tops = covered(boxes, bounds)[0]
+        r = max(1, math.ceil(GROUND_WIDE_M / 2 / cell))
+        wide = sum(1 for i, j in tops if all((i + a, j + b) in tops for a in (-r, 0, r) for b in (-r, 0, r)))
+        if len(tops) < FLAT_SHARE * len(over) or wide * cell * cell < FLAT_AREA:
+            return False
+    # One surface, not many small tops apart (a classroom's desks are a mesh of 36 tops, not a ground).
+    return largest_patch(boxes, bounds) >= FLAT_AREA
 
 
 #: The grid (m, at least) the faces looking up are laid on to find the largest piece of surface they make.
@@ -1741,9 +1759,9 @@ PATCH_CELL_M = 0.25
 PATCH_MOST_CELLS = 40000
 
 
-def largest_patch(boxes, bounds) -> float:
-    """The area (m²) of the largest piece of surface that faces' boxes from above (x0, y0, x1, y1) make together
-    (touching cells of a grid over `bounds` joined)."""
+def covered(boxes, bounds) -> tuple[set, float]:
+    """The cells of a grid over `bounds` that faces' boxes from above (x0, y0, x1, y1) cover, and a cell's side
+    (m)."""
     x0, y0, x1, y1 = bounds
     cell = max(PATCH_CELL_M, math.sqrt(max(x1 - x0, 1e-6) * max(y1 - y0, 1e-6) / PATCH_MOST_CELLS))
     nx, ny = max(1, math.ceil((x1 - x0) / cell)), max(1, math.ceil((y1 - y0) / cell))
@@ -1754,6 +1772,13 @@ def largest_patch(boxes, bounds) -> float:
         for i in range(max(0, i0), min(nx, max(i1, i0 + 1))):
             for j in range(max(0, j0), min(ny, max(j1, j0 + 1))):
                 filled.add((i, j))
+    return filled, cell
+
+
+def largest_patch(boxes, bounds) -> float:
+    """The area (m²) of the largest piece of surface that faces' boxes from above (x0, y0, x1, y1) make together
+    (touching cells of a grid over `bounds` joined)."""
+    filled, cell = covered(boxes, bounds)
     best, seen = 0, set()
     for start in filled:
         if start in seen:

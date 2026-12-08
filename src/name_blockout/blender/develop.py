@@ -159,6 +159,12 @@ HATCH_REACH = 1.5
 #: van 6.5 m off hatched over its tone, "the mid-ground the densest in the picture, six times the near van"), from
 #: this near (m) at least.
 HATCH_NEAR_LEAST_M = 4.0
+#: …and only where two strokes side by side are less than this apart in the place (m, on a face square to the view):
+#: wider apart they are stripes laid on the ground, not a pen's shade. (2026-12-08, a café seen from 21–30 m above
+#: the street, nothing nearer: its building's shadow on the lawn hatched 15 cm apart, "a striped sheet, a ramp", three
+#: readers of three. An office's shadows hatched 3 cm apart were in the picture all three took as it is; r29's house
+#: behind the van, above, was hatched 7 cm apart.)
+HATCH_PITCH_MOST_M = 0.05
 TEXTURE_END = 0.1
 #: Under the ceiling's light, a place's faces this high above the floor under the camera (m) are the ceiling (and
 #: what is over it): they let the light through.
@@ -1798,7 +1804,10 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
             line_info["hatchDeg"] = round(slant, 1)
             line_info["hatchMm"] = round(pitch, 2)
             hatch = hatching((h, w), dpi / 25.4, slant, pitch)
-            hatch *= where * hatch_reach(distance, line_info["foregroundM"], touch["shade"], line_info.get("nearestM"))
+            camera = scene.camera.data
+            most = hatch_most(camera.lens / camera.sensor_width * max(w, h), pitch * dpi / 25.4)
+            line_info["hatchMostM"] = round(most, 2)
+            hatch *= where * hatch_reach(distance, line_info["foregroundM"], touch["shade"], line_info.get("nearestM"), most)
             black[..., 3] = np.maximum(black[..., 3], hatch)
             hatch_share = float((hatch > 0.5).mean())
         lines = _over(black, lines)
@@ -2303,15 +2312,23 @@ def texture_reach(distance: np.ndarray, foreground: float) -> np.ndarray:
     return np.clip((reach * (1.0 + TEXTURE_END) - distance) / (reach * TEXTURE_END), 0.0, 1.0).astype(np.float32)
 
 
-def hatch_reach(distance: np.ndarray, foreground: float, shade: str, nearest: float | None = None) -> np.ndarray:
+def hatch_reach(distance: np.ndarray, foreground: float, shade: str, nearest: float | None = None, most: float | None = None) -> np.ndarray:
     """How much of the hatching is kept at each pixel's distance (m): with "hatch", as far as the texture lines; with
     "both" (the author's default, 2026-12-02), the near shadows only, HATCH_REACH times as far as the nearest things
-    (`nearest`, unclamped; at least HATCH_NEAR_LEAST_M, and no farther than the foreground's reach): farther, the
-    shadow's tone alone."""
+    (`nearest`, unclamped; at least HATCH_NEAR_LEAST_M, and no farther than the foreground's reach) and no farther
+    than `most` (m: where the strokes come HATCH_PITCH_MOST_M apart in the place, hatch_most): farther, the shadow's
+    tone alone."""
     if shade != "both":
         return texture_reach(distance, foreground)
     near = foreground if nearest is None else min(foreground, max(nearest, HATCH_NEAR_LEAST_M))
-    return texture_reach(distance, near * HATCH_REACH / TEXTURE_REACH)
+    reach = near * HATCH_REACH if most is None else min(near * HATCH_REACH, most)
+    return texture_reach(distance, reach / TEXTURE_REACH)
+
+
+def hatch_most(focal_px: float, pitch_px: float) -> float:
+    """The distance (m) at which strokes `pitch_px` apart on the page are HATCH_PITCH_MOST_M apart in the place,
+    through a lens of `focal_px`."""
+    return HATCH_PITCH_MOST_M * focal_px / max(pitch_px, 1e-6)
 
 
 #: A line's pixel at least this covered is drawn (all black), any less is not.

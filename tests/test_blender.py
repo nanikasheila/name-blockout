@@ -401,6 +401,11 @@ def test_in_a_room_the_floor_under_a_desk_is_no_black_bar(tmp_path):
     assert seen and not any(tone[y, x, 0] < 0.05 for y, x in seen), [tone[y, x, 0] for y, x in seen]
     # (What black the picture has is still reported.)
     assert "betaShare" in tones
+    # The author's default in a room: the near shadows hatched over their tone, as far as the strokes stay under
+    # 5 cm apart in the place (hatchMostM: farther than this room's near shadows).
+    said = next(c["touch"] for c in check["checks"] if "touch" in c)
+    most = next(c["lines"] for c in check["checks"] if "lines" in c)["hatchMostM"]
+    assert said["shade"] == "both" and said["hatchShare"] > 0 and most > 3.0, (said, most)
 
 
 @needs_blender
@@ -778,6 +783,19 @@ def test_the_default_hatches_the_near_shadows_only():
     van = np.array([[6.5, 6.5 * HATCH_REACH, 15.0, 20.0]], dtype=np.float32)
     assert hatch_reach(van, 20.0, "both", 6.5).tolist() == [[1.0, 1.0, 0.0, 0.0]]
     assert hatch_reach(van, 20.0, "both").tolist() == [[1.0, 1.0, 1.0, 1.0]]
+    # …and no farther than where the strokes come 5 cm apart in the place (2026-12-08: a café from 21–30 m above,
+    # nothing nearer, its building's shadow hatched 15 cm apart: "a striped sheet").
+    from name_blockout.blender.develop import HATCH_PITCH_MOST_M, hatch_most
+
+    most = hatch_most(2067.0, 12.05)  # a 35 mm lens on a page 2126 px wide, strokes 1.02 mm apart at 300 dpi
+    assert abs(most - HATCH_PITCH_MOST_M * 2067.0 / 12.05) < 1e-9 and 8.0 < most < 9.0
+    above = np.array([[21.0, 25.0, 31.0]], dtype=np.float32)
+    assert hatch_reach(above, 21.07, "both", 21.07).tolist() == [[1.0, 1.0, 1.0]]
+    assert hatch_reach(above, 21.07, "both", 21.07, most).tolist() == [[0.0, 0.0, 0.0]]
+    # A room's near shadows stay hatched (the nearest things 4 m off, a 30 mm lens: as far as 6 m before and after).
+    room = np.array([[3.0, 5.9, 9.0]], dtype=np.float32)
+    assert hatch_reach(room, 4.0, "both", 4.0, hatch_most(1780.0, 12.05)).tolist() == [[1.0, 1.0, 0.0]]
+    assert hatch_reach(room, 4.0, "hatch", 4.0, 1.0).tolist() == [[1.0, 1.0, 1.0]]  # hatching alone: as before
 
 
 @needs_blender
@@ -840,6 +858,49 @@ def test_where_two_materials_meet_on_a_ground_the_edge_is_marked():
     plain = bpy.data.meshes.new("plain")
     plain.from_pydata(verts, [], [(0, 1, 5, 4), (1, 2, 6, 5)])
     assert mark_material_borders(bpy.data.objects.new("plain", plain)) == 0
+
+
+@needs_blender
+def test_a_ground_that_is_no_rectangle_from_above_is_a_ground():
+    """A lot with the street along it in one mesh (under half of the box round it) is a ground all the same: its
+    lawn a ground's, not a crown's. A table's tops spread over a floor's width, or a low frame round a lot, are not."""
+    import bpy
+
+    from name_blockout.blender.scene import _flat_and_large
+
+    def thing(name: str, slabs, walls=()) -> object:
+        verts, faces = [], []
+        for (x0, y0), (x1, y1), z in slabs:
+            n = len(verts)
+            verts += [(x0, y0, z), (x1, y0, z), (x1, y1, z), (x0, y1, z)]
+            faces.append((n, n + 1, n + 2, n + 3))
+        for (x0, y0), (x1, y1), z0, z1 in walls:
+            n = len(verts)
+            verts += [(x0, y0, z0), (x1, y1, z0), (x1, y1, z1), (x0, y0, z1)]
+            faces.append((n, n + 1, n + 2, n + 3))
+        mesh = bpy.data.meshes.new(name)
+        mesh.from_pydata(verts, [], faces)
+        mesh.update()
+        return bpy.data.objects.new(name, mesh)
+
+    # A lot of 20 × 15 m, a street of 88 × 6 m along it: 46 % of the box round the two.
+    lot = thing("lot_and_street", [((-6, -3), (14, 12), 0.0), ((-40, -9), (48, -3), -0.02)])
+    assert _flat_and_large(lot, -0.02)
+    # A rectangle, as before.
+    assert _flat_and_large(thing("lawn", [((0, 0), (6, 4), 0.0)]), 0.0)
+    # Tops apart (four tables of 4 m² at the corners of a hall) are no ground: no piece of 12 m².
+    tables = thing("tables", [((x, y), (x + 2, y + 2), 0.7) for x in (0, 18) for y in (0, 10)])
+    assert not _flat_and_large(tables, 0.0)
+    # A lot's low walls in one mesh (0.4 m thick, 120 m of them along a street and up two sides): their tops are all
+    # the mesh covers from above and joined make 12 m², but a strip is no ground.
+    runs = [((0, 0), (120, 0.4)), ((0, 0.4), (0.4, 11)), ((60, 0.4), (60.4, 11))]
+    tops = [(lo, hi, 1.8) for lo, hi in runs]
+    sides = [w for (x0, y0), (x1, y1) in runs for w in (((x0, y0), (x1, y0), 0.0, 1.8), ((x0, y1), (x1, y1), 0.0, 1.8))]
+    assert not _flat_and_large(thing("lot_walls", tops, sides), 0.0)
+    # A low fence round a lot, a step of 13 m² at its gate: under half of what its faces cover is looking up.
+    rails = [((0, 0), (40, 0), 0.0, 1.0), ((40, 0), (40, 30), 0.0, 1.0), ((40, 30), (0, 30), 0.0, 1.0), ((0, 30), (0, 0), 0.0, 1.0)]
+    fence = thing("fence", [((1, 1), (7.5, 3), 0.1)], rails)
+    assert not _flat_and_large(fence, 0.0)
 
 
 @needs_blender
@@ -1082,15 +1143,17 @@ def test_develop_with_the_shadows_hatched(tmp_path):
     inked = np.mean([lines[max(0, y - 8) : y + 9, max(0, x - 8) : x + 9, 3].mean() for y, x in shaded])
     assert 0.12 < inked < 0.6, inked
 
-    # No touch said: the author's default, a shadow's tone with the near shadows hatched over it (here all the
-    # shadows are near: hatched as with "hatch").
+    # No touch said: the author's default, a shadow's tone with the near shadows hatched over it. Here, from 15 m
+    # above and 30 m off, none is near: the strokes would lie more than 5 cm apart on the lawn (stripes laid on the
+    # ground, 2026-12-08), so the shadows keep their tone alone.
     data["shots"][0]["look"].pop("touch")
     data["shots"][0]["output"] = {}
     (tmp_path / "指示.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
     r = run_blockout(tmp_path / "指示.json", log=lambda *_: None, develop=True, keep_ng=True)[0]
     check = json.loads((tmp_path / "blockout" / "panel1" / r["take"] / "check.json").read_text(encoding="utf-8"))
     both = next(c["touch"] for c in check["checks"] if "touch" in c)
-    assert both["shade"] == "both" and 0 < both["hatchShare"] <= said["hatchShare"], (both, said)
+    most = next(c["lines"] for c in check["checks"] if "lines" in c)["hatchMostM"]
+    assert both["shade"] == "both" and both["hatchShare"] == 0 and most < 15.0, (both, most)
 
 
 @needs_blender
