@@ -425,17 +425,73 @@ def test_leaves_come_out_as_masses_at_least_three_millimetres_square():
     assert (index[region] == 2).mean() <= F.LEAF_BLACK_MOST + 1e-6
 
 
-def test_a_model_s_own_leaves_are_each_as_the_light_finds_them():
-    """A kit's plant's leaves (a model's own, cut to their shapes) are not gathered into masses: in the light the
-    lightest value, out of it black where the black is told and the shade's tone elsewhere, pixel by pixel; the
-    other leaves keep their masses (2026-12-08: under the masses a real tree read as "a grey cloud with white
-    holes")."""
-    masses = np.array([[0, 1, 2, 3], [1, 1, 1, 3], [2, 0, 1, 3]])
-    own = np.array([[True, True, True, False], [True, True, False, False], [False, False, False, False]])
-    in_light = np.array([[True, False, False, False], [False, True, True, False], [True, True, False, False]])
-    black = np.array([[False, True, False, False], [False, False, True, False], [True, False, False, False]])
-    out = F.leaf_each(masses, own, in_light, black)
-    assert out.tolist() == [[0, 2, 1, 3], [1, 0, 1, 3], [2, 0, 1, 3]]
+def test_a_model_s_own_leaves_are_in_three_values_by_the_light_tuft_by_tuft():
+    """A kit's plant's leaves (a model's own, cut to their shapes) are not gathered into masses: where the light on
+    them is over LEAF_EACH_LIT the lightest value, under LEAF_EACH_BLACK black, the shade's tone between, the light
+    taken tuft by tuft (a dark leaf among lit ones is of their tuft); the other leaves keep their masses
+    (2026-12-08: in two values, the lightest and black, a tree on a white lawn read as "black blots on white")."""
+    px_per_mm = 300 / 25.4
+    r = max(1, round(F.LEAF_EACH_GATHER_MM * px_per_mm))
+    h, w = 40, 90
+    own = np.zeros((h, w), dtype=bool)
+    own[5:35, 5:85] = True
+    own[::7, :] = False  # gaps between the leaves: left as they are
+    light = np.zeros((h, w), dtype=np.float32)
+    light[:, :30] = 0.8  # a tuft in the sun,
+    light[:, 30:60] = 0.4  # one turned from it,
+    light[:, 60:] = 0.1  # one in the crown's depth
+    light[20, 15] = 0.0  # a dark leaf among the lit ones
+    masses = np.where(own, 1, 3)
+    masses[2, 2] = 2  # another plant's mass: kept
+    out = F.leaf_each(masses, own, light, px_per_mm)
+    assert (out[~own] == masses[~own]).all()
+    inner = np.zeros_like(own)
+    inner[:, r:-r] = own[:, r:-r]
+    assert (out[:, 5 : 30 - r][own[:, 5 : 30 - r]] == 0).all() and out[20, 15] == 0
+    assert (out[:, 30 + r : 60 - r][own[:, 30 + r : 60 - r]] == 1).all()
+    assert (out[:, 60 + r :][own[:, 60 + r :]] == 2).all()
+    assert F.leaf_each(masses, np.zeros_like(own), light, px_per_mm) is masses
+
+
+def test_a_face_seen_between_leaves_keeps_its_own_tone():
+    """A wall seen in strips 2 px wide between a tree's black leaves: its tone is the step its own pixels have, not
+    the leaves' round them (2026-12-08: a near wall's tone changed with how the leaves in front of it were drawn)."""
+    steps = (0.0, 0.1, 0.3, 0.5, 1.0)
+    h, w = 60, 120
+    d = np.zeros((h, w), dtype=np.float32)
+    keys = np.zeros((h, w), dtype=np.int64)
+    wall = np.zeros((h, w), dtype=bool)
+    wall[:, 60:] = True
+    leaves = wall & ((np.arange(w) % 6) < 4)[None, :]
+    d[wall], keys[wall] = 0.3, 1
+    d[leaves], keys[leaves] = 1.0, -1
+    # (No marks kept: a mark is given back its own step afterwards, which would hide what the face was given.)
+    out, _ = F.finish_tones(d, np.ones((h, w), dtype=bool), np.zeros((h, w), dtype=bool), steps, keys)
+    assert np.allclose(out[wall & ~leaves], 0.3)
+    assert np.allclose(out[leaves], 1.0)
+
+
+def test_leaves_kept_apart_do_not_make_the_picture_lighter():
+    """A third of a picture a tree's leaves in their three values: their shade's tone is not counted among the
+    picture's greys (with it the darkest grey is over MOST_DARK, and every wall goes a step lighter: 2026-12-08, "the
+    far houses' windows blots with no edge"), and they keep their own values."""
+    steps = (0.0, 0.1, 0.3, 0.5, 1.0)
+    h, w = 60, 100
+    d = np.zeros((h, w), dtype=np.float32)
+    keys = np.zeros((h, w), dtype=np.int64)
+    d[:, 35:45], keys[:, 35:45] = 0.3, 1  # a wall in the light,
+    d[:, 45:67], keys[:, 45:67] = 0.5, 2  # one in the shade: a fifth of the picture
+    leaves = np.zeros((h, w), dtype=bool)
+    leaves[:, 67:] = True
+    d[:, 67:78], d[:, 78:90], d[:, 90:] = 0.1, 0.5, 1.0
+    keys[leaves] = -1
+    shown = np.ones((h, w), dtype=bool)
+    counted, report = F.finish_tones(d, shown, None, steps, keys)
+    assert report["lightened"] == 1 and np.allclose(counted[30, 55], 0.3)
+    out, report = F.finish_tones(d, shown, None, steps, keys, apart=leaves)
+    assert report["lightened"] == 0
+    assert np.allclose(out[30, 40], 0.3) and np.allclose(out[30, 55], 0.5)
+    assert np.allclose(out[30, 72], 0.1) and np.allclose(out[30, 84], 0.5) and np.allclose(out[30, 95], 1.0)
 
 
 def test_tone_budget_lightens_the_far_faces_first():

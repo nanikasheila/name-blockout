@@ -1408,6 +1408,7 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
     leaves = np.zeros(tone.shape[:2], dtype=bool)
     massed = np.zeros(tone.shape[:2], dtype=bool)
     tufted, leaf_info = np.zeros(tone.shape[:2], dtype=bool), None
+    leaf_apart = None
     leaf_holes = np.zeros(tone.shape[:2], dtype=bool)
     if clumps is not None:
         leaves = (clumps[..., 3] > 0.5) & (clumps[..., 2] > 0.5) & (tone[..., 3] > 0.5)
@@ -1447,7 +1448,6 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
         # camouflage, r20 "black specks of 0.85–3.4 mm spread evenly over the 179 tone", four street panels.)
         if sunny:
             black &= ~in_light
-        raw_black = black
         black = leaf_black_masses(black, plan["render"]["dpi"] / 25.4, leaves=leaves)
         # The leaves told by their shade as masses a pen would draw, indoors (a pot plant under the lamps) and
         # outdoors alike: the side turned to the light the lightest tone, the shade one tone, black only the
@@ -1484,10 +1484,9 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
             black_most=LEAF_BLACK_SUNNY if sunny else LEAF_BLACK_MOST,
         )
         if own_leaves.any() and sunny and light.get("key") != "interior":
-            # A kit's plant in the sun: each leaf as the light finds it (in the light the lightest tone; out of it
-            # black where leaf_black and the crevices tell it, which on a model's small leaves is nearly all of the
-            # shade; the shade's tone elsewhere), no masses drawn over its crown and no gap of it closed, so that a
-            # tree's trunk and boughs show between its leaves.
+            # A kit's plant in the sun: its leaves as the light finds them, tuft by tuft, in three values (the
+            # lightest tone, the shade's tone, black: finish.leaf_each), no masses drawn over its crown and no gap
+            # of it closed, so that a tree's trunk and boughs show between its leaves.
             # (2026-12-08, three readers each time, pairs differing in one point. Under the masses a real tree read
             # as "a grey cloud with white holes", a little worse than the shrub it replaced, all three. Leaf by leaf
             # with the shade black, as a tree, all three, and the amount of redrawing changed. With the black kept
@@ -1495,7 +1494,10 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
             # from the ground", worse than the shrub, all three: the black is what tells the crown. With the trees
             # alone leaf by leaf and the bushes still masses, "white lumps with neither line nor tone" where the
             # bushes are, a little worse than all of them leaf by leaf, all three.)
-            masses = leaf_each(masses, own_leaves, in_light, raw_black)
+            # (Then, the same day: black where leaf_black and the crevices told it was nearly all of the shade on a
+            # model's small leaves, a crown in two values; in three by the light gathered, finish.LEAF_EACH_LIT.)
+            masses = leaf_each(masses, own_leaves, lit[..., 0], plan["render"]["dpi"] / 25.4)
+            leaf_apart = own_leaves
         near_face = grow(clear_of(masses.shape, plan["develop"].get("clear")), round(FACE_CLEAR_MM * plan["render"]["dpi"] / 25.4))
         masses[massed & near_face & (masses == 2)] = 1
         tone[leaf_holes, 3] = 1.0
@@ -1599,7 +1601,7 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
         tone_keys[leaves | tufted | massed | far_band | ground_px] = -1
         if cell_ids is not None:
             tone_keys[gaps] = -1
-    finished, finish_info = finish_tones(1.0 - tone[..., 0], tone[..., 3] > 0.5, keep_marks, tones_of(touch), tone_keys)
+    finished, finish_info = finish_tones(1.0 - tone[..., 0], tone[..., 3] > 0.5, keep_marks, tones_of(touch), tone_keys, apart=leaf_apart)
     if tone_keys is not None and sun is not None:
         # Each shadow a screen tone over its surface lit, a shadow on white paper the lightest grey.
         # (Not a room's own walls: in the lamps' shade all over, a wall would be all the lightest grey again.)
