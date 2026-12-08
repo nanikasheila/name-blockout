@@ -58,6 +58,12 @@ def pieces(obj) -> list[dict]:
     n = len(mesh.vertices)
     if n == 0:
         return []
+    if obj.get("nb_kit_plant"):
+        # A kit's plant is one thing, its leaves no things of their own (and a tree's leaves are hundreds of thousands
+        # of loose cards: counted one by one, a room of the house under 13 such trees did not come out in an hour,
+        # 2026-12-08).
+        lo, hi = _world_box(obj)
+        return [{"verts": range(n), "min": lo, "max": hi}]
     parent = list(range(n))
     for e in mesh.edges:
         a, b = _find(parent, e.vertices[0]), _find(parent, e.vertices[1])
