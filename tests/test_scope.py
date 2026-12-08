@@ -92,3 +92,35 @@ def test_going_indoors_redoes_the_design():
     d = copy.deepcopy(c)
     d["look"]["timeOfDay"] = "evening"
     assert redo_scope(c, d)["redo"] == "develop"
+
+
+def test_a_development_takes_the_blockouts_camera_while_the_design_is_as_asked():
+    """as_designed: what the tool settled for the Blockout (the camera's spot, the place's axes, its assumptions,
+    indoors or out) laid over the shot as asked now; the look as asked now; None once the design has changed."""
+    from name_blockout.scope import as_designed
+
+    asked = {
+        "id": "p1",
+        "frame": {"boxMm": [0, 0, 100, 60]},
+        "camera": {"heightM": 1.5},
+        "place": {"asset": "家"},
+        "look": {"weather": "clear"},
+    }
+    located = {
+        **asked,
+        "camera": {"heightM": 1.5, "positionM": [3.0, -8.0, 1.5]},
+        "place": {"asset": "家", "axes": {"vp1": "+Y"}},
+        "look": {"weather": "clear", "setting": "outdoor"},
+        "requirement": {"assumptions": [{"path": "camera.positionM", "value": [3.0, -8.0, 1.5], "by": "tool"}]},
+    }
+    now = {**asked, "look": {"weather": "rain"}, "stage": "develop", "label": "家の前"}
+    out = as_designed(asked, located, now)
+    assert out["camera"] == located["camera"] and out["place"] == located["place"] and out["requirement"] == located["requirement"]
+    assert out["look"] == {"weather": "rain", "setting": "outdoor"} and out["stage"] == "develop" and out["label"] == "家の前"
+    assert "positionM" not in now["camera"] and "setting" not in now["look"]
+    # The author says indoors now: a room stands in the picture, the design has changed.
+    assert as_designed(asked, located, {**now, "look": {"setting": "indoor"}}) is None
+    # The design changed since (the camera's height; the name tool's hint alone is no change): the Blockout first.
+    assert as_designed(asked, located, {**now, "camera": {"heightM": 3.0}}) is None
+    assert as_designed(asked, located, {**now, "camera": {"heightM": 1.5, "hint": {"x": 1}}}) is not None
+    assert as_designed(None, located, now) is None and as_designed(asked, None, now) is None

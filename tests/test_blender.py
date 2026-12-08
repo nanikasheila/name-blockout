@@ -595,9 +595,15 @@ def test_develop_in_a_place(tmp_path):
     shot["output"] = {"take": "1"}
     (tmp_path / "指示.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
 
+    said = []
     assert run_blockout(tmp_path / "指示.json", preview_dpi=60, log=lambda *_: None)[0]["take"] == "1"
-    r = run_blockout(tmp_path / "指示.json", preview_dpi=60, log=lambda *_: None, develop=True)[0]
+    r = run_blockout(tmp_path / "指示.json", preview_dpi=60, log=said.append, develop=True)[0]
     assert r["take"] == "2", r
+    # The development is the Blockout's camera and layout (as_designed), told so and kept with what was built.
+    assert any("Blockout 案1" in line for line in said), said
+    made = [json.loads((tmp_path / "blockout" / "panel1" / n / "built.json").read_text(encoding="utf-8")) for n in ("1", "2")]
+    assert "designTake" not in made[0] and made[1]["designTake"] == "1" and made[1]["asked"]["camera"] == shot["camera"]
+    assert made[0]["shot"]["camera"] == made[1]["shot"]["camera"] and made[0]["shot"]["place"] == made[1]["shot"]["place"]
     assert (tmp_path / "案" / "panel1" / "1" / "完成.png").exists()
     plan = json.loads((tmp_path / "blockout" / "panel1" / "2" / "plan.json").read_text(encoding="utf-8"))
     assert plan["far"] and any("遠景が決まっていないので" in n for n in plan["notes"])
