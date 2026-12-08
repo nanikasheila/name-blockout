@@ -1100,10 +1100,9 @@ def test_develop_from_above_roof_white_windows_dark_lines_black(tmp_path):
     lot = bpy.data.objects["site_ground"]
     assert lot["nb_place_materials"] == ["芝", "敷石"] and sum(m.value for m in lot.data.attributes["freestyle_edge"].data) == 1
     lawn, paving = at((-3.0, -12.0, 0.0)), at((6.0, -12.0, 0.0))
-    # (A picture with little white: its lightest grey, the paving's 10 %, is left white; finish.lighten. The lawn's
-    # 30 % then covers most of the picture, a grey sheet: in the sun, it goes a step lighter, to 10 %, still a lawn
-    # beside the white paving; finish.spread_tones.)
-    assert abs(tone[lawn][0] - 0.9) < 0.01 and tone[paving][0] > 0.99, (tone[lawn], tone[paving])
+    # (A picture with little white: its lightest grey, the paving's and the sunlit lawn's 10 %, is left white;
+    # finish.lighten. The lawn is told from the paving by the line between them and by its blades.)
+    assert tone[lawn][0] > 0.99 and tone[paving][0] > 0.99, (tone[lawn], tone[paving])
     lines = load(tmp_path / "案" / "panel1" / r["take"] / "線画.png")
     y, x = at((0.0, -12.0, 0.0))  # on the lawn's edge against the paving, before the house
     assert lines[y - 3 : y + 4, x - 3 : x + 4, 3].max() > 0.9
@@ -1335,11 +1334,11 @@ def test_develop_a_town_round_the_place_and_a_tree_by_its_shade(tmp_path):
     y, x = at((-8.7, -8.7, 0.9))
     assert alpha[y - 4 : y + 5, x - 4 : x + 5].max() > 0.9
     # Where it meets the lawn the lawn is a little darker (足もとの暗がり): in the light round its foot, the
-    # lawn's tone (0.25: the 30 % screen tone) the next tone deeper over a little of it, the most of it its own tone.
+    # lawn's tone (0.15: the 10 % screen tone) the next tone deeper over a little of it, the most of it its own tone.
     y, x = at((-8.0, -8.0, 0.0))
     foot = (slice(y - 45, y + 46), slice(x - 60, x + 61))
     lawn = tone[foot][..., 0][~shade[foot]]
-    own, deeper = ((np.abs(lawn - v) < 0.01).sum() for v in (0.7, 0.5))
+    own, deeper = ((np.abs(lawn - v) < 0.01).sum() for v in (0.9, 0.7))
     assert own > 5 * deeper > 0, (own, deeper)
     # The air between thins what is far off: nothing up to 30 m, 0.6 of the density from 90 m on…
     from name_blockout.blender.develop import air
