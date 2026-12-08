@@ -16,6 +16,7 @@ redoes only what changed, and things that did not change are not rebuilt.
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 
@@ -57,6 +58,29 @@ def develop_part(shot: dict) -> dict:
 
 def hashes(shot: dict) -> dict:
     return {"design": _digest(design_part(shot)), "develop": _digest(develop_part(shot))}
+
+
+def as_designed(asked: dict | None, located: dict | None, shot: dict) -> dict | None:
+    """The shot as its Blockout laid it out: `shot` (as asked now) with what the tool settled when the Blockout was
+    built (`located`, from the shot `asked` then: the camera's spot, the place's axes, things set down, the
+    assumptions) laid over it, so the development draws the camera and layout the author saw and does not look
+    for them again. None where no Blockout was built or the design asked has changed since (the Blockout is to be
+    redone first). How it is finished (look, render, stage) stays as asked now; whether it is indoors or out, where
+    the tool settled it and nobody says, is the Blockout's."""
+    if not asked or not located or _canon(design_part(asked)) != _canon(design_part(shot)):
+        return None
+    out = copy.deepcopy(shot)
+    for key in sorted(set(asked) | set(located)):
+        if key in DEVELOP_FIELDS or _canon(asked.get(key)) == _canon(located.get(key)):
+            continue
+        if located.get(key) is None:
+            out.pop(key, None)
+        else:
+            out[key] = copy.deepcopy(located[key])
+    setting = (located.get("look") or {}).get("setting")
+    if setting and not (asked.get("look") or {}).get("setting") and not (out.get("look") or {}).get("setting"):
+        out.setdefault("look", {})["setting"] = setting
+    return out
 
 
 def object_hashes(shot: dict) -> dict:

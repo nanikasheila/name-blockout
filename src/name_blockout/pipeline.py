@@ -17,7 +17,7 @@ from .look import KEY_LABELS
 from .people import people_words
 from .plan import build_develop_plan, build_plan, folder_of, instruction_dir
 from .requirement import current, effective, read_requirement
-from .scope import redo_scope
+from .scope import as_designed, redo_scope
 from .takes import TAKES_DIR, WORK_DIR, add_take, next_take
 from .top import write_top
 from .town import town_words
@@ -147,7 +147,7 @@ def run_blockout(
             log(f"{label}: 点検でエラーがあるので組みません（--force で組む）")
             continue
         before = last_built(folder, shot["id"], mode)
-        scope = redo_scope(before.get("shot") if before else None, shot)
+        scope = redo_scope((before.get("asked") or before.get("shot")) if before else None, shot)
         if only_changed and (scope["redo"] == "none" or (not develop and scope["redo"] != "design")):
             reports.append({"shot": shot["id"], "label": label, "status": "unchanged", "scope": scope})
             log(f"{label}: {'変更' if develop else '設計に関わる変更'}がないので組み直しません（{scope['redo']}）")
@@ -155,7 +155,16 @@ def run_blockout(
         started = time.time()
         # A place without the camera's spot in it: the tool finds one (a guess the author can move on the top view);
         # indoors or out from the place where nobody said.
-        shot, located = blocate.fill_spot(data, shot, instruction_path)
+        asked = shot
+        design = last_built(folder, shot["id"], "blockout") if develop else None
+        designed = as_designed((design or {}).get("asked"), (design or {}).get("shot"), shot)
+        if designed is not None:
+            # The development of a Blockout: the camera and layout as the Blockout had them (what the author saw
+            # and chose), not found again.
+            shot, located = designed, None
+            log(f"{label}: 設計（Blockout 案{design['take']}）のカメラと配置のまま開発します")
+        else:
+            shot, located = blocate.fill_spot(data, shot, instruction_path)
         if located:
             log(f"{label}: {located['words']}")
         try:
@@ -297,6 +306,9 @@ def run_blockout(
             work / "built.json",
             {
                 "shot": shot,
+                # (As asked, before the tool settled the camera's spot: what the next phase compares with.)
+                "asked": asked,
+                **({"designTake": design["take"]} if designed is not None else {}),
                 "mode": mode,
                 "requirementVersion": (version or {}).get("version"),
                 "hashes": plan["hashes"],
