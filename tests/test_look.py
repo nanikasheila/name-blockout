@@ -159,6 +159,16 @@ def test_a_ground_keeps_what_it_is_made_of_and_a_cast_shadow_is_deeper_under_a_c
         None,
     ]
     assert LIBRARY["敷石"].tone < LIBRARY["芝"].tone < LIBRARY["アスファルト"].tone and LIBRARY["白線"].tone == 0.0
+    # In screen tones a lawn in the sun is the lightest grey, a step under its own shadow and two under a road: a
+    # building's shadow on it shows (2026-12-09: at the road's neighbouring tone the shadow sank into the lawn).
+    from name_blockout.finish import to_steps
+    from name_blockout.touch import SCREEN_TONES
+
+    lawn, shade, road = (
+        int(to_steps(np.array([v], dtype=np.float32), SCREEN_TONES)[0])
+        for v in (LIBRARY["芝"].tone, LIBRARY["芝"].shadowTone, LIBRARY["アスファルト"].tone)
+    )
+    assert (lawn, road) == (1, 3) and lawn < shade
     # A classroom's blackboard is its ベタ, whatever grey it was modelled in.
     assert {guess_part("cl_room", n) for n in ("blackboard", "chalkboard_frame", "黒板")} == {"黒い塗装"}
     assert LIBRARY["黒い塗装"].beta

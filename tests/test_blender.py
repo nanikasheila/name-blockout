@@ -1172,7 +1172,7 @@ def test_develop_with_the_shadows_hatched(tmp_path):
     tone, lines, shade = (load(takes / f"{n}.png") for n in ("トーン", "線画", "影"))
     # Tones in 10 % steps.
     assert {round(float(v), 2) for v in 1.0 - tone[tone[..., 3] > 0.5][:, 0]} <= {round(i / 10, 2) for i in range(11)}
-    # The lawn in the house's shadow: its lit tone (芝 0.25), hatched over (a quarter of it inked or so, with the
+    # The lawn in the house's shadow: its lit tone (芝 0.15), hatched over (a quarter of it inked or so, with the
     # lawn's blades).
     camera = fit_camera(shot)
 
@@ -1571,11 +1571,13 @@ def test_develop_a_street_of_the_town_laid_over_the_places_lawn(tmp_path):
     assert abs(tone[y, x, 0] - 0.5) < 0.01, tone[y, x]  # the road on the lawn (アスファルト 0.46 as the 50 % screen tone)
     assert alpha[y - 12 : y + 13, x - 12 : x + 13].max() < 0.05  # no blades on it
     y, x = at((-6.0, -4.0, 0.0))
-    assert abs(tone[y, x, 0] - 0.7) < 0.01 and alpha[y - 12 : y + 13, x - 12 : x + 13].max() > 0.9  # the lawn beside it
+    # The lawn beside it: the lightest screen tone (芝 0.15 as 10 %), with its blades.
+    assert abs(tone[y, x, 0] - 0.9) < 0.01 and alpha[y - 12 : y + 13, x - 12 : x + 13].max() > 0.9
     y, x = at((6.0, -10.0, 0.0))
     # The place's paving stays (in the light or a shadow; its grain's dots apart).
     paving = sorted(float(v) for v in tone[y - 4 : y + 5, x - 4 : x + 5, 0].ravel())[40]
-    assert 0.85 < paving < 0.92 or 0.45 < paving < 0.52, paving  # (敷石 0.1, its shadow 0.6: the 50 % tone)
+    # (敷石 0.1; its shadow the 50 % tone, or the 30 % where the picture's largest grey was spread a step lighter.)
+    assert 0.85 < paving < 0.92 or 0.45 < paving < 0.52 or 0.68 < paving < 0.72, paving
     # The white line 0.6 m in from the street's edge (y −7.5), on the lawn's side only.
     y, x = at((-6.0, -8.1, 0.0))
     assert tone[y - 3 : y + 4, x - 3 : x + 4, 0].max() > 0.95 and tone[y - 3 : y + 4, x - 3 : x + 4, 0].min() < 0.7
