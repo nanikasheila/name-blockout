@@ -34,7 +34,7 @@ from pathlib import Path
 
 from . import __version__
 from .camera import CameraError, fit_camera, hint_differences
-from .checks import check_instruction, pick_questions
+from .checks import bundles, check_instruction, pick_questions
 from .instruction import InstructionError, find_shot, frame_of, read_instruction
 from .plan import build_plan, instruction_dir
 
@@ -124,8 +124,9 @@ def cmd_check(a) -> int:
     # A finding whose question was answered still stands in the instruction as written: said so, since its words
     # (what the tool does when nobody says) no longer hold.
     findings = [{**f, "answered": True} if "question" in f and f"{f['shot']}:{f['path']}" in done else f for f in findings]
+    together = bundles(data, findings, done)
     if a.json:
-        _print({"findings": findings, "questions": questions}, True)
+        _print({"findings": findings, "questions": questions, "bundles": together}, True)
     else:
         marks = {"error": "✗", "warn": "!", "info": "・"}
         for f in findings:
@@ -137,6 +138,15 @@ def cmd_check(a) -> int:
             print(f"\n? {q['label']}: {q['text']}")
             for i, o in enumerate(q["options"]):
                 print(f"  {i + 1}. {o['label']}{'（おすすめ）' if i == q['recommended'] else ''}")
+        for b in together:
+            # One answer for a scene's panels: answer --shot … --shot … --set path=value.
+            where = "・".join(
+                w for w in (f"シーン「{b['scene']}」" if b["scene"] else "", f"場所「{b['place']}」" if b["place"] else "") if w
+            )
+            print(f"\n＝ まとめて答えられる問い（{where or '同じ問い'}の {len(b['shots'])} コマ: {'、'.join(b['labels'])}）: {b['text']}")
+            for i, o in enumerate(b["options"]):
+                print(f"  {i + 1}. {o['label']}{'（おすすめ）' if i == b['recommended'] else ''}")
+            print("  answer " + " ".join(f"--shot {s}" for s in b["shots"]) + f" --set {b['path']}=…")
     return 1 if any(f["level"] == "error" for f in findings) else 0
 
 
@@ -297,9 +307,16 @@ def cmd_answer(a) -> int:
     from .requirement import answer
 
     data = read_instruction(a.instruction)
-    shot = find_shot(data, a.shot)
-    version = answer(_folder(a, data), shot, _values(a.set), by=a.by)
-    _print(version, a.json, f"{shot.get('label', shot['id'])}: 要求の版 {version['version']}（下書き）に {', '.join(a.set)}")
+    # (One answer for several panels: --shot again and again, as `check` lists a scene's panels that ask the same.)
+    shots = [find_shot(data, s) for s in a.shot]
+    versions = []
+    for shot in shots:
+        version = answer(_folder(a, data), shot, _values(a.set), by=a.by)
+        versions.append(version)
+        if not a.json:
+            print(f"{shot.get('label', shot['id'])}: 要求の版 {version['version']}（下書き）に {', '.join(a.set)}")
+    if a.json:
+        _print(versions[0] if len(versions) == 1 else [{**v, "shot": s["id"]} for v, s in zip(versions, shots, strict=True)], True)
     return 0
 
 
@@ -574,7 +591,10 @@ def parser() -> argparse.ArgumentParser:
         ("scope", cmd_scope, "やり直す範囲"),
     ):
         c = command(name, func, help_)
-        c.add_argument("--shot", required=True)
+        if name == "answer":
+            c.add_argument("--shot", required=True, action="append", help="このコマに（何度でも: 同じ答えを何コマにも）")
+        else:
+            c.add_argument("--shot", required=True)
         c.add_argument("--folder", help="作業フォルダー（既定: 指示書から）")
         if name == "answer":
             c.add_argument("--set", action="append", required=True, help="path=value（値は JSON か文字）")

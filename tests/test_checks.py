@@ -287,3 +287,59 @@ def test_a_thing_the_lines_name_is_asked_and_added_where_the_rough_draws_it():
     shot["intent"]["dialogue"], shot["intent"]["brief"] = [], ""
     found = [f for f in check_instruction(data) if f["code"] == "object.named"]
     assert found[0]["question"]["recommended"] == 0
+
+
+def test_a_scenes_panels_that_ask_the_same_are_one_question_to_answer():
+    """bundles: a question of where the camera is, how high, what lies round, asked of two panels or more of one
+    scene in one place, comes once for all of them, with the options they share and what most recommend; a panel
+    that answered, another scene, another place and a thing's own question stay out."""
+    from name_blockout.checks import bundles, finding, question
+
+    def shot(n: int, scene: str, place: str) -> dict:
+        return {"id": f"p{n}", "label": f"コマ{n}", "intent": {"scene": {"title": scene}}, "place": {"asset": place}}
+
+    shots = [
+        shot(1, "家の前", "家"),
+        shot(2, "家の前", "家"),
+        shot(3, "家の前", "家"),
+        shot(4, "局長室", "庁舎"),
+        shot(5, "家の前", "庁舎"),
+    ]
+    rooms = [("居間", {"camera.spot": "居間"}), ("庭", {"camera.spot": "庭"}), ("おまかせ（道具が選ぶ）", None)]
+
+    def where(s: dict, recommended: int, extra=()) -> dict:
+        return finding("place.position", "info", s, "camera.spot", "…", question("このコマはどこから見る？", [*rooms, *extra], recommended))
+
+    findings = [
+        where(shots[0], 1),
+        where(shots[1], 1, extra=[("屋根", {"camera.spot": "屋根"})]),
+        where(shots[2], 0),
+        where(shots[3], 0),
+        where(shots[4], 0),
+        finding(
+            "object.named",
+            "info",
+            shots[0],
+            "objects/+car",
+            "…",
+            question("「車」はこのコマに写る？", [("写る", None), ("写らない", None)]),
+        ),
+        finding(
+            "object.named",
+            "info",
+            shots[1],
+            "objects/+car",
+            "…",
+            question("「車」はこのコマに写る？", [("写る", None), ("写らない", None)]),
+        ),
+        finding("camera.height", "info", shots[0], "camera.heightM", "…"),
+    ]
+    out = bundles({"shots": shots}, findings)
+    assert len(out) == 1, out
+    b = out[0]
+    assert (b["code"], b["path"], b["scene"], b["place"]) == ("place.position", "camera.spot", "家の前", "家")
+    assert b["shots"] == ["p1", "p2", "p3"] and b["labels"] == ["コマ1", "コマ2", "コマ3"]
+    assert [o["label"] for o in b["options"]] == ["居間", "庭", "おまかせ（道具が選ぶ）"] and b["recommended"] == 1
+    # One of the three answered: the other two still come together; two answered: nothing to bundle.
+    assert bundles({"shots": shots}, findings, {"p3:camera.spot"})[0]["shots"] == ["p1", "p2"]
+    assert bundles({"shots": shots}, findings, {"p3:camera.spot", "p1:camera.spot"}) == []

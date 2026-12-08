@@ -73,3 +73,42 @@ def test_people_takes_the_boxes_a_reader_of_the_rough_gives(tmp_path, capsys):
         raise AssertionError("a box out of the panel was taken")
     except SystemExit as e:
         assert "外" in str(e)
+
+
+def test_check_bundles_a_scenes_question_and_answer_takes_its_panels(tmp_path, capsys):
+    """`check` lists a question two panels of a scene share as one (bundles), and `answer` with --shot twice gives
+    both the same answer: after it the bundle is gone."""
+    import copy
+    import json
+    import shutil
+    from pathlib import Path
+
+    from name_blockout.cli import main
+
+    examples = Path(__file__).resolve().parents[1] / "examples"
+    work = tmp_path / "work"
+    shutil.copytree(examples / "indoor", work, ignore=shutil.ignore_patterns("案", "blockout", "俯瞰図", "要求"))
+    path = work / "指示.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    first = data["shots"][0]
+    first.setdefault("camera", {}).pop("heightM", None)
+    first["camera"].pop("positionM", None)
+    first.setdefault("intent", {})["scene"] = {"title": "部屋で"}
+    second = copy.deepcopy(first)
+    second["id"], second["label"] = first["id"] + "b", "次のコマ"
+    data["shots"] = [first, second]
+    path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+
+    main(["check", str(path), "--json"])
+    out = json.loads(capsys.readouterr().out)
+    heights = [b for b in out["bundles"] if b["code"] == "camera.height"]
+    assert len(heights) == 1 and heights[0]["shots"] == [first["id"], second["id"]] and heights[0]["scene"] == "部屋で"
+    main(["check", str(path)])
+    assert "まとめて答えられる問い" in capsys.readouterr().out
+    assert main(["answer", str(path), "--shot", first["id"], "--shot", second["id"], "--set", "camera.heightM=1.1", "--json"]) == 0
+    assert [v["shot"] for v in json.loads(capsys.readouterr().out)] == [first["id"], second["id"]]
+    for sid in (first["id"], second["id"]):
+        saved = json.loads((work / "要求" / f"{sid}.json").read_text(encoding="utf-8"))
+        assert saved["versions"][-1]["answers"]["camera.heightM"] == 1.1
+    main(["check", str(path), "--json"])
+    assert not [b for b in json.loads(capsys.readouterr().out)["bundles"] if b["code"] == "camera.height"]
