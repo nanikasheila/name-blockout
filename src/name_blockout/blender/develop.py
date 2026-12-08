@@ -1723,26 +1723,12 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
         lines[hidden, 3] = 0.0
         lines[..., :3] = 0.0
         lines[..., 3] *= texture_reach(distance, line_info["foregroundM"])
-        # …and no farther than where they close up into a net (r12: "the 1 m joints of the floor, one width from
-        # the front to 10 m off: far off a net denser than the furniture's lines", three rooms).
-        # (The floors and the rest apart: a floor's net is thinned by the walls' bare faces at its distance.)
-        textured = lines[..., 3] >= LINE_SOLID
-        crowds = []
-        for part in (facing_up, ~facing_up):
-            crowd = crowded_from(textured, distance, (alpha > 0.5) & part)
-            crowds.append(round(crowd, 2) if math.isfinite(crowd) else None)
-            if part is facing_up and indoor:
-                # A room's floor keeps its joints to its wall (as far as the texture lines reach: texture_reach). Ended
-                # where they crowd, they left a strip of bare floor before the wall: "another floor, the sofas on it
-                # afloat" (an office 12.6 m deep, its joints ended at 9.5 m). Run to the wall: three readers of three,
-                # "one floor, the sofas stand on it and their distance can be counted", though "close at the wall,
-                # 0.85 mm apart: to be thinned" (2026-12-08; r12 had asked for the end: "a net far off").
-                line_info["jointsToWall"] = True
-                continue
-            if math.isfinite(crowd):
-                kept = np.clip((crowd * (1.0 + TEXTURE_END) - distance) / (crowd * TEXTURE_END), 0.0, 1.0)
-                lines[..., 3] *= np.where(part, kept, 1.0)
-        line_info["texturesCrowdedM"] = crowds
+        # …and a floor's, the ground's, no farther than where they close up into a net (joints_end).
+        crowd, kept = joints_end(lines[..., 3] >= LINE_SOLID, distance, alpha > 0.5, facing_up, indoor)
+        line_info["texturesCrowdedM"] = round(crowd, 2) if math.isfinite(crowd) else None
+        if indoor:
+            line_info["jointsToWall"] = True
+        lines[..., 3] *= kept
         black = np.zeros((h, w, 4), dtype=np.float32)
         black[..., 3] = ink[:h, :w] if marks is None else np.maximum(ink[:h, :w], marks)
         # No line through a tuft of leaves (where it reaches over what stands behind its crown), nor in a crown
@@ -2310,6 +2296,32 @@ def texture_reach(distance: np.ndarray, foreground: float) -> np.ndarray:
     the foreground (r5: a tower 400–830 m off, the nearest thing in its panel, had all its 26 floors lined)."""
     reach = min(TEXTURE_REACH * foreground, FAR_M / (1.0 + TEXTURE_END))
     return np.clip((reach * (1.0 + TEXTURE_END) - distance) / (reach * TEXTURE_END), 0.0, 1.0).astype(np.float32)
+
+
+def joints_end(
+    textured: np.ndarray, distance: np.ndarray, seen: np.ndarray, facing_up: np.ndarray, indoor: bool
+) -> tuple[float, np.ndarray]:
+    """Where the joints of the faces looking up (`facing_up`: a floor, the ground) close up into a net (m,
+    lines.crowded_from; inf when they never do), and how much of a texture line is kept at each pixel: none on those
+    faces a little farther than that (r12: "the 1 m joints of the floor, one width from the front to 10 m off: far
+    off a net denser than the furniture's lines", three rooms).
+
+    A room's floor keeps its joints to its wall (as far as the texture lines reach: texture_reach). Ended where they
+    crowd, they left a strip of bare floor before the wall: "another floor, the sofas on it afloat" (an office 12.6 m
+    deep, its joints ended at 9.5 m). Run to the wall: three readers of three, "one floor, the sofas stand on it and
+    their distance can be counted", though "close at the wall, 0.85 mm apart: to be thinned" (2026-12-08; r12 had
+    asked for the end: "a net far off").
+
+    The standing faces keep their lines as far as the texture lines reach. Their lines are no net of joints running
+    away: a window's frame, a car's wheels. Ended where all the lines of the standing faces at one distance covered
+    the share, the houses 47–55 m off across a street lost theirs pixel by pixel: "the far windows are dashes and
+    dots, no windows; the cars are boxes" (2026-12-08, a café from above; kept, three readers of three, and three of
+    three over the same lines dropped whole)."""
+    crowd = crowded_from(textured, distance, seen & facing_up)
+    if indoor or not math.isfinite(crowd):
+        return crowd, np.ones(distance.shape, dtype=np.float32)
+    kept = np.clip((crowd * (1.0 + TEXTURE_END) - distance) / (crowd * TEXTURE_END), 0.0, 1.0)
+    return crowd, np.where(facing_up, kept, 1.0).astype(np.float32)
 
 
 def hatch_reach(distance: np.ndarray, foreground: float, shade: str, nearest: float | None = None, most: float | None = None) -> np.ndarray:

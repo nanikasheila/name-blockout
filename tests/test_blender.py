@@ -1630,6 +1630,42 @@ def test_texture_lines_end_where_they_close_up_into_a_net():
 
 
 @needs_blender
+def test_the_ground_ends_its_joints_where_they_crowd_and_a_far_wall_keeps_its_windows():
+    import numpy as np
+
+    from name_blockout.blender.develop import joints_end
+
+    # The left half a ground running away (2 m off at the bottom, 60 m at the top, joints every 1 m); the right
+    # half a row of houses standing 50–55 m off, a window's frame every few pixels: at their distance the lines of
+    # the standing faces cover more of what is seen than the share that makes a net of a floor's joints.
+    h, w = 400, 300
+    half = w // 2
+    distance = np.empty((h, w))
+    distance[:, :half] = np.geomspace(60.0, 2.0, h)[:, None]
+    distance[:, half:] = np.linspace(55.0, 50.0, h)[:, None]
+    facing_up = np.zeros((h, w), dtype=bool)
+    facing_up[:, :half] = True
+    textured = np.zeros((h, w), dtype=bool)
+    for m in np.arange(2.0, 60.0, 1.0):
+        textured[int(np.argmin(np.abs(distance[:, 0] - m))), :half] = True
+    textured[::8, half:] = True
+    textured[:, half::8] = True
+    seen = np.ones((h, w), dtype=bool)
+    crowd, kept = joints_end(textured, distance, seen, facing_up, False)
+    assert 5.0 < crowd < 50.0
+    ground = facing_up & textured
+    assert kept[ground & (distance < crowd)].min() == 1.0 and kept[ground & (distance > crowd * 1.11)].max() == 0.0
+    # The houses' lines are all kept, though they stand farther off than where the ground's joints end.
+    assert distance[~facing_up].min() > crowd * 1.11 and kept[~facing_up].min() == 1.0
+    # With no ground in the picture nothing ends, however many lines the houses have.
+    alone, all_kept = joints_end(textured, distance, seen & ~facing_up, facing_up, False)
+    assert alone == float("inf") and all_kept.min() == 1.0
+    # A room's floor keeps its joints to its wall: the distance is still told.
+    room, to_wall = joints_end(textured, distance, seen, facing_up, True)
+    assert room == crowd and to_wall.min() == 1.0
+
+
+@needs_blender
 def test_glass_seen_from_a_room_by_day_is_white_with_streaks():
     from name_blockout.blender.develop import indoor_glass
     from name_blockout.materials import LIBRARY
