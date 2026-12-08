@@ -148,5 +148,7 @@ def test_a_places_tree_and_pot_plant_are_replaced_by_the_kits(tmp_path):
     assert abs(lo[2]) < 1e-3 and 6.5 / STRETCH - 0.05 < hi[2] < 6.5 + 1e-3 and lo[0] < 2.0 < hi[0]
     cut_leaves = next(o for o in kit if "leaves" in o.name)
     assert list(cut_leaves["nb_place_materials"]) == ["草"] and cut_leaves["nb_natural"] and cut_leaves["nb_leaves"]
+    # (A model's own leaves: drawn each as the light finds it, develop.py; the wood beside them too is marked.)
+    assert all(o["nb_own_leaves"] == 1.0 for o in kit)
     wood = next(o for o in kit if "trunk" in o.name)
     assert list(wood["nb_place_materials"]) == ["樹皮"]

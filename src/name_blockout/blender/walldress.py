@@ -28,6 +28,9 @@ WALL_HIGH_M = 1.8
 #: Rays from this far before the wall (m) to tell its bare surface (from inside a cupboard set flush against the
 #: wall, a nearer ray would meet the wall behind it).
 FRONT_M = 0.8
+#: A cell is not bare where something stands out of the wall across it, met this far before the wall (m): farther
+#: out than what is hung on a wall is thick.
+PROUD_M = 0.06
 #: Walls farther than this from the eye (m) are not dressed (a large house's far rooms).
 REACH_M = 25.0
 #: The room before a wall: a ceiling over these points before it (m out), at most CEILING_M over the floor.
@@ -48,6 +51,14 @@ DEPTH = {
 #: The materials made for them, named so that materials.py tells their tones (paper white, a cork board and a
 #: frame wood, a clock's rim black).
 MATS = {"paper": "nb_wall_paper", "wood": "nb_wall_wood", "cork": "nb_wall_cork", "black": "nb_wall_黒い塗装"}
+
+
+#: A doorway with nothing of the place within this (m) behind it gets a door, shut: a place made of one room shows,
+#: through its doorway, the far skyline and the bare ground the tool sets round it (r40, three readers: "the tones in
+#: the doorway: the next room or a window, not to be told"; 2026-12-08, the door alone against the same picture:
+#: three of three, "a shut door at a glance").
+DOOR_BEYOND_M = 4.0
+DOOR_THICK_M = 0.04
 
 
 def _plane_groups(meshes) -> dict:
@@ -130,6 +141,7 @@ def find_walls(meshes, eye) -> list[dict]:
         if nu < 3 or nv < 3:
             continue
         free = np.zeros((nv, nu), dtype=bool)
+        gone = np.zeros((nv, nu), dtype=bool)
         for iv in range(nv):
             z = floor + (iv + 0.5) * W.CELL_M
             for iu in range(nu):
@@ -137,14 +149,21 @@ def find_walls(meshes, eye) -> list[dict]:
                 q.z = z
                 h = _hit(scene, dg, q + n * FRONT_M, -n, FRONT_M + 0.05)
                 if h is None:
+                    gone[iv, iu] = _hit(scene, dg, q + n * FRONT_M, -n, FRONT_M + DOOR_BEYOND_M) is None
                     continue
                 loc, normal, index, obj = h
                 # (The wall's own face, looking into the room: not the back of a cupboard the ray set out inside.)
                 if obj.name in g["objects"] and abs((loc - q).dot(n)) < 0.02 and normal.dot(n) > 0.9 and not _glassy(obj, index):
-                    free[iv, iu] = True
+                    # (And nothing thin stands out of the wall between this ray and the next: a shelf's board, a
+                    # rail. 2026-12-08: a café's shelves 4 cm thick lay between the rows of rays, and a clock was
+                    # hung through one.)
+                    # (Within the cell: its edge may lie on the floor or on the next wall.)
+                    half = W.CELL_M / 2 - 0.002
+                    low, side = q + n * PROUD_M - up * half, q + n * PROUD_M - along * half
+                    free[iv, iu] = _hit(scene, dg, low, up, 2 * half) is None and _hit(scene, dg, side, along, 2 * half) is None
         origin = base + along * u0
         origin.z = floor
-        walls.append({"origin": origin, "along": along, "normal": n, "free": free, "key": int(abs(ang * 31 + d))})
+        walls.append({"origin": origin, "along": along, "normal": n, "free": free, "gone": gone, "key": int(abs(ang * 31 + d))})
     return walls
 
 
@@ -154,11 +173,14 @@ def _material(kind: str):
     return mat
 
 
-def _box(name: str, coll, frame: Matrix, centre, size, mat) -> object:
-    """A box in the wall's frame (x along, y up, z out of the wall): its middle and size there."""
+def _box(name: str, coll, frame: Matrix, centre, size, mat, turn: float = 0.0) -> object:
+    """A box in the wall's frame (x along, y up, z out of the wall): its middle and size there, turned `turn`
+    degrees on the wall."""
     bm = bmesh.new()
     bmesh.ops.create_cube(bm, size=1.0)
     bmesh.ops.scale(bm, vec=Vector(size), verts=bm.verts)
+    if turn:
+        bmesh.ops.rotate(bm, cent=(0.0, 0.0, 0.0), matrix=Matrix.Rotation(math.radians(turn), 3, "Z"), verts=bm.verts)
     bmesh.ops.translate(bm, vec=Vector(centre), verts=bm.verts)
     mesh = bpy.data.meshes.new(name)
     bm.to_mesh(mesh)
@@ -201,15 +223,38 @@ def make(coll, walls: list[dict], hung: list[W.Hung], strips: list[W.Strip]) -> 
         name = f"NB_wall_{h.kind}_{n}"
         if h.kind.startswith("notice"):
             _box(name, coll, f, (h.u, h.v, dz / 2), (h.width, h.height, dz), cork)
-            # Its papers: a few sheets (A4) pinned in a loose row, by where the board hangs.
-            cols = max(1, int((h.width - 0.1) // 0.27))
-            for i in range(cols):
-                for j in range(2 if h.height > 0.7 else 1):
-                    if (i * 3 + j + n) % 4 == 3:
-                        continue
-                    x = h.u - h.width / 2 + 0.05 + 0.135 + i * (h.width - 0.1) / cols
-                    y = h.v + (0.2 if j == 0 else -0.2) * (h.height > 0.7) + ((i + n) % 2) * 0.03
-                    _box(f"{name}_paper{i}{j}", coll, f, (x, y, dz + 0.002), (0.21, 0.297, 0.003), paper)
+            # Its frame, and its papers: sheets of a few sizes pinned askew, one over another's corner. (A bare board
+            # with one or two sheets square on it read as "a plate, of what not to be told", three readers of three;
+            # with these, "a notice board", three of three, 2026-12-08.)
+            rim = 0.03
+            for k, (x, y, w, t) in enumerate(
+                (
+                    (0.0, h.height / 2 - rim / 2, h.width, rim),
+                    (0.0, -h.height / 2 + rim / 2, h.width, rim),
+                    (-h.width / 2 + rim / 2, 0.0, rim, h.height),
+                    (h.width / 2 - rim / 2, 0.0, rim, h.height),
+                )
+            ):
+                _box(f"{name}_rim{k}", coll, f, (h.u + x, h.v + y, dz / 2 + 0.004), (w, t, dz + 0.008), wood)
+            sx, sy = (h.width - 2 * rim) / 0.84, (h.height - 2 * rim) / 0.54
+            sheets = (
+                (-0.27, 0.06, 0.21, 0.297, -3.0),
+                (-0.02, -0.05, 0.297, 0.21, 2.0),
+                (0.27, 0.1, 0.15, 0.2, 5.0),
+                (0.3, -0.13, 0.13, 0.09, -4.0),
+            )
+            for k, (x, y, w, t, turn) in enumerate(sheets):
+                if (k + n) % 4 == 3 or t > h.height - 2 * rim - 0.04:
+                    continue
+                _box(
+                    f"{name}_paper{k}",
+                    coll,
+                    f,
+                    (h.u + x * sx, h.v + y * sy, dz + 0.002 + 0.003 * k),
+                    (w, t, 0.003),
+                    paper,
+                    turn if (k + n) % 2 else -turn,
+                )
         elif h.kind.startswith("picture"):
             _box(name, coll, f, (h.u, h.v, dz / 2), (h.width, h.height, dz), wood)
             _box(f"{name}_inner", coll, f, (h.u, h.v, dz + 0.002), (h.width - 0.1, h.height - 0.1, 0.004), paper)
@@ -224,6 +269,17 @@ def make(coll, walls: list[dict], hung: list[W.Hung], strips: list[W.Strip]) -> 
             _box(f"{name}_hour", coll, f, (h.u + r * 0.22, h.v + r * 0.1, dz + 0.006), (r * 0.5, r * 0.07, 0.004), black)
             _box(f"{name}_minute", coll, f, (h.u - r * 0.05, h.v + r * 0.32, dz + 0.007), (r * 0.06, r * 0.66, 0.004), black)
         done.append({"kind": h.kind, "label": W.LABELS[h.kind], "wall": h.wall, "uM": h.u, "vM": h.v})
+    for i, wall in enumerate(walls):
+        f = _frame(wall)
+        for k, (u0, nu, nv) in enumerate(W.doorways(wall["gone"])):
+            wide, high = nu * W.CELL_M, nv * W.CELL_M
+            mid = (u0 + nu / 2) * W.CELL_M
+            name = f"NB_wall_door_{i}_{k}"
+            # The leaf, just inside the opening, and its lever a metre up, by the edge the wall's place tells.
+            _box(name, coll, f, (mid, high / 2, -0.01 - DOOR_THICK_M / 2), (wide, high, DOOR_THICK_M), wood)
+            side = 1.0 if wall["key"] % 2 else -1.0
+            _box(f"{name}_lever", coll, f, (mid + side * (wide / 2 - 0.12), 1.0, 0.015), (0.13, 0.025, 0.05), black)
+            done.append({"kind": "door", "label": W.LABELS["door"], "wall": i, "uM": round(mid, 3), "vM": round(high / 2, 3)})
     for n, s in enumerate(strips):
         f = _frame(walls[s.wall])
         name = f"NB_wall_{s.kind}_{n}"

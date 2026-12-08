@@ -430,6 +430,21 @@ def test_an_eye_at_the_foot_of_a_step_as_high_as_itself_is_a_ledge():
     assert place.ledge(Vector((0.0, 0.0, 0.1)))  # on the drive, by the garden's edge
     assert not place.ledge(Vector((-5.0, 0.0, 0.1)))  # on the drive, away from it
     assert not place.ledge(Vector((5.0, 0.0, 1.5)))  # on the garden
+    # A window's sill in one mesh with the room's floor is no step: a top 0.2 m deep, 0.55 m under the eye.
+    bm = bmesh.new()
+    bmesh.ops.create_grid(
+        bm, x_segments=1, y_segments=1, size=0.5, matrix=Matrix.Translation((0.0, 50.0, 0.0)) @ Matrix.Diagonal((8.0, 6.0, 1.0, 1.0))
+    )
+    bmesh.ops.create_grid(
+        bm, x_segments=1, y_segments=1, size=0.5, matrix=Matrix.Translation((0.0, 46.9, 0.8)) @ Matrix.Diagonal((3.0, 0.2, 1.0, 1.0))
+    )
+    mesh = bpy.data.meshes.new("shell")
+    bm.to_mesh(mesh)
+    shell = bpy.data.objects.new("shell", mesh)
+    bpy.context.scene.collection.objects.link(shell)
+    room = Place([shell])
+    assert room.floorlike == [True]
+    assert not room.ledge(Vector((0.0, 47.7, 1.35)))
 
 
 def test_a_place_objects_english_name_says_its_kind():

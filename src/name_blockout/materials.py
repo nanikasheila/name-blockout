@@ -55,7 +55,17 @@ LIBRARY = {
         Material("アスファルト", 0.25, 0.95, 0.46, 0.58, note="道は一面のトーンに砂目。白線は白抜き"),
         Material("白線", 0.95, 0.9, 0.0, 0.2, note="道の白線。日なたは紙の白"),
         Material("敷石", 0.75, 0.9, 0.1, 0.35, lines="detail", note="敷石・土間の舗装。薄いトーン、目地は線で"),
-        Material("芝", 0.4, 1.0, 0.25, 0.4, lines="detail", note="芝生。薄いトーンに草の短い線を散らす（groundmarks.py）"),
+        # (A lawn in the sun is a light tone, the lightest screen tone: at 0.25 it took the next, and a building's
+        # shadow on it sank into it, the road's tone beside it, 2026-12-09.)
+        Material(
+            "芝",
+            0.4,
+            1.0,
+            0.15,
+            0.4,
+            lines="detail",
+            note="芝生。日なたはいちばん薄いトーンに草の短い線を散らす（groundmarks.py）。影は 2 段濃く",
+        ),
         Material("白地", 0.9, 1.0, 0.0, 0.25, note="何でできているか分からない地面・床は白地のまま、影だけトーン。目地は線で"),
         Material("土", 0.4, 1.0, 0.2, 0.45),
         Material("草", 0.35, 1.0, 0.5, 0.7, lines="detail", note="木の葉・茂み。葉の塊の明るい所は白、中間はトーン、葉の間の暗がりはベタ"),

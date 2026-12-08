@@ -35,7 +35,7 @@ from ..materials import (
 )
 from ..plants import FAR_M as PLANT_FAR_M
 from ..town import FOOTING_M as TOWN_FOOTING_M
-from ..town import HEDGE_THICK_M, WALL_THICK_M, beyond, rect, street_lines
+from ..town import HEDGE_THICK_M, WALL_THICK_M, beyond, rect, roadside, street_lines
 from ..town import STOREY_M as TOWN_STOREY_M
 
 PREFIX = "NB_"
@@ -525,14 +525,58 @@ def standing_points(objects, most: int = 3000) -> list[tuple[float, float]]:
 
 
 def ground_rects(objects) -> list[tuple[float, float, float, float]]:
-    """A place's own grounds (a lot, a lawn, a terrace) from above: each as x0, y0, x1, y1 along the world's axes."""
+    """A place's own grounds (a lot, a lawn, a terrace) from above: each as x0, y0, x1, y1 along the world's axes.
+    One that is no rectangle from above (a lot with the street along it in one mesh: its faces looking up cover
+    under FLAT_SHARE of the box round it) comes as the rectangles its faces cover (cell_rects), not as that box:
+    the box of a lot of 20 × 15 m with its street of 88 × 6 m held the 34 m of land on either side of the lot too,
+    and no house of the town stood there ("a wide white ground at the left", 2026-12-08)."""
     out = []
     for o in objects:
         if o.type != "MESH" or not o.get("nb_ground"):
             continue
-        corners = [o.matrix_world @ Vector(c) for c in o.bound_box]
-        out.append((min(q.x for q in corners), min(q.y for q in corners), max(q.x for q in corners), max(q.y for q in corners)))
+        mw = o.matrix_world
+        corners = [mw @ Vector(c) for c in o.bound_box]
+        bounds = (min(q.x for q in corners), min(q.y for q in corners), max(q.x for q in corners), max(q.y for q in corners))
+        turn = mw.to_3x3().inverted_safe().transposed()
+        boxes = []
+        for p in o.data.polygons:
+            if (turn @ p.normal).normalized().z > 0.9:
+                at = [mw @ o.data.vertices[i].co for i in p.vertices]
+                boxes.append((min(c.x for c in at), min(c.y for c in at), max(c.x for c in at), max(c.y for c in at)))
+        cells, cell = covered(boxes, bounds)
+        box_cells = max(1, math.ceil((bounds[2] - bounds[0]) / cell)) * max(1, math.ceil((bounds[3] - bounds[1]) / cell))
+        if len(cells) >= FLAT_SHARE * box_cells:
+            out.append(bounds)
+        else:
+            out.extend(
+                (bounds[0] + i0 * cell, bounds[1] + j0 * cell, bounds[0] + i1 * cell, bounds[1] + j1 * cell)
+                for i0, j0, i1, j1 in cell_rects(cells)
+            )
     return out
+
+
+def cell_rects(cells) -> list[tuple[int, int, int, int]]:
+    """The cells of a grid (i, j) as rectangles (i0, j0, i1, j1, the upper ends past the last cell): each row's
+    runs of cells side by side, the same run in the rows after it joined to it."""
+    rows: dict[int, list[int]] = {}
+    for i, j in cells:
+        rows.setdefault(j, []).append(i)
+    out, open_runs = [], {}
+    for j in sorted(rows):
+        runs, start, last = [], None, None
+        for i in sorted(rows[j]):
+            if start is None or i != last + 1:
+                if start is not None:
+                    runs.append((start, last + 1))
+                start = i
+            last = i
+        runs.append((start, last + 1))
+        # A run goes on from the row before when that row had the same one; the others end there.
+        going = {run: open_runs[run] if run in open_runs and open_runs[run][1] == j else (j, j) for run in runs}
+        out.extend((i0, j0, i1, j1) for (i0, i1), (j0, j1) in open_runs.items() if (i0, i1) not in going or going[(i0, i1)][0] != j0)
+        open_runs = {run: (j0, j + 1) for run, (j0, _) in going.items()}
+    out.extend((i0, j0, i1, j1) for (i0, i1), (j0, j1) in open_runs.items())
+    return sorted(out)
 
 
 #: How far under a place's lowest surface the ground round it lies (m): on the same plane as a floor of the place
@@ -840,6 +884,22 @@ CAR_WHEEL_M = (0.3, 0.17)
 CAR_WHEEL_CORNERS = 12
 
 
+#: Which way a town's car points (degrees, counter-clockwise from +X), by its front.
+CAR_TURN_DEG = {"+X": 0.0, "+Y": 90.0, "-X": 180.0, "-Y": -90.0}
+
+
+def _car_thing(car: dict, n: int) -> dict:
+    """A town's car as a thing for add_thing: its box long side along X, turned nose to its front."""
+    w, long, h = car["sizeM"]
+    return {
+        "id": f"town_car_{n}",
+        "label": "車",
+        "asset": car["asset"],
+        "turnDeg": CAR_TURN_DEG[car["front"]],
+        "placed": {"centreM": list(car["centreM"]), "sizeM": [long, w, h], "along": "X"},
+    }
+
+
 def _town_car(bm, car: dict, detail: bool = True) -> None:
     """A parked car of a town into `bm` (its nose to its front): a body; a cabin of glass leaning in to its roof,
     a pillar between the doors on each side; round wheels with their hubs; lamps, number plates and door mirrors.
@@ -1041,6 +1101,54 @@ def _town_streets(bm, streets: list[dict], level: float) -> None:
             face.material_index = slot
 
 
+#: What a place's road's sides are made of: its white lines, its gutters' slabs.
+ROADSIDE_SLOTS = ("白線", "敷石")
+
+
+def road_rects(objects) -> list[tuple]:
+    """A place's own road from above: x0, y0, x1, y1 and the height of each face of its grounds that looks up and
+    is asphalt (as its materials were told, add_place)."""
+    out = []
+    for o in objects:
+        if o.type != "MESH" or not o.get("nb_ground"):
+            continue
+        guessed = list(o.get("nb_place_materials") or [])
+        mw = o.matrix_world
+        turn = mw.to_3x3().inverted_safe().transposed()
+        for p in o.data.polygons:
+            if p.material_index < len(guessed) and guessed[p.material_index] == "アスファルト" and (turn @ p.normal).normalized().z > 0.9:
+                at = [mw @ o.data.vertices[i].co for i in p.vertices]
+                out.append((min(c.x for c in at), min(c.y for c in at), max(c.x for c in at), max(c.y for c in at), max(c.z for c in at)))
+    return out
+
+
+def add_roadside(objects):
+    """The sides of a place's own road (town.roadside: a white line and a gutter of concrete slabs along each edge)
+    as one mesh of flat faces just over the road, in the middle band as a town's streets are; None where the place
+    has no road."""
+    sides = roadside(road_rects(objects))
+    if not sides["lines"] and not sides["slabs"]:
+        return None
+    bm = bmesh.new()
+    for slot, over, strips in ((1, STREET_OVER_M, sides["slabs"]), (0, 2 * STREET_OVER_M, sides["lines"])):
+        for strip in strips:
+            half = strip["widthM"] / 2.0
+            a0, a1 = sorted((strip["fromM"], strip["toM"]))
+            c0, c1 = strip["atM"] - half, strip["atM"] + half
+            x0, y0, x1, y1 = (a0, c0, a1, c1) if strip["axis"] == "X" else (c0, a0, c1, a1)
+            z = strip["zM"] + over
+            bm.faces.new([bm.verts.new((x, y, z)) for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1))]).material_index = slot
+    material = tone_material("proxy_middle", lift=TONE_LIFT["middle"])
+    obj = _mesh_object(PREFIX + "place_roadside", bm, band_collection("middle"), material)
+    obj.data.materials.append(material)
+    obj["nb_place_materials"] = list(ROADSIDE_SLOTS)
+    # Part of the ground, as a town's streets: no line where it ends, no shadow of its own.
+    obj["nb_street"] = True
+    obj.visible_shadow = False
+    obj["nb_noshadow"] = True
+    return obj
+
+
 def add_surroundings(made: dict, points, camera_at, grounds=(), level: float = 0.0, height=None, hair: float = 0.0) -> tuple[list, dict]:
     """A town round the place (plan's surroundings, town.py): what of it stands beyond the place's things (`points`:
     standing_points) from the camera and off the place's `grounds` (ground_rects), as meshes in the middle band:
@@ -1112,8 +1220,17 @@ def add_surroundings(made: dict, points, camera_at, grounds=(), level: float = 0
         made_of("town_walls", bm, ("コンクリート",))
     if kept["cars"]:
         bm = bmesh.new()
-        for car in kept["cars"]:
-            _town_car(bm, car, near(car))
+        for n, car in enumerate(kept["cars"]):
+            # A near car as the kit's model of one where the plan found one (plan.town_models): the tool's own car is
+            # boxes on boxes, and three readers of three took the kit's for the better car (round body, wheel arches).
+            parts = add_thing(_car_thing(car, n), camera_at, coll) if car.get("asset") and near(car) else []
+            for part in parts:
+                part["nb_band"] = "middle"
+                if not part.data.materials:
+                    part.data.materials.append(material)
+                out.append(part)
+            if not parts:
+                _town_car(bm, car, near(car))
         made_of("town_cars", bm, TOWN_SLOTS)
     if kept["poles"]:
         bm = bmesh.new()
@@ -1700,6 +1817,8 @@ FLAT_AREA = 12.0
 FLAT_SHARE = 0.5
 #: …and its top at most this far above the place's lowest surface (a ground lies low; a flat roof is not one).
 GROUND_RISE = 3.0
+#: A ground that is no rectangle from above (under FLAT_SHARE of the box round it) is this wide (m) at least.
+GROUND_WIDE_M = 1.5
 FLAT = "白地"
 #: What a flat surface keeps: ベタ, glass and water are not ground.
 KEEP_ON_FLAT = ("黒い塗装", "ガラス", "水")
@@ -1726,14 +1845,30 @@ def _flat_and_large(obj, lowest: float) -> bool:
     scale = abs(mw.to_scale().x * mw.to_scale().y)
     ups = [p for p in obj.data.polygons if (turn @ p.normal).normalized().z > 0.9]
     up = sum(p.area * scale for p in ups)
-    if not (up >= FLAT_AREA and up >= FLAT_SHARE * footprint):
+    if up < FLAT_AREA:
         return False
-    # One surface, not many small tops apart (a classroom's desks are a mesh of 36 tops, not a ground).
-    boxes = []
-    for p in ups:
+
+    def box(p) -> tuple[float, float, float, float]:
         corners = [mw @ obj.data.vertices[i].co for i in p.vertices]
-        boxes.append((min(c.x for c in corners), min(c.y for c in corners), max(c.x for c in corners), max(c.y for c in corners)))
-    return largest_patch(boxes, (min(xs), min(ys), max(xs), max(ys))) >= FLAT_AREA
+        return (min(c.x for c in corners), min(c.y for c in corners), max(c.x for c in corners), max(c.y for c in corners))
+
+    bounds = (min(xs), min(ys), max(xs), max(ys))
+    boxes = [box(p) for p in ups]
+    if up < FLAT_SHARE * footprint:
+        # Not a rectangle from above (a lot with the street along it, an L of garden: under half of the box round
+        # it): then against the ground its faces cover. (2026-12-08: a lot of 20 × 15 m with its street of 88 × 6 m
+        # in one mesh, 46 % of its box, was no ground: its lawn a crown, bumped into clumps of leaves, and the
+        # building's shadow on it rounded off as a crown's shade, "a smooth blob".)
+        # (And wide: FLAT_AREA of it GROUND_WIDE_M across at least. The tops of a lot's low walls, 120 m of them in
+        # one mesh, are all that mesh covers from above, and joined make 12 m²: a strip, not a ground.)
+        over, cell = covered([box(p) for p in obj.data.polygons], bounds)
+        tops = covered(boxes, bounds)[0]
+        r = max(1, math.ceil(GROUND_WIDE_M / 2 / cell))
+        wide = sum(1 for i, j in tops if all((i + a, j + b) in tops for a in (-r, 0, r) for b in (-r, 0, r)))
+        if len(tops) < FLAT_SHARE * len(over) or wide * cell * cell < FLAT_AREA:
+            return False
+    # One surface, not many small tops apart (a classroom's desks are a mesh of 36 tops, not a ground).
+    return largest_patch(boxes, bounds) >= FLAT_AREA
 
 
 #: The grid (m, at least) the faces looking up are laid on to find the largest piece of surface they make.
@@ -1741,9 +1876,9 @@ PATCH_CELL_M = 0.25
 PATCH_MOST_CELLS = 40000
 
 
-def largest_patch(boxes, bounds) -> float:
-    """The area (m²) of the largest piece of surface that faces' boxes from above (x0, y0, x1, y1) make together
-    (touching cells of a grid over `bounds` joined)."""
+def covered(boxes, bounds) -> tuple[set, float]:
+    """The cells of a grid over `bounds` that faces' boxes from above (x0, y0, x1, y1) cover, and a cell's side
+    (m)."""
     x0, y0, x1, y1 = bounds
     cell = max(PATCH_CELL_M, math.sqrt(max(x1 - x0, 1e-6) * max(y1 - y0, 1e-6) / PATCH_MOST_CELLS))
     nx, ny = max(1, math.ceil((x1 - x0) / cell)), max(1, math.ceil((y1 - y0) / cell))
@@ -1754,6 +1889,13 @@ def largest_patch(boxes, bounds) -> float:
         for i in range(max(0, i0), min(nx, max(i1, i0 + 1))):
             for j in range(max(0, j0), min(ny, max(j1, j0 + 1))):
                 filled.add((i, j))
+    return filled, cell
+
+
+def largest_patch(boxes, bounds) -> float:
+    """The area (m²) of the largest piece of surface that faces' boxes from above (x0, y0, x1, y1) make together
+    (touching cells of a grid over `bounds` joined)."""
+    filled, cell = covered(boxes, bounds)
     best, seen = 0, set()
     for start in filled:
         if start in seen:
@@ -1993,11 +2135,17 @@ def build(plan: dict) -> dict:
         measured["figures"][fig["id"]] = [man]
     if plan.get("far"):
         measured["panorama"] = add_far(plan["far"])["panorama"]
+    if plan.get("detail") and measured.get("place"):
+        # A place's own road: its white lines and its gutters.
+        bpy.context.view_layer.update()
+        side = add_roadside(measured["place"])
+        if side is not None:
+            measured["surroundings"] = [side]
     around = plan.get("surroundings")
     if around and around.get("kind") == "town":
         # A town round the place, beyond what the place holds (so it hides none of it).
         bpy.context.view_layer.update()
-        measured["surroundings"], measured["around"] = add_surroundings(
+        town_meshes, measured["around"] = add_surroundings(
             around,
             standing_points(measured["place"]),
             plan["camera"]["positionM"],
@@ -2006,6 +2154,7 @@ def build(plan: dict) -> dict:
             ground_height(measured["place"]),
             hair=hair_width(plan),
         )
+        measured["surroundings"] = [*(measured.get("surroundings") or []), *town_meshes]
     indoor = (plan.get("develop") or {}).get("lighting", {}).get("setting") == "indoor"
     # (A room with far layers out of its windows stands on that ground too: under its town's skyline the paper's
     # white read as a void below the horizon, T18.)

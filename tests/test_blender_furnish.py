@@ -97,6 +97,13 @@ def test_things_standing_on_one_rug_are_each_their_own_piece():
     # Not one 6 m piece: the rug, the sofa (2.4 m, its back joined to its seat) and the chair with its leaves, each
     # apart.
     assert found == [(0.8, 0.82), (2.4, 0.8), (6.0, 0.01)]
+    # A kit's plant is one thing whatever its loose parts (a tree's leaves are hundreds of thousands of cards: one by
+    # one, a room under 13 such trees did not come out in an hour, 2026-12-08).
+    obj["nb_kit_plant"] = "kit:tree"
+    bpy.context.view_layer.update()
+    whole = pieces(obj)
+    assert len(whole) == 1 and len(whole[0]["verts"]) == len(mesh.vertices)
+    assert round(whole[0]["max"].x - whole[0]["min"].x, 2) == 6.0
 
 
 @needs_blender

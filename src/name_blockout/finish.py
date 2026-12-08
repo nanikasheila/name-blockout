@@ -19,6 +19,8 @@ So the tones are finished in two parts (numbers only; develop.py calls in here):
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 
 from .lines import fragments
@@ -132,12 +134,19 @@ def surface_mode(index: np.ndarray, keys: np.ndarray, where: np.ndarray) -> np.n
 
 
 def finish_tones(
-    density: np.ndarray, shown: np.ndarray, marks: np.ndarray | None = None, steps=TONE_STEPS, keys: np.ndarray | None = None
+    density: np.ndarray,
+    shown: np.ndarray,
+    marks: np.ndarray | None = None,
+    steps=TONE_STEPS,
+    keys: np.ndarray | None = None,
+    apart: np.ndarray | None = None,
 ) -> tuple[np.ndarray, dict]:
     """The tones in steps: `density` 0 white … 1 black, `shown` where the picture has something (the sky left as
     it is), `marks` where marks drawn on purpose are kept (None: everywhere), `keys` each pixel's surface (≥ 0; a
-    face's tone is the step most of it has, as a screen tone is laid on a face: none where < 0). Returns the
-    densities and a report (how many greys before and after, how many pixels were marks)."""
+    face's tone is the step most of it has, as a screen tone is laid on a face: none where < 0), `apart` what keeps
+    its own values whatever the picture's greys come to (a model's leaves in their three values: neither counted
+    among the picture's greys or its white, nor lightened with them). Returns the densities and a report (how many
+    greys before and after, how many pixels were marks)."""
     d = np.clip(density, 0.0, 1.0).astype(np.float32)
     mass = d
     for _ in range(MASS_PASSES):
@@ -145,11 +154,17 @@ def finish_tones(
     # Each pixel's step, then each step's edge made clean: the step most of those round it have (wider first, then
     # close), so an edge runs smoothly between two steps (no ramp of steps between them, as a blur would leave).
     index = to_steps(mass, steps)
+    own = index
     for r in EDGE_RS:
         index = clean_edges(index, r)
     lightened = 0
     if keys is not None:
-        index = surface_mode(index, keys, shown & (keys >= 0))
+        # (A face's step from its own pixels, as they were before the edges were cleaned: seen in pieces between a
+        # tree's leaves, its pieces took the leaves' steps there, and the wall's tone changed with how the leaves
+        # in front of it were drawn. 2026-12-08, the garden: a near wall toned or white, a window's glass dense or
+        # white, by the leaves' black alone.)
+        faces = shown & (keys >= 0)
+        index = np.where(faces, surface_mode(own, keys, faces), index)
     s = np.asarray(steps, dtype=np.float32)
     out = s[index]
     # A mark stands out of the tones round it: a pixel as dense as a step within TOOTH_R of it is a tooth of that
@@ -165,7 +180,17 @@ def finish_tones(
     marked = to_steps(d[mark], steps)
     if keys is not None:
         # Lighter all together (the marks with their faces: a mark is told against its face's own step).
-        index, lightened = lighten(index, shown, len(steps))
+        if apart is None or not apart.any():
+            index, lightened = lighten(index, shown, len(steps))
+        else:
+            # (Counted as the picture's black is. 2026-12-08, the garden: with a third of the picture a tree's leaves,
+            # their shade's tone took the darkest grey over MOST_DARK and every grey went a step lighter, "the far
+            # houses' windows blots with no edge, the walls in shade gone", two readers of three for the leaves
+            # kept apart.)
+            counted = index.copy()
+            counted[apart] = len(steps) - 1
+            counted, lightened = lighten(counted, shown, len(steps))
+            index = np.where(apart, index, counted)
         out = s[index]
         marked = np.where((marked >= 1) & (marked <= len(steps) - 2), np.maximum(marked.astype(np.int64) - lightened, 0), marked)
     out[mark] = s[marked]
@@ -252,10 +277,10 @@ def spread_tones(
             else:
                 by_face = at[np.argsort(faces.ravel()[at], kind="stable")]
                 _, starts = np.unique(faces.ravel()[by_face], return_index=True)
-                groups = np.split(by_face, starts[1:])
+                groups = [g for g in np.split(by_face, starts[1:]) if g.size]  # (none free: nothing to move)
                 groups.sort(key=lambda g: -float(np.median(distance.ravel()[g])))
                 sizes = np.cumsum([g.size for g in groups])
-                far = np.concatenate(groups[: int(np.searchsorted(sizes, over)) + 1])
+                far = np.concatenate(groups[: int(np.searchsorted(sizes, over)) + 1]) if groups else at
             index.ravel()[far] = k - 1
             moved.ravel()[far] = True
     changed = shown & (to_steps(out, steps).astype(np.int64) != index)
@@ -844,6 +869,72 @@ def leaf_light(facing: np.ndarray, massed: np.ndarray, px_per_mm: float) -> np.n
     share = min(max(float(lit[massed].mean()), LEAF_LIT_SHARE[0]), LEAF_LIT_SHARE[1])
     bar = float(np.quantile(score[massed], 1.0 - share))
     return massed & (score > bar)
+
+
+#: A kit's plant's own leaves in the sun, in three values by the light on them, gathered over this far round each (mm
+#: on the paper: a tuft's width, not a leaf's): the lightest value where it is over LEAF_EACH_LIT, black where it is
+#: under LEAF_EACH_BLACK, the shade's tone between.
+#: (2026-12-08, pairs differing in the leaves alone, three fresh readers each time. In two values (in the sun the
+#: lightest, out of it black: two thirds and one third of a crown, the shade's tone on 0.5 % of it) a tree on a white
+#: lawn was "black blots on white, the crown's edge lost in the ground", "a worm-eaten pattern". In three (a third, a
+#: half, a fifth of that crown): "the crown's mass and place can be read", six readers of six on the place kept
+#: aside, two of three on the garden the tool was tuned on, the third for the two values there: "white, tone and
+#: black part the crown from the grey roofs". Either way "the trees are redrawn": no tuft has an edge.)
+LEAF_EACH_GATHER_MM = 0.35
+LEAF_EACH_LIT = 0.5
+LEAF_EACH_BLACK = 0.3
+
+
+def leaf_each(masses: np.ndarray, own: np.ndarray, light: np.ndarray, px_per_mm: float) -> np.ndarray:
+    """`masses` (leaf_masses' three values) with the leaves in `own` drawn as the light finds them (`light`: the
+    render's, 0 dark … 1 lit), tuft by tuft: the lightest value (0), the shade's tone (1) or black (2) by
+    LEAF_EACH_LIT and LEAF_EACH_BLACK. Nothing of them is gathered into a mass and no gap between them is closed: a
+    model's own leaves, between which its trunk and boughs show."""
+    if not own.any():
+        return masses
+    r = max(1, round(LEAF_EACH_GATHER_MM * px_per_mm))
+    gathered = box_sum(np.where(own, light, 0.0).astype(np.float64), r) / np.maximum(box_count(own, r), 1)
+    value = np.where(gathered > LEAF_EACH_LIT, 0, np.where(gathered < LEAF_EACH_BLACK, 2, 1))
+    return np.where(own, value, masses)
+
+
+#: A trial (touch.TRIALS naturalOutline; not the author's standard, which draws a plant by its shade): the outer
+#: edge of a model's own leaves as a pen would ring a crown. The leaves softened by this (mm on the page, a
+#: gaussian's sigma) and cut at this level are the crown; its pieces and its holes under this square (mm) are not
+#: ringed.
+#: (2026-12-08, three readers, two pictures, pairs differing in this line alone: the ringed one all six times, by
+#: 1–2 of 3, "the tree parts from the building and the roof", "five shrubs can be counted"; the score 3 as before:
+#: "an amoeba's edge, not a tuft's", "the trunk and boughs are not read".)
+LEAF_OUTLINE_SOFT_MM = 0.35
+LEAF_OUTLINE_LEVEL = 0.4
+LEAF_OUTLINE_LEAST_MM = 1.5
+
+
+def soft(a: np.ndarray, sigma: float) -> np.ndarray:
+    """`a` under a gaussian of `sigma` pixels (to three sigmas, the picture's edge carried on)."""
+    r = max(1, math.ceil(3 * sigma))
+    k = np.exp(-0.5 * (np.arange(-r, r + 1) / max(sigma, 1e-6)) ** 2)
+    k /= k.sum()
+    out = a.astype(np.float32)
+    for axis in (0, 1):
+        pad = [(0, 0), (0, 0)]
+        pad[axis] = (r, r)
+        p = np.pad(out, pad, mode="edge")
+        n = out.shape[axis]
+        out = sum(w * np.take(p, np.arange(i, i + n), axis=axis) for i, w in enumerate(k.astype(np.float32)))
+    return out
+
+
+def leaf_outline(own: np.ndarray, px_per_mm: float, width: int) -> np.ndarray:
+    """Where a line `width` pixels wide runs just inside the edge of the crowns a model's `own` leaves make
+    (LEAF_OUTLINE_*): round a crown, not round each leaf, a stray leaf or a gap between leaves."""
+    if not own.any():
+        return np.zeros_like(own)
+    crown = soft(own, LEAF_OUTLINE_SOFT_MM * px_per_mm) > LEAF_OUTLINE_LEVEL
+    least = round((LEAF_OUTLINE_LEAST_MM * px_per_mm) ** 2)
+    crown |= fragments(~crown, least)
+    crown &= ~fragments(crown, least)
+    return crown & (box_count(~crown, max(1, width)) > 0)
 
 
 def leaf_masses(

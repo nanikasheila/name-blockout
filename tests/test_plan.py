@@ -99,3 +99,31 @@ def test_default_far_out_of_a_room_is_a_town():
     # Out of a room's windows: a town's skyline (the author names the room, not what its windows look on).
     assert [layer["kind"] for layer in default_far(shot, indoor=True)] == ["skyline"]
     assert default_far(shot, indoor=True) == default_far(shot, indoor=True)
+
+
+def test_a_towns_cars_take_the_kits_models(tmp_path):
+    """A town's cars are given the kit's models (a minivan a van's, the rest a car's), each credited once; with no
+    kit, or none of the kind, the town is as it was (the tool's own car)."""
+    from name_blockout.assets import read_assets
+    from name_blockout.plan import town_models
+
+    kit = tmp_path / "kit"
+    kit.mkdir()
+    things = [
+        {"name": "kit:sedan", "file": "sedan.glb", "kinds": ["car"], "sizeM": [2.55, 1.5, 1.3], "turnDeg": 90, "license": "CC0-1.0"},
+        {"name": "kit:van", "file": "van.glb", "kinds": ["van"], "sizeM": [2.75, 1.5, 1.35], "turnDeg": 90, "license": "CC0-1.0"},
+    ]
+    (kit / "素材.json").write_text(json.dumps({"assets": things}), encoding="utf-8")
+    cars = [
+        {"centreM": [0, 0, 0], "sizeM": [1.75, 4.6, 1.45], "kind": "sedan", "front": "-Y"},
+        {"centreM": [5, 0, 0], "sizeM": [1.75, 4.7, 1.85], "kind": "minivan", "front": "+Y"},
+        {"centreM": [9, 0, 0], "sizeM": [1.48, 3.4, 1.72], "kind": "kei", "front": "+Y"},
+    ]
+    town = {"kind": "town", "houses": [], "cars": cars}
+    made, models = town_models(town, read_assets(kit)[0])
+    assert [c["asset"]["name"] for c in made["cars"]] == ["kit:sedan", "kit:van", "kit:sedan"]
+    assert made["cars"][0]["asset"]["file"] == str(kit / "sedan.glb") and made["cars"][0]["asset"]["turnDeg"] == 90.0
+    assert [m.name for m in models] == ["kit:sedan", "kit:van"] and "asset" not in cars[0]
+    assert town_models(town, []) == (town, [])
+    only_vans, models = town_models(town, [a for a in read_assets(kit)[0] if a.name == "kit:van"])
+    assert ["asset" in c for c in only_vans["cars"]] == [False, True, False] and len(models) == 1

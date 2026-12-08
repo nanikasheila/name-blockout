@@ -110,6 +110,8 @@ def test_develop_example(tmp_path):
     light = next(c for c in check["checks"] if c["name"] == "影の向き")
     assert r["pass"] and light["pass"] and light["tested"] >= 2, light
     assert light["faces"]["shadow"][1] >= 20 and light["faces"]["sunny"][1] >= 20, light
+    # (Outdoors the joints end where they crowd, as before.)
+    assert "jointsToWall" not in light["lines"], light["lines"]
     # The check sees a wrong light: the shadows the other way round fail it (the scene is still the one built).
     from name_blockout.blender.develop import shadow_check
 
@@ -198,6 +200,9 @@ def test_develop_under_a_ceiling_light(tmp_path):
     assert r["pass"] and light["pass"], light
     assert light["shadowSide"][1] == 0 and light["sunnySide"][1] == 0 and light["faces"]["sunny"][1] >= 20, light
     assert "天井の明かり" in r["note"]
+    # A room's floor keeps its joints to its wall, not ended where they crowd (2026-12-08: a strip of bare floor
+    # before the wall, "another floor, the sofas afloat"; three readers of three chose them run to the wall).
+    assert light["lines"].get("jointsToWall") is True, light["lines"]
 
 
 @needs_blender
@@ -364,11 +369,10 @@ def _desk_blend(folder: Path) -> None:
 
 
 @needs_blender
-def test_the_floor_under_a_desk_is_black(tmp_path):
-    """The floor under a desk (covered by its top 0.7 m up, closed by its panels) is ベタ, though within CONTACT_M
-    its sky is open (r7: no ベタ under the desks of an office and a classroom); the foot of the room's corners not."""
-    import numpy as np
-
+def test_in_a_room_the_floor_under_a_desk_is_no_black_bar(tmp_path):
+    """In a room the floor under a desk keeps its shade's tone: no ベタ on a floor or a top (2026-12-08: the black
+    under a desk and the sofas read as "a vent or a stand", and three readers of three, in two rooms, chose the
+    picture without it; r7 had asked for it). The picture's black is on standing faces."""
     from name_blockout.blender.picture import load
     from name_blockout.camera import fit_camera
     from name_blockout.pipeline import run_blockout
@@ -384,7 +388,6 @@ def test_the_floor_under_a_desk_is_black(tmp_path):
     take = tmp_path / "blockout" / "panel1" / r["take"]
     check = json.loads((take / "check.json").read_text(encoding="utf-8"))
     tones = next(c["tones"] for c in check["checks"] if "tones" in c)
-    assert tones["betaShare"] > 0.002, tones
     plan = json.loads((take / "plan.json").read_text(encoding="utf-8"))
     desk = next(o for o in plan["objects"] if o["id"] == "o2")["placed"]
     tone = load(take / "render" / "トーン.png")
@@ -395,7 +398,14 @@ def test_the_floor_under_a_desk_is_black(tmp_path):
     under = [camera.project((cx + dx, cy + dy, 0.01)) for dx in (-0.3, 0.0, 0.3) for dy in (-0.1, 0.0, 0.1)]
     seen = [(round(q[1] * sy), round(q[0] * sx)) for q in under if q is not None]
     seen = [(y, x) for y, x in seen if 0 <= y < tone.shape[0] and 0 <= x < tone.shape[1]]
-    assert seen and np.mean([tone[y, x, 0] < 0.05 for y, x in seen]) > 0.5, [tone[y, x, 0] for y, x in seen]
+    assert seen and not any(tone[y, x, 0] < 0.05 for y, x in seen), [tone[y, x, 0] for y, x in seen]
+    # (What black the picture has is still reported.)
+    assert "betaShare" in tones
+    # The author's default in a room: the near shadows hatched over their tone, as far as the strokes stay under
+    # 5 cm apart in the place (hatchMostM: farther than this room's near shadows).
+    said = next(c["touch"] for c in check["checks"] if "touch" in c)
+    most = next(c["lines"] for c in check["checks"] if "lines" in c)["hatchMostM"]
+    assert said["shade"] == "both" and said["hatchShare"] > 0 and most > 3.0, (said, most)
 
 
 @needs_blender
@@ -773,6 +783,19 @@ def test_the_default_hatches_the_near_shadows_only():
     van = np.array([[6.5, 6.5 * HATCH_REACH, 15.0, 20.0]], dtype=np.float32)
     assert hatch_reach(van, 20.0, "both", 6.5).tolist() == [[1.0, 1.0, 0.0, 0.0]]
     assert hatch_reach(van, 20.0, "both").tolist() == [[1.0, 1.0, 1.0, 1.0]]
+    # …and no farther than where the strokes come 5 cm apart in the place (2026-12-08: a café from 21–30 m above,
+    # nothing nearer, its building's shadow hatched 15 cm apart: "a striped sheet").
+    from name_blockout.blender.develop import HATCH_PITCH_MOST_M, hatch_most
+
+    most = hatch_most(2067.0, 12.05)  # a 35 mm lens on a page 2126 px wide, strokes 1.02 mm apart at 300 dpi
+    assert abs(most - HATCH_PITCH_MOST_M * 2067.0 / 12.05) < 1e-9 and 8.0 < most < 9.0
+    above = np.array([[21.0, 25.0, 31.0]], dtype=np.float32)
+    assert hatch_reach(above, 21.07, "both", 21.07).tolist() == [[1.0, 1.0, 1.0]]
+    assert hatch_reach(above, 21.07, "both", 21.07, most).tolist() == [[0.0, 0.0, 0.0]]
+    # A room's near shadows stay hatched (the nearest things 4 m off, a 30 mm lens: as far as 6 m before and after).
+    room = np.array([[3.0, 5.9, 9.0]], dtype=np.float32)
+    assert hatch_reach(room, 4.0, "both", 4.0, hatch_most(1780.0, 12.05)).tolist() == [[1.0, 1.0, 0.0]]
+    assert hatch_reach(room, 4.0, "hatch", 4.0, 1.0).tolist() == [[1.0, 1.0, 1.0]]  # hatching alone: as before
 
 
 @needs_blender
@@ -835,6 +858,138 @@ def test_where_two_materials_meet_on_a_ground_the_edge_is_marked():
     plain = bpy.data.meshes.new("plain")
     plain.from_pydata(verts, [], [(0, 1, 5, 4), (1, 2, 6, 5)])
     assert mark_material_borders(bpy.data.objects.new("plain", plain)) == 0
+
+
+@needs_blender
+def test_a_ground_that_is_no_rectangle_from_above_is_a_ground():
+    """A lot with the street along it in one mesh (under half of the box round it) is a ground all the same: its
+    lawn a ground's, not a crown's. A table's tops spread over a floor's width, or a low frame round a lot, are not."""
+    import bpy
+
+    from name_blockout.blender.scene import _flat_and_large
+
+    def thing(name: str, slabs, walls=()) -> object:
+        verts, faces = [], []
+        for (x0, y0), (x1, y1), z in slabs:
+            n = len(verts)
+            verts += [(x0, y0, z), (x1, y0, z), (x1, y1, z), (x0, y1, z)]
+            faces.append((n, n + 1, n + 2, n + 3))
+        for (x0, y0), (x1, y1), z0, z1 in walls:
+            n = len(verts)
+            verts += [(x0, y0, z0), (x1, y1, z0), (x1, y1, z1), (x0, y0, z1)]
+            faces.append((n, n + 1, n + 2, n + 3))
+        mesh = bpy.data.meshes.new(name)
+        mesh.from_pydata(verts, [], faces)
+        mesh.update()
+        return bpy.data.objects.new(name, mesh)
+
+    # A lot of 20 × 15 m, a street of 88 × 6 m along it: 46 % of the box round the two.
+    lot = thing("lot_and_street", [((-6, -3), (14, 12), 0.0), ((-40, -9), (48, -3), -0.02)])
+    assert _flat_and_large(lot, -0.02)
+    # A rectangle, as before.
+    assert _flat_and_large(thing("lawn", [((0, 0), (6, 4), 0.0)]), 0.0)
+    # Tops apart (four tables of 4 m² at the corners of a hall) are no ground: no piece of 12 m².
+    tables = thing("tables", [((x, y), (x + 2, y + 2), 0.7) for x in (0, 18) for y in (0, 10)])
+    assert not _flat_and_large(tables, 0.0)
+    # A lot's low walls in one mesh (0.4 m thick, 120 m of them along a street and up two sides): their tops are all
+    # the mesh covers from above and joined make 12 m², but a strip is no ground.
+    runs = [((0, 0), (120, 0.4)), ((0, 0.4), (0.4, 11)), ((60, 0.4), (60.4, 11))]
+    tops = [(lo, hi, 1.8) for lo, hi in runs]
+    sides = [w for (x0, y0), (x1, y1) in runs for w in (((x0, y0), (x1, y0), 0.0, 1.8), ((x0, y1), (x1, y1), 0.0, 1.8))]
+    assert not _flat_and_large(thing("lot_walls", tops, sides), 0.0)
+    # A low fence round a lot, a step of 13 m² at its gate: under half of what its faces cover is looking up.
+    rails = [((0, 0), (40, 0), 0.0, 1.0), ((40, 0), (40, 30), 0.0, 1.0), ((40, 30), (0, 30), 0.0, 1.0), ((0, 30), (0, 0), 0.0, 1.0)]
+    fence = thing("fence", [((1, 1), (7.5, 3), 0.1)], rails)
+    assert not _flat_and_large(fence, 0.0)
+
+
+@needs_blender
+def test_a_lot_with_its_street_keeps_the_town_off_what_it_covers_not_off_the_box_round_it():
+    """The place's own ground as the town keeps off it (ground_rects): a lot and its street in one mesh are the two
+    rectangles they cover, so the land beside the lot along the street is the town's to stand on."""
+    import bpy
+
+    from name_blockout.blender.scene import cell_rects, ground_rects
+
+    def ground(name: str, slabs) -> object:
+        verts, faces = [], []
+        for (x0, y0), (x1, y1), z in slabs:
+            n = len(verts)
+            verts += [(x0, y0, z), (x1, y0, z), (x1, y1, z), (x0, y1, z)]
+            faces.append((n, n + 1, n + 2, n + 3))
+        mesh = bpy.data.meshes.new(name)
+        mesh.from_pydata(verts, [], faces)
+        mesh.update()
+        obj = bpy.data.objects.new(name, mesh)
+        obj["nb_ground"] = True
+        return obj
+
+    # A T of cells: a street three rows deep, a lot on it; cells apart come apart.
+    street_and_lot = {(i, j) for i in range(20) for j in range(3)} | {(i, j) for i in range(5, 12) for j in range(3, 9)}
+    assert cell_rects(street_and_lot) == [(0, 0, 20, 3), (5, 3, 12, 9)]
+    assert cell_rects({(0, 0), (1, 0), (3, 0), (0, 1), (1, 1), (0, 3)}) == [(0, 0, 2, 2), (0, 3, 1, 4), (3, 0, 4, 1)]
+    assert cell_rects(set()) == []
+
+    def on(rects, x: float, y: float) -> bool:
+        return any(x0 <= x <= x1 and y0 <= y <= y1 for x0, y0, x1, y1 in rects)
+
+    # A lot of 20 × 15 m, a street of 88 × 6 m along it.
+    rects = ground_rects([ground("lot_and_street", [((-6, -3), (14, 12), 0.0), ((-40, -9), (48, -3), -0.02)])])
+    assert len(rects) == 2, rects
+    for want in ((-40, -9, 48, -3), (-6, -3, 14, 12)):
+        assert any(all(abs(a - b) <= 0.26 for a, b in zip(r, want, strict=True)) for r in rects), rects
+    assert on(rects, 4, 5) and on(rects, -30, -6) and on(rects, 40, -6)  # the lot, the street
+    assert not on(rects, -25, 5) and not on(rects, 30, 5)  # the land on either side of the lot
+    # A rectangle is its box, as before; and what is no ground is not told.
+    lawn = ground("lawn", [((0, 0), (6, 4), 0.0)])
+    assert ground_rects([lawn]) == [(0.0, 0.0, 6.0, 4.0)]
+    del lawn["nb_ground"]
+    assert ground_rects([lawn]) == []
+
+
+@needs_blender
+def test_a_places_road_gets_its_lines_and_gutters_and_a_lawn_none():
+    """The sides of a place's own road (add_roadside): from its ground's asphalt faces that look up, one mesh of
+    white lines and gutter slabs just over the road, part of the ground (no shadow, no line at its end); a place
+    with no road gets none."""
+    import bpy
+
+    from name_blockout.blender.scene import ROADSIDE_SLOTS, add_roadside, reset, road_rects
+
+    reset()
+
+    def ground(name: str, slabs, guessed) -> object:
+        verts, faces = [], []
+        for (x0, y0), (x1, y1), z, _ in slabs:
+            n = len(verts)
+            verts += [(x0, y0, z), (x1, y0, z), (x1, y1, z), (x0, y1, z)]
+            faces.append((n, n + 1, n + 2, n + 3))
+        mesh = bpy.data.meshes.new(name)
+        mesh.from_pydata(verts, [], faces)
+        for g in guessed:
+            mesh.materials.append(bpy.data.materials.new(g))
+        for poly, slab in zip(mesh.polygons, slabs, strict=True):
+            poly.material_index = slab[3]
+        mesh.update()
+        obj = bpy.data.objects.new(name, mesh)
+        bpy.context.scene.collection.objects.link(obj)
+        obj["nb_ground"] = True
+        obj["nb_place_materials"] = guessed
+        return obj
+
+    lot = ground("lot_and_street", [((-6, -3), (14, 12), 0.0, 0), ((-40, -9), (48, -3), -0.02, 1)], ["芝", "アスファルト"])
+    bpy.context.view_layer.update()
+    assert [tuple(round(v, 2) for v in r) for r in road_rects([lot])] == [(-40.0, -9.0, 48.0, -3.0, -0.02)]
+    side = add_roadside([lot])
+    assert list(side["nb_place_materials"]) == list(ROADSIDE_SLOTS) and side["nb_street"] and side["nb_noshadow"]
+    slots = [p.material_index for p in side.data.polygons]
+    assert slots.count(0) == 2 and slots.count(1) == 2 * 147  # two lines; 88 m of slabs of 0.6 m a side
+    zs = [v.co.z for v in side.data.vertices]
+    assert -0.02 < min(zs) and max(zs) < 0.0
+    ys = [v.co.y for v in side.data.vertices]
+    assert abs(min(ys) + 9.0) < 1e-4 and abs(max(ys) + 3.0) < 1e-4
+    lawn = ground("lawn", [((0, 0), (30, 8), 0.0, 0)], ["芝"])
+    assert road_rects([lawn]) == [] and add_roadside([lawn]) is None
 
 
 @needs_blender
@@ -990,10 +1145,9 @@ def test_develop_from_above_roof_white_windows_dark_lines_black(tmp_path):
     lot = bpy.data.objects["site_ground"]
     assert lot["nb_place_materials"] == ["芝", "敷石"] and sum(m.value for m in lot.data.attributes["freestyle_edge"].data) == 1
     lawn, paving = at((-3.0, -12.0, 0.0)), at((6.0, -12.0, 0.0))
-    # (A picture with little white: its lightest grey, the paving's 10 %, is left white; finish.lighten. The lawn's
-    # 30 % then covers most of the picture, a grey sheet: in the sun, it goes a step lighter, to 10 %, still a lawn
-    # beside the white paving; finish.spread_tones.)
-    assert abs(tone[lawn][0] - 0.9) < 0.01 and tone[paving][0] > 0.99, (tone[lawn], tone[paving])
+    # (A picture with little white: its lightest grey, the paving's and the sunlit lawn's 10 %, is left white;
+    # finish.lighten. The lawn is told from the paving by the line between them and by its blades.)
+    assert tone[lawn][0] > 0.99 and tone[paving][0] > 0.99, (tone[lawn], tone[paving])
     lines = load(tmp_path / "案" / "panel1" / r["take"] / "線画.png")
     y, x = at((0.0, -12.0, 0.0))  # on the lawn's edge against the paving, before the house
     assert lines[y - 3 : y + 4, x - 3 : x + 4, 3].max() > 0.9
@@ -1062,7 +1216,7 @@ def test_develop_with_the_shadows_hatched(tmp_path):
     tone, lines, shade = (load(takes / f"{n}.png") for n in ("トーン", "線画", "影"))
     # Tones in 10 % steps.
     assert {round(float(v), 2) for v in 1.0 - tone[tone[..., 3] > 0.5][:, 0]} <= {round(i / 10, 2) for i in range(11)}
-    # The lawn in the house's shadow: its lit tone (芝 0.25), hatched over (a quarter of it inked or so, with the
+    # The lawn in the house's shadow: its lit tone (芝 0.15), hatched over (a quarter of it inked or so, with the
     # lawn's blades).
     camera = fit_camera(shot)
 
@@ -1077,15 +1231,17 @@ def test_develop_with_the_shadows_hatched(tmp_path):
     inked = np.mean([lines[max(0, y - 8) : y + 9, max(0, x - 8) : x + 9, 3].mean() for y, x in shaded])
     assert 0.12 < inked < 0.6, inked
 
-    # No touch said: the author's default, a shadow's tone with the near shadows hatched over it (here all the
-    # shadows are near: hatched as with "hatch").
+    # No touch said: the author's default, a shadow's tone with the near shadows hatched over it. Here, from 15 m
+    # above and 30 m off, none is near: the strokes would lie more than 5 cm apart on the lawn (stripes laid on the
+    # ground, 2026-12-08), so the shadows keep their tone alone.
     data["shots"][0]["look"].pop("touch")
     data["shots"][0]["output"] = {}
     (tmp_path / "指示.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
     r = run_blockout(tmp_path / "指示.json", log=lambda *_: None, develop=True, keep_ng=True)[0]
     check = json.loads((tmp_path / "blockout" / "panel1" / r["take"] / "check.json").read_text(encoding="utf-8"))
     both = next(c["touch"] for c in check["checks"] if "touch" in c)
-    assert both["shade"] == "both" and 0 < both["hatchShare"] <= said["hatchShare"], (both, said)
+    most = next(c["lines"] for c in check["checks"] if "lines" in c)["hatchMostM"]
+    assert both["shade"] == "both" and both["hatchShare"] == 0 and most < 15.0, (both, most)
 
 
 @needs_blender
@@ -1223,11 +1379,11 @@ def test_develop_a_town_round_the_place_and_a_tree_by_its_shade(tmp_path):
     y, x = at((-8.7, -8.7, 0.9))
     assert alpha[y - 4 : y + 5, x - 4 : x + 5].max() > 0.9
     # Where it meets the lawn the lawn is a little darker (足もとの暗がり): in the light round its foot, the
-    # lawn's tone (0.25: the 30 % screen tone) the next tone deeper over a little of it, the most of it its own tone.
+    # lawn's tone (0.15: the 10 % screen tone) the next tone deeper over a little of it, the most of it its own tone.
     y, x = at((-8.0, -8.0, 0.0))
     foot = (slice(y - 45, y + 46), slice(x - 60, x + 61))
     lawn = tone[foot][..., 0][~shade[foot]]
-    own, deeper = ((np.abs(lawn - v) < 0.01).sum() for v in (0.7, 0.5))
+    own, deeper = ((np.abs(lawn - v) < 0.01).sum() for v in (0.9, 0.7))
     assert own > 5 * deeper > 0, (own, deeper)
     # The air between thins what is far off: nothing up to 30 m, 0.6 of the density from 90 m on…
     from name_blockout.blender.develop import air
@@ -1459,11 +1615,13 @@ def test_develop_a_street_of_the_town_laid_over_the_places_lawn(tmp_path):
     assert abs(tone[y, x, 0] - 0.5) < 0.01, tone[y, x]  # the road on the lawn (アスファルト 0.46 as the 50 % screen tone)
     assert alpha[y - 12 : y + 13, x - 12 : x + 13].max() < 0.05  # no blades on it
     y, x = at((-6.0, -4.0, 0.0))
-    assert abs(tone[y, x, 0] - 0.7) < 0.01 and alpha[y - 12 : y + 13, x - 12 : x + 13].max() > 0.9  # the lawn beside it
+    # The lawn beside it: the lightest screen tone (芝 0.15 as 10 %), with its blades.
+    assert abs(tone[y, x, 0] - 0.9) < 0.01 and alpha[y - 12 : y + 13, x - 12 : x + 13].max() > 0.9
     y, x = at((6.0, -10.0, 0.0))
     # The place's paving stays (in the light or a shadow; its grain's dots apart).
     paving = sorted(float(v) for v in tone[y - 4 : y + 5, x - 4 : x + 5, 0].ravel())[40]
-    assert 0.85 < paving < 0.92 or 0.45 < paving < 0.52, paving  # (敷石 0.1, its shadow 0.6: the 50 % tone)
+    # (敷石 0.1; its shadow the 50 % tone, or the 30 % where the picture's largest grey was spread a step lighter.)
+    assert 0.85 < paving < 0.92 or 0.45 < paving < 0.52 or 0.68 < paving < 0.72, paving
     # The white line 0.6 m in from the street's edge (y −7.5), on the lawn's side only.
     y, x = at((-6.0, -8.1, 0.0))
     assert tone[y - 3 : y + 4, x - 3 : x + 4, 0].max() > 0.95 and tone[y - 3 : y + 4, x - 3 : x + 4, 0].min() < 0.7
@@ -1559,6 +1717,42 @@ def test_texture_lines_end_where_they_close_up_into_a_net():
     sparse = np.zeros((h, w), dtype=bool)
     sparse[::80, :] = True
     assert crowded_from(sparse, distance, seen) == float("inf")
+
+
+@needs_blender
+def test_the_ground_ends_its_joints_where_they_crowd_and_a_far_wall_keeps_its_windows():
+    import numpy as np
+
+    from name_blockout.blender.develop import joints_end
+
+    # The left half a ground running away (2 m off at the bottom, 60 m at the top, joints every 1 m); the right
+    # half a row of houses standing 50–55 m off, a window's frame every few pixels: at their distance the lines of
+    # the standing faces cover more of what is seen than the share that makes a net of a floor's joints.
+    h, w = 400, 300
+    half = w // 2
+    distance = np.empty((h, w))
+    distance[:, :half] = np.geomspace(60.0, 2.0, h)[:, None]
+    distance[:, half:] = np.linspace(55.0, 50.0, h)[:, None]
+    facing_up = np.zeros((h, w), dtype=bool)
+    facing_up[:, :half] = True
+    textured = np.zeros((h, w), dtype=bool)
+    for m in np.arange(2.0, 60.0, 1.0):
+        textured[int(np.argmin(np.abs(distance[:, 0] - m))), :half] = True
+    textured[::8, half:] = True
+    textured[:, half::8] = True
+    seen = np.ones((h, w), dtype=bool)
+    crowd, kept = joints_end(textured, distance, seen, facing_up, False)
+    assert 5.0 < crowd < 50.0
+    ground = facing_up & textured
+    assert kept[ground & (distance < crowd)].min() == 1.0 and kept[ground & (distance > crowd * 1.11)].max() == 0.0
+    # The houses' lines are all kept, though they stand farther off than where the ground's joints end.
+    assert distance[~facing_up].min() > crowd * 1.11 and kept[~facing_up].min() == 1.0
+    # With no ground in the picture nothing ends, however many lines the houses have.
+    alone, all_kept = joints_end(textured, distance, seen & ~facing_up, facing_up, False)
+    assert alone == float("inf") and all_kept.min() == 1.0
+    # A room's floor keeps its joints to its wall: the distance is still told.
+    room, to_wall = joints_end(textured, distance, seen, facing_up, True)
+    assert room == crowd and to_wall.min() == 1.0
 
 
 @needs_blender

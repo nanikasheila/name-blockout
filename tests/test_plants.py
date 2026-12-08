@@ -75,3 +75,45 @@ def test_a_plant_the_camera_stands_in_is_in_the_way():
     assert not in_the_way(tree, (2.0 + CAMERA_CLEAR_M + 0.1, 0.0, 1.5))
     assert not in_the_way(tree, (0.0, 0.0, 9.0))  # over it
     assert not in_the_way(tree, None)
+
+
+def test_a_model_made_many_times_its_size_counts_for_less_and_is_told():
+    from name_blockout.plants import BLOWN_UP, told
+
+    # A garden's 12 m tree: a 2 m shrub of the very same shape would be made 6 times its size; a 4.5 m tree whose
+    # shape fills the box a little less well is made 2.7 times, and is the one set down.
+    tall = gather([_p(0, (-0.3, -0.3, 0.0), (0.3, 0.3, 6.0)), _p(1, (-3.0, -3.0, 4.0), (3.0, 3.0, 12.0))])[0]
+    models = [
+        {"name": "kit:shrub", "kinds": ["tree"], "sizeM": [1.0, 1.0, 2.0]},
+        {"name": "kit:small_tree", "kinds": ["tree"], "sizeM": [2.9, 2.9, 4.5]},
+    ]
+    assert all(choose(tall, models, camera_at=(x, 0.0, 1.5)).model["name"] == "kit:small_tree" for x in (-30.0, -8.0, 9.0))
+    # A plant its own size keeps the model that fills it best, whatever larger ones there are.
+    low = gather([_p(0, (-0.1, -0.1, 0.0), (0.1, 0.1, 1.0)), _p(1, (-0.5, -0.5, 0.6), (0.5, 0.5, 2.0))])[0]
+    assert choose(low, models).model["name"] == "kit:shrub"
+    # The check tells those still made more than BLOWN_UP times their size (the kit has none that size).
+    done = [
+        {"model": "kit:shrub", "kind": "tree", "boxM": [[0, 0, 0], [6, 6, 12]], "scale": 6.0},
+        {"model": "kit:small_tree", "kind": "tree", "boxM": [[0, 0, 0], [6, 6, 12]], "scale": 2.67},
+        {"model": "kit:shrub", "kind": "bush", "boxM": [[0, 0, 0], [1, 1, 2]], "scale": 1.0},
+        {"model": None, "kind": "tree", "boxM": [[0, 0, 0], [6, 6, 12]], "out": "camera"},
+    ]
+    said = told(done)
+    assert said["set"] == 3 and said["largestScale"] == 6.0 and said["blownUpCount"] == 2
+    assert [b["model"] for b in said["blownUp"]] == ["kit:shrub", "kit:small_tree"] and said["blownUp"][0]["tallM"] == 12.0
+    assert BLOWN_UP == 2.0 and told([done[2]]) == {"set": 1, "largestScale": 1.0} and told([done[3]]) == {}
+
+
+def test_a_hedge_of_balls_is_a_row_of_bushes_not_one():
+    """Seven balls 0.9 m across, 0.6 m apart: a box 4.5 m long and 0.9 m deep is five bushes side by side, every ball
+    in one of them; three balls in a clump are one bush still."""
+    hedge = [_p(i, (9.15 + i * 0.6, -3.05, 0.0), (10.05 + i * 0.6, -2.15, 0.9)) for i in range(7)]
+    row = sorted(gather(hedge), key=lambda p: p.lo[0])
+    assert [p.kind for p in row] == ["bush"] * 5
+    assert sorted(i for p in row for i in p.pieces) == list(range(7))
+    assert row[0].lo == (9.15, -3.05, 0.0) and row[-1].hi == (13.65, -2.15, 0.9)
+    assert all(abs(a.hi[0] - b.lo[0]) < 1e-9 and abs(a.size[0] - 0.9) < 1e-9 for a, b in zip(row, row[1:]))
+    # Along Y as well.
+    assert len(gather([_p(i, (0.0, i * 0.6, 0.0), (0.9, 0.9 + i * 0.6, 0.9)) for i in range(7)])) == 5
+    clump = [_p(0, (0.0, 0.0, 0.0), (1.0, 1.0, 1.0)), _p(1, (0.5, 0.2, 0.0), (1.5, 1.2, 1.0)), _p(2, (0.3, 0.6, 0.0), (1.3, 1.6, 1.2))]
+    assert len(gather(clump)) == 1

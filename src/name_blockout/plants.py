@@ -4,7 +4,7 @@
 A place made quickly gives its plants as balls of leaves: a tree is a trunk (a thin upright piece) with a few balls
 over it, a bush a ball on the ground, a pot plant one or two balls over its pot. Here those pieces (each an island
 of the place's mesh, measured as a box) are gathered into plants, and each plant gets the kit's model of its kind
-(kit.py: "tree", "bush", "houseplant") that best fills its box; blender/plants.py sets the model down there in
+(kit.py: "tree", "bush", "houseplant") that best fills its box without being made many times its size (BLOWN_UP); blender/plants.py sets the model down there in
 place of the balls (and a tree's trunk), its leaves cut out of their cards.
 
 Pure: boxes in, choices out (tests/test_plants.py).
@@ -26,6 +26,10 @@ TRUNK_REACH_M = 0.5
 CROWN_ABOVE_M = 0.5
 #: Two balls are one plant when this share of the smaller one's footprint is under the other (a pot plant's two).
 SAME_PLANT_SHARE = 0.3
+#: Balls joined into a box this many times as long as it is deep are a row of plants (a hedge made of balls), not one:
+#: one model set in its middle left the rest of the row bare (2026-12-08: a café's hedge of seven balls, 4.5 m long,
+#: became one bush 0.9 m across).
+ROW_LONG = 2.0
 #: Pieces flatter than this (height over width) or wider than WIDEST_M are no plant's leaves (a lawn, a hedge row
 #: drawn as a slab is left as it is).
 FLATTEST = 0.25
@@ -42,6 +46,11 @@ CAMERA_CLEAR_M = 1.0
 INDOOR_WORDS = ("indoor", "interior", "room", "室内", "屋内", "部屋")
 #: …by this much in the choice.
 KIND_FAVOUR = 1.25
+#: A model made more than this many times its own size is a plant of another size: its leaves and twigs grow with
+#: it (2026-12-08: a 2 m shrub stood in for a garden's 11–15 m trees at 5–8 times, each leaf a window's size and no
+#: trunk to see; three readers could not tell the bottom 40 % of the picture was trees). Past it a model counts for
+#: less in the choice, by how far past; what is still set down past it is told in the check (kitPlants.blownUp).
+BLOWN_UP = 2.0
 #: Of the models that fill a plant's box nearly as well as the best (this share of its fill), one is chosen by
 #: where the plant stands: a row of trees is not one tree over and over.
 NEAR_BEST = 0.8
@@ -144,8 +153,27 @@ def gather(pieces: list[Piece], indoor: bool = False) -> list[Plant]:
     for i, b in enumerate(loose):
         groups.setdefault(root(i), []).append(b)
     for group in groups.values():
-        plants.append(_plant("houseplant" if indoor else "bush", group))
+        plants += _row("houseplant" if indoor else "bush", group)
     return plants
+
+
+def _row(kind: str, pieces: list[Piece]) -> list[Plant]:
+    """The plants a group of joined balls makes: one, or where its box is ROW_LONG times as long as it is deep (a
+    hedge of balls), one for each stretch as long as the row is deep, each with the balls whose middle is in it."""
+    whole = _plant(kind, pieces)
+    along = 0 if whole.size[0] >= whole.size[1] else 1
+    long, deep = whole.size[along], whole.size[1 - along]
+    if len(pieces) < 2 or long < ROW_LONG * max(deep, 1e-6):
+        return [whole]
+    count = max(2, round(long / deep))
+    step = long / count
+    row = []
+    for k in range(count):
+        lo, hi = list(whole.lo), list(whole.hi)
+        lo[along], hi[along] = whole.lo[along] + k * step, whole.lo[along] + (k + 1) * step
+        own = [p.index for p in pieces if min(int((p.centre[along] - whole.lo[along]) / step), count - 1) == k]
+        row.append(Plant(kind=kind, pieces=own, lo=tuple(lo), hi=tuple(hi)))  # type: ignore[arg-type]
+    return row
 
 
 def _plant(kind: str, pieces: list[Piece]) -> Plant:
@@ -167,7 +195,7 @@ class Choice:
 def choose(plant: Plant, models: list[dict], camera_at=None) -> Choice | None:
     """The kit's model for `plant` (models: kit entries with kinds and sizeM): of its kind (a tree a tree; a bush or a
     houseplant either, its own kind favoured), the one whose shape best fills its box, turned a quarter where that
-    fits better; among those nearly as good, one by where the plant stands."""
+    fits better, one made more than BLOWN_UP times its size counting for less; among those nearly as good, one by where the plant stands."""
     kinds = {"tree": ("tree",), "bush": ("bush", "houseplant"), "houseplant": ("houseplant", "bush")}[plant.kind]
     box = plant.size
     scored = []
@@ -178,7 +206,8 @@ def choose(plant: Plant, models: list[dict], camera_at=None) -> Choice | None:
         favour = KIND_FAVOUR if plant.kind in own else 1.0
         w, d, h = m["sizeM"]
         for turns, size in ((0, (w, d, h)), (1, (d, w, h))):
-            scored.append((fill(size, box) * favour, turns, size, m))
+            even = min(b / max(v, 1e-6) for b, v in zip(box, size))
+            scored.append((fill(size, box) * favour * min(1.0, BLOWN_UP / max(even, 1e-6)), turns, size, m))
     if not scored:
         return None
     best = max(s[0] for s in scored)
@@ -191,6 +220,25 @@ def choose(plant: Plant, models: list[dict], camera_at=None) -> Choice | None:
     far = camera_at is not None and math.dist(camera_at[:2], plant.centre[:2]) > FAR_M
     # (A quarter turn more by where it stands, half a turn each: the same model is not seen from one side only.)
     return Choice(model=model, quarter_turns=turns + 2 * (seed // max(len(good), 1) % 2), scale=scale, far=far)  # type: ignore[arg-type]
+
+
+def told(done: list[dict]) -> dict:
+    """What a picture's check says of the kit's plants set down (blender/plants.replace_plants' records): how many,
+    the most any was made of its own size, and those made more than BLOWN_UP times (model, kind, how many times,
+    how tall the plant is, m; the most first, five at most and how many in all): the kit has no model of that
+    size."""
+    put = [d for d in done if d.get("model")]
+    if not put:
+        return {}
+    blown = sorted((d for d in put if d.get("scale", 1.0) > BLOWN_UP), key=lambda d: (-d["scale"], d["model"]))
+    out = {"set": len(put), "largestScale": max(d.get("scale", 1.0) for d in put)}
+    if blown:
+        out["blownUpCount"] = len(blown)
+        out["blownUp"] = [
+            {"model": d["model"], "kind": d["kind"], "scale": d["scale"], "tallM": round(d["boxM"][1][2] - d["boxM"][0][2], 1)}
+            for d in blown[:5]
+        ]
+    return out
 
 
 def in_the_way(plant: Plant, camera_at) -> bool:

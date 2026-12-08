@@ -28,6 +28,7 @@ quietly.
 
 from __future__ import annotations
 
+import json
 import math
 import os
 from pathlib import Path
@@ -53,9 +54,11 @@ from ..finish import (
     floor_edges,
     lamp_shade,
     leaf_black_masses,
+    leaf_each,
     leaf_gaps,
     leaf_light,
     leaf_masses,
+    leaf_outline,
     lighten_clear,
     lit_black,
     near_lines,
@@ -90,7 +93,6 @@ from ..lines import (
     cut_pieces,
     fragments,
     hidden_strokes,
-    mass_outline,
     tone_floor,
 )
 from ..materials import CAST_MOST, DEFAULT, GLASS, GLASS_MIRROR, GLASS_MIRROR_BASE, LIBRARY, NO_DAYLIGHT, cast_deeper, mirrors, seen
@@ -103,10 +105,6 @@ from .scene import GROUND_BELOW_PLACE_M, PREFIX, collection, ground_level, mark_
 
 #: Set (to anything) to keep the working passes beside the pictures (_depth.exr, _normal.exr…), for looking into
 #: how a line or a tone came out.
-#: A trial's plant outline (touch.TRIALS naturalOutline): round the crown's mass with its gaps under this closed
-#: and its steps rounded (mm), its holes under this square filled (mm): the crown's outer edge, not its leaves'.
-OUTLINE_CLOSE_MM = 2.0
-OUTLINE_HOLE_MM = 12.0
 KEEP_ENV = "NAME_BLOCKOUT_KEEP"
 #: The object numbers the depth pass tells surfaces by: the backdrop's (the far band: flat tones, no lines) and the
 #: ground's (the light's ground, a place's lot or lawn: no line where it ends against the sky far off).
@@ -161,6 +159,12 @@ HATCH_REACH = 1.5
 #: van 6.5 m off hatched over its tone, "the mid-ground the densest in the picture, six times the near van"), from
 #: this near (m) at least.
 HATCH_NEAR_LEAST_M = 4.0
+#: …and only where two strokes side by side are less than this apart in the place (m, on a face square to the view):
+#: wider apart they are stripes laid on the ground, not a pen's shade. (2026-12-08, a café seen from 21–30 m above
+#: the street, nothing nearer: its building's shadow on the lawn hatched 15 cm apart, "a striped sheet, a ramp", three
+#: readers of three. An office's shadows hatched 3 cm apart were in the picture all three took as it is; r29's house
+#: behind the van, above, was hatched 7 cm apart.)
+HATCH_PITCH_MOST_M = 0.05
 TEXTURE_END = 0.1
 #: Under the ceiling's light, a place's faces this high above the floor under the camera (m) are the ceiling (and
 #: what is over it): they let the light through.
@@ -1035,7 +1039,11 @@ def _set_materials(built: dict, plan: dict, which: str, ground, foreground: floa
             if not materials.get(_part_name(obj.name)) and i < len(painted) and painted[i] >= 0.0:
                 d = float(painted[i])
                 m = {**m, "name": f"塗り{d:.2f}", "tone": d, "shadowTone": min(d + PAINTED_SHADE, 0.9)}
-            slot.link = "OBJECT"
+            # (A kit's plant is one model set down many times, its mesh shared by them all and its slots the same on
+            # each: its tones go on the mesh. Given object by object, Cycles no longer drew the copies as one mesh:
+            # 13 trees of 670 thousand faces took over 14 GB at the next pass and the picture was never made,
+            # 2026-12-08; on the mesh, 3.5 GB.)
+            slot.link = "DATA" if obj.get("nb_kit_plant") else "OBJECT"
             # A solar panel: dark cells with light joints between them, as a manga draws one (too fine for the pen).
             # Where the model's faces are the cells, the joints go between them on the picture (cell_gaps);
             # where a panel is one face, a grid is laid over it.
@@ -1402,11 +1410,18 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
     leaves = np.zeros(tone.shape[:2], dtype=bool)
     massed = np.zeros(tone.shape[:2], dtype=bool)
     tufted, leaf_info = np.zeros(tone.shape[:2], dtype=bool), None
+    leaf_apart = None
+    own_leaves = np.zeros(tone.shape[:2], dtype=bool)
     leaf_holes = np.zeros(tone.shape[:2], dtype=bool)
     if clumps is not None:
         leaves = (clumps[..., 3] > 0.5) & (clumps[..., 2] > 0.5) & (tone[..., 3] > 0.5)
-        leaf_holes = leaf_gaps(leaves, distance, plan["render"]["dpi"] / 25.4)
-        leaf_holes |= leaf_gaps(leaves, distance, plan["render"]["dpi"] / 25.4, close_mm=LEAF_HOLE_MM)
+        # A kit's plant's leaves (a model's own, cut to their shapes: plants.py) are drawn each as the light finds
+        # it, below; the others' (a place's ball of leaves, the tool's crowns) as masses, their small gaps closed.
+        own_leaves = leaves if touch.get("leafOwn") else leaves & (clumps[..., 1] > 0.5)
+        crowd = leaves & ~own_leaves
+        if crowd.any():
+            leaf_holes = leaf_gaps(crowd, distance, plan["render"]["dpi"] / 25.4)
+            leaf_holes |= leaf_gaps(crowd, distance, plan["render"]["dpi"] / 25.4, close_mm=LEAF_HOLE_MM)
     contact_steps = np.zeros(tone.shape[:2], dtype=np.int64)
     if light.get("setting", "outdoor") == "outdoor":
         # A thing's foot, the wall under the eaves, an inner corner: a step denser (not leaves: they have their
@@ -1471,6 +1486,21 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
             depth=open_sky,
             black_most=LEAF_BLACK_SUNNY if sunny else LEAF_BLACK_MOST,
         )
+        if own_leaves.any() and sunny and light.get("key") != "interior":
+            # A kit's plant in the sun: its leaves as the light finds them, tuft by tuft, in three values (the
+            # lightest tone, the shade's tone, black: finish.leaf_each), no masses drawn over its crown and no gap
+            # of it closed, so that a tree's trunk and boughs show between its leaves.
+            # (2026-12-08, three readers each time, pairs differing in one point. Under the masses a real tree read
+            # as "a grey cloud with white holes", a little worse than the shrub it replaced, all three. Leaf by leaf
+            # with the shade black, as a tree, all three, and the amount of redrawing changed. With the black kept
+            # to the crown's depths (under half of the sky open: a sixth of the leaves), "grains that do not part
+            # from the ground", worse than the shrub, all three: the black is what tells the crown. With the trees
+            # alone leaf by leaf and the bushes still masses, "white lumps with neither line nor tone" where the
+            # bushes are, a little worse than all of them leaf by leaf, all three.)
+            # (Then, the same day: black where leaf_black and the crevices told it was nearly all of the shade on a
+            # model's small leaves, a crown in two values; in three by the light gathered, finish.LEAF_EACH_LIT.)
+            masses = leaf_each(masses, own_leaves, lit[..., 0], plan["render"]["dpi"] / 25.4)
+            leaf_apart = own_leaves
         near_face = grow(clear_of(masses.shape, plan["develop"].get("clear")), round(FACE_CLEAR_MM * plan["render"]["dpi"] / 25.4))
         masses[massed & near_face & (masses == 2)] = 1
         tone[leaf_holes, 3] = 1.0
@@ -1574,7 +1604,7 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
         tone_keys[leaves | tufted | massed | far_band | ground_px] = -1
         if cell_ids is not None:
             tone_keys[gaps] = -1
-    finished, finish_info = finish_tones(1.0 - tone[..., 0], tone[..., 3] > 0.5, keep_marks, tones_of(touch), tone_keys)
+    finished, finish_info = finish_tones(1.0 - tone[..., 0], tone[..., 3] > 0.5, keep_marks, tones_of(touch), tone_keys, apart=leaf_apart)
     if tone_keys is not None and sun is not None:
         # Each shadow a screen tone over its surface lit, a shadow on white paper the lightest grey.
         # (Not a room's own walls: in the lamps' shade all over, a wall would be all the lightest grey again.)
@@ -1649,6 +1679,14 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
     beta, finish_info["betaUnder"] = picture_beta(
         open_wide, surfaces, upright, beta_where, plan["render"]["dpi"] / 25.4, faces=light.get("key") == "interior"
     )
+    if indoor:
+        # In a room, no ベタ on a floor or a top: the standing faces' alone (inside a shelf, a recess, a thing's dark
+        # side). Under a desk and a sofa it came out as a level black bar, "a vent or a stand: a shadow or a thing,
+        # not to be told" (r40, three readers); without it, the shade's tone and its hatching there, three readers of
+        # three in an office and three of three in a living room chose it (2026-12-08; "the sofa's feet and the gap
+        # under it show", and two of them: "it stands a little less firmly on the floor").
+        # (r7 asked for black under the desks to hold the page: the standing faces' and the darkest faces' still do.)
+        beta &= upright
     clear = clear_of(beta.shape, plan["develop"].get("clear"))
     # (Whole surfaces, not the boxes: finish.whole_clear.)
     beta &= ~whole_clear(clear, surfaces, beta)
@@ -1685,18 +1723,12 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
         lines[hidden, 3] = 0.0
         lines[..., :3] = 0.0
         lines[..., 3] *= texture_reach(distance, line_info["foregroundM"])
-        # …and no farther than where they close up into a net (r12: "the 1 m joints of the floor, one width from
-        # the front to 10 m off: far off a net denser than the furniture's lines", three rooms).
-        # (The floors and the rest apart: a floor's net is thinned by the walls' bare faces at its distance.)
-        textured = lines[..., 3] >= LINE_SOLID
-        crowds = []
-        for part in (facing_up, ~facing_up):
-            crowd = crowded_from(textured, distance, (alpha > 0.5) & part)
-            crowds.append(round(crowd, 2) if math.isfinite(crowd) else None)
-            if math.isfinite(crowd):
-                kept = np.clip((crowd * (1.0 + TEXTURE_END) - distance) / (crowd * TEXTURE_END), 0.0, 1.0)
-                lines[..., 3] *= np.where(part, kept, 1.0)
-        line_info["texturesCrowdedM"] = crowds
+        # …and a floor's, the ground's, no farther than where they close up into a net (joints_end).
+        crowd, kept = joints_end(lines[..., 3] >= LINE_SOLID, distance, alpha > 0.5, facing_up, indoor)
+        line_info["texturesCrowdedM"] = round(crowd, 2) if math.isfinite(crowd) else None
+        if indoor:
+            line_info["jointsToWall"] = True
+        lines[..., 3] *= kept
         black = np.zeros((h, w, 4), dtype=np.float32)
         black[..., 3] = ink[:h, :w] if marks is None else np.maximum(ink[:h, :w], marks)
         # No line through a tuft of leaves (where it reaches over what stands behind its crown), nor in a crown
@@ -1721,11 +1753,11 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
                 left = cut_pieces(layer[..., 3] > 0.0, cut, piece)
                 layer[left, 3] = 0.0
                 line_info["cutPieces"] = line_info.get("cutPieces", 0) + int(left.sum())
-        if touch.get("naturalOutline") and massed.any():
-            # (A trial, touch.TRIALS: a plant's mass with the finest line round it, not in the far band.)
-            px_mm = dpi / 25.4
-            edge = mass_outline(massed, round(OUTLINE_CLOSE_MM * px_mm), round((OUTLINE_HOLE_MM * px_mm) ** 2), max(1, round(line_px(dpi))))
-            edge &= ~far_band
+        if touch.get("naturalOutline") and own_leaves.any():
+            # (A trial, touch.TRIALS: the crowns of a model's own leaves with the finest line just inside their
+            # edge, finish.leaf_outline; not in the far band. The others' leaves, drawn as masses, get none: the
+            # line round a mass ran round the lawn's edge too, in chamfered straights.)
+            edge = leaf_outline(own_leaves, dpi / 25.4, max(1, round(line_px(dpi)))) & ~far_band
             black[edge, 3] = 1.0
             line_info["naturalOutlineShare"] = round(float(edge.mean()), 5)
         if touch["shade"] in ("hatch", "both"):
@@ -1758,7 +1790,10 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
             line_info["hatchDeg"] = round(slant, 1)
             line_info["hatchMm"] = round(pitch, 2)
             hatch = hatching((h, w), dpi / 25.4, slant, pitch)
-            hatch *= where * hatch_reach(distance, line_info["foregroundM"], touch["shade"], line_info.get("nearestM"))
+            camera = scene.camera.data
+            most = hatch_most(camera.lens / camera.sensor_width * max(w, h), pitch * dpi / 25.4)
+            line_info["hatchMostM"] = round(most, 2)
+            hatch *= where * hatch_reach(distance, line_info["foregroundM"], touch["shade"], line_info.get("nearestM"), most)
             black[..., 3] = np.maximum(black[..., 3], hatch)
             hatch_share = float((hatch > 0.5).mean())
         lines = _over(black, lines)
@@ -1793,6 +1828,13 @@ def develop_passes(plan: dict, built: dict, out_dir: Path, samples: int = 16) ->
         check["groundMarks"] = mark_info
     if leaf_info:
         check["leafMasses"] = leaf_info
+    # The kit's plants set down for the place's own, and those made many times their size (plants.BLOWN_UP: a
+    # shrub for a tall tree; told in numbers before anyone looks at the picture).
+    from ..plants import told
+
+    kit_plants = told([d for c in bpy.data.collections for d in json.loads(c.get("nb_kit_plants") or "[]")])
+    if kit_plants:
+        check["kitPlants"] = kit_plants
     if not os.environ.get(KEEP_ENV):
         for name in (
             "_lit.png",
@@ -1914,8 +1956,8 @@ FAR_FOOT_UP = 0.1
 
 def _leaf_clumps():
     """A material showing, on a leaf's face (nb_leaf), how high it stands in its clump (1 at the clump's middle,
-    less toward the gaps between clumps: the same pattern as the light pass's bump) and that it is a leaf; black
-    elsewhere. To be read back exactly."""
+    less toward the gaps between clumps: the same pattern as the light pass's bump), whether its object is a kit's plant
+    (leaves of a model's own), and that it is a leaf; black elsewhere. To be read back exactly."""
     mat = bpy.data.materials.get(PREFIX + "leaf_clumps") or bpy.data.materials.new(PREFIX + "leaf_clumps")
     mat.use_nodes = True
     nodes, links = mat.node_tree.nodes, mat.node_tree.links
@@ -1924,6 +1966,11 @@ def _leaf_clumps():
     height, leaf, _ = _clump_height(nodes, links)
     rgb = nodes.new("ShaderNodeCombineXYZ")
     links.new(height, rgb.inputs[0])
+    # (Whether its object is a kit's plant, its leaves a model's own: the object's nb_own_leaves, blender/plants.py.)
+    own = nodes.new("ShaderNodeAttribute")
+    own.attribute_type = "OBJECT"
+    own.attribute_name = "nb_own_leaves"
+    links.new(own.outputs["Fac"], rgb.inputs[1])
     links.new(leaf, rgb.inputs[2])
     emit = nodes.new("ShaderNodeEmission")
     links.new(rgb.outputs[0], emit.inputs["Color"])
@@ -2251,15 +2298,49 @@ def texture_reach(distance: np.ndarray, foreground: float) -> np.ndarray:
     return np.clip((reach * (1.0 + TEXTURE_END) - distance) / (reach * TEXTURE_END), 0.0, 1.0).astype(np.float32)
 
 
-def hatch_reach(distance: np.ndarray, foreground: float, shade: str, nearest: float | None = None) -> np.ndarray:
+def joints_end(
+    textured: np.ndarray, distance: np.ndarray, seen: np.ndarray, facing_up: np.ndarray, indoor: bool
+) -> tuple[float, np.ndarray]:
+    """Where the joints of the faces looking up (`facing_up`: a floor, the ground) close up into a net (m,
+    lines.crowded_from; inf when they never do), and how much of a texture line is kept at each pixel: none on those
+    faces a little farther than that (r12: "the 1 m joints of the floor, one width from the front to 10 m off: far
+    off a net denser than the furniture's lines", three rooms).
+
+    A room's floor keeps its joints to its wall (as far as the texture lines reach: texture_reach). Ended where they
+    crowd, they left a strip of bare floor before the wall: "another floor, the sofas on it afloat" (an office 12.6 m
+    deep, its joints ended at 9.5 m). Run to the wall: three readers of three, "one floor, the sofas stand on it and
+    their distance can be counted", though "close at the wall, 0.85 mm apart: to be thinned" (2026-12-08; r12 had
+    asked for the end: "a net far off").
+
+    The standing faces keep their lines as far as the texture lines reach. Their lines are no net of joints running
+    away: a window's frame, a car's wheels. Ended where all the lines of the standing faces at one distance covered
+    the share, the houses 47–55 m off across a street lost theirs pixel by pixel: "the far windows are dashes and
+    dots, no windows; the cars are boxes" (2026-12-08, a café from above; kept, three readers of three, and three of
+    three over the same lines dropped whole)."""
+    crowd = crowded_from(textured, distance, seen & facing_up)
+    if indoor or not math.isfinite(crowd):
+        return crowd, np.ones(distance.shape, dtype=np.float32)
+    kept = np.clip((crowd * (1.0 + TEXTURE_END) - distance) / (crowd * TEXTURE_END), 0.0, 1.0)
+    return crowd, np.where(facing_up, kept, 1.0).astype(np.float32)
+
+
+def hatch_reach(distance: np.ndarray, foreground: float, shade: str, nearest: float | None = None, most: float | None = None) -> np.ndarray:
     """How much of the hatching is kept at each pixel's distance (m): with "hatch", as far as the texture lines; with
     "both" (the author's default, 2026-12-02), the near shadows only, HATCH_REACH times as far as the nearest things
-    (`nearest`, unclamped; at least HATCH_NEAR_LEAST_M, and no farther than the foreground's reach): farther, the
-    shadow's tone alone."""
+    (`nearest`, unclamped; at least HATCH_NEAR_LEAST_M, and no farther than the foreground's reach) and no farther
+    than `most` (m: where the strokes come HATCH_PITCH_MOST_M apart in the place, hatch_most): farther, the shadow's
+    tone alone."""
     if shade != "both":
         return texture_reach(distance, foreground)
     near = foreground if nearest is None else min(foreground, max(nearest, HATCH_NEAR_LEAST_M))
-    return texture_reach(distance, near * HATCH_REACH / TEXTURE_REACH)
+    reach = near * HATCH_REACH if most is None else min(near * HATCH_REACH, most)
+    return texture_reach(distance, reach / TEXTURE_REACH)
+
+
+def hatch_most(focal_px: float, pitch_px: float) -> float:
+    """The distance (m) at which strokes `pitch_px` apart on the page are HATCH_PITCH_MOST_M apart in the place,
+    through a lens of `focal_px`."""
+    return HATCH_PITCH_MOST_M * focal_px / max(pitch_px, 1e-6)
 
 
 #: A line's pixel at least this covered is drawn (all black), any less is not.

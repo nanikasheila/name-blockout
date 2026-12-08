@@ -482,8 +482,9 @@ def check_shot(data: dict, shot: dict, base: Path | None = None) -> list[dict]:
 
     # --- the place --------------------------------------------------------------------------
     place = shot.get("place") or {}
+    place_found = None
     if place.get("asset"):
-        found = next((a for a in assets if a.kind == "place" and a.name == place["asset"]), None)
+        found = place_found = next((a for a in assets if a.kind == "place" and a.name == place["asset"]), None)
         if found:
             named_assets.append(("place.asset", found))
         if assets_dir and not found:
@@ -548,6 +549,7 @@ def check_shot(data: dict, shot: dict, base: Path | None = None) -> list[dict]:
         )
     elif (
         around is None
+        and not (place_found is not None and place_found.surroundings)
         and camera is not None
         and setting_of(shot)[0] == "outdoor"
         and (place.get("asset") or shot.get("objects"))
@@ -566,7 +568,8 @@ def check_shot(data: dict, shot: dict, base: Path | None = None) -> list[dict]:
                     "場所のまわりには何がありますか？",
                     [(TOWN_LABELS[k], {"surroundings.kind": k}) for k in TOWN_KINDS],
                     0,
-                    "アイレベルがコマの外なので遠景は出ません。場所の向こうは地面だけが見えます",
+                    "アイレベルがコマの外なので遠景は出ません。場所の向こうは地面だけが見えます。"
+                    "場所の素材.json に surroundings を書くと、その場所の屋外のコマ全部に効きます",
                 ),
             )
         )

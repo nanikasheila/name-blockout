@@ -79,7 +79,8 @@ def mark_kit_plant(obj, dapple: bool) -> None:
 
 def replace_plants(coll, models: list[dict], camera_at=None) -> list[dict]:
     """In the place's collection, each mesh's balls of leaves (and its trees' trunks) gathered into plants and
-    each replaced by the kit model chosen for it. Returns what was set down where ({model, kind, boxM}); a plant the camera stands in is taken out (model None,
+    each replaced by the kit model chosen for it. Returns what was set down where ({model, kind, boxM, scale: how many times
+    its own size}); a plant the camera stands in is taken out (model None,
     out "camera")."""
     if not models:
         return []
@@ -142,10 +143,20 @@ def replace_plants(coll, models: list[dict], camera_at=None) -> list[dict]:
                 copy.parent = holder
                 copy.matrix_parent_inverse = Matrix.Identity(4)
                 copy["nb_kit_plant"] = choice.model["name"]
+                # (A model's own leaves, cut to their shapes: drawn each as the light finds it, develop.py.)
+                copy["nb_own_leaves"] = 1.0
                 copy["nb_label"] = {"tree": "木", "bush": "植え込み", "houseplant": "観葉植物"}[plant.kind]
                 mark_kit_plant(copy, dapple=plant.kind == "tree")
             gone += [f for i in plant.pieces for f in islands[i]]
-            done.append({"model": choice.model["name"], "kind": plant.kind, "in": o.name, "boxM": [list(plant.lo), list(plant.hi)]})
+            done.append(
+                {
+                    "model": choice.model["name"],
+                    "kind": plant.kind,
+                    "in": o.name,
+                    "boxM": [list(plant.lo), list(plant.hi)],
+                    "scale": round(min(choice.scale), 2),
+                }
+            )
         if gone:
             if o.data.users > 1:
                 o.data = o.data.copy()
