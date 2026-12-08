@@ -12,6 +12,7 @@ check runs again on what changed.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from .assets import allowed_licenses, license_problem, object_asset, read_assets
@@ -889,8 +890,63 @@ def pick_questions(findings: list[dict], count: int = 2, answered: set[str] | No
     return out
 
 
+#: The questions one answer can settle for a whole scene: where the camera is in the place, how high the eye is,
+#: what lies round the place. (Whether a thing shows is each panel's own.)
+BUNDLED = ("place.position", "camera.height", "surroundings.open")
+
+
+def bundles(data: dict, findings: list[dict], answered: set[str] | None = None) -> list[dict]:
+    """The same question asked of several panels of one scene in one place, as one to answer for all of them (an
+    instruction of 22 panels asked 37 questions one panel at a time, and one was answered in forty rounds): the
+    questions of BUNDLED not yet answered, by their scene and place, each with the panels it stands for and the
+    options all of them offer (the recommended one: what most of them recommend). Only where two panels or more
+    share it; in the instruction's order."""
+    answered = answered or set()
+    shots = {s["id"]: s for s in data.get("shots") or []}
+    groups: dict[tuple, list[dict]] = {}
+    for f in findings:
+        if f.get("code") not in BUNDLED or "question" not in f or f"{f['shot']}:{f['path']}" in answered:
+            continue
+        shot = shots.get(f["shot"]) or {}
+        scene = ((shot.get("intent") or {}).get("scene") or {}).get("title") or ""
+        place = (shot.get("place") or {}).get("asset") or ""
+        groups.setdefault((f["code"], f["path"], scene, place), []).append(f)
+    out = []
+    for (code, path, scene, place), found in groups.items():
+        if len(found) < 2:
+            continue
+
+        def key(option: dict) -> str:
+            return json.dumps([option["label"], option["set"]], ensure_ascii=False, sort_keys=True)
+
+        offered = [{key(q) for q in f["question"]["options"]} for f in found]
+        shared = [o for o in found[0]["question"]["options"] if all(key(o) in keys for keys in offered)]
+        if len(shared) < 2:
+            continue
+        votes: dict[str, int] = {}
+        for f in found:
+            options = f["question"]["options"]
+            picked = options[min(f["question"].get("recommended", 0), len(options) - 1)]
+            votes[key(picked)] = votes.get(key(picked), 0) + 1
+        best = max((votes.get(key(o), 0), -i) for i, o in enumerate(shared))
+        out.append(
+            {
+                "code": code,
+                "path": path,
+                "scene": scene,
+                "place": place,
+                "shots": [f["shot"] for f in found],
+                "labels": [f["label"] for f in found],
+                "text": found[0]["question"]["text"],
+                "options": shared,
+                "recommended": -best[1],
+            }
+        )
+    return out
+
+
 def is_buildable(findings: list[dict], shot_id: str) -> bool:
     return not any(f["level"] == "error" and f["shot"] == shot_id for f in findings)
 
 
-__all__ = ["check_instruction", "check_shot", "check_sequence", "pick_questions", "is_buildable", "TIMES"]
+__all__ = ["check_instruction", "check_shot", "check_sequence", "pick_questions", "bundles", "is_buildable", "TIMES"]
