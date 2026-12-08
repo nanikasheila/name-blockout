@@ -948,6 +948,51 @@ def test_a_lot_with_its_street_keeps_the_town_off_what_it_covers_not_off_the_box
 
 
 @needs_blender
+def test_a_places_road_gets_its_lines_and_gutters_and_a_lawn_none():
+    """The sides of a place's own road (add_roadside): from its ground's asphalt faces that look up, one mesh of
+    white lines and gutter slabs just over the road, part of the ground (no shadow, no line at its end); a place
+    with no road gets none."""
+    import bpy
+
+    from name_blockout.blender.scene import ROADSIDE_SLOTS, add_roadside, reset, road_rects
+
+    reset()
+
+    def ground(name: str, slabs, guessed) -> object:
+        verts, faces = [], []
+        for (x0, y0), (x1, y1), z, _ in slabs:
+            n = len(verts)
+            verts += [(x0, y0, z), (x1, y0, z), (x1, y1, z), (x0, y1, z)]
+            faces.append((n, n + 1, n + 2, n + 3))
+        mesh = bpy.data.meshes.new(name)
+        mesh.from_pydata(verts, [], faces)
+        for g in guessed:
+            mesh.materials.append(bpy.data.materials.new(g))
+        for poly, slab in zip(mesh.polygons, slabs, strict=True):
+            poly.material_index = slab[3]
+        mesh.update()
+        obj = bpy.data.objects.new(name, mesh)
+        bpy.context.scene.collection.objects.link(obj)
+        obj["nb_ground"] = True
+        obj["nb_place_materials"] = guessed
+        return obj
+
+    lot = ground("lot_and_street", [((-6, -3), (14, 12), 0.0, 0), ((-40, -9), (48, -3), -0.02, 1)], ["芝", "アスファルト"])
+    bpy.context.view_layer.update()
+    assert [tuple(round(v, 2) for v in r) for r in road_rects([lot])] == [(-40.0, -9.0, 48.0, -3.0, -0.02)]
+    side = add_roadside([lot])
+    assert list(side["nb_place_materials"]) == list(ROADSIDE_SLOTS) and side["nb_street"] and side["nb_noshadow"]
+    slots = [p.material_index for p in side.data.polygons]
+    assert slots.count(0) == 2 and slots.count(1) == 2 * 147  # two lines; 88 m of slabs of 0.6 m a side
+    zs = [v.co.z for v in side.data.vertices]
+    assert -0.02 < min(zs) and max(zs) < 0.0
+    ys = [v.co.y for v in side.data.vertices]
+    assert abs(min(ys) + 9.0) < 1e-4 and abs(max(ys) + 3.0) < 1e-4
+    lawn = ground("lawn", [((0, 0), (30, 8), 0.0, 0)], ["芝"])
+    assert road_rects([lawn]) == [] and add_roadside([lawn]) is None
+
+
+@needs_blender
 def test_cell_gaps_between_faces_not_at_the_panel_edge():
     import numpy as np
 

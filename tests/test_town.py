@@ -388,3 +388,27 @@ def test_a_place_s_surroundings_are_every_outdoor_panel_s_that_names_none(tmp_pa
     assert "surroundings.open" in {f["code"] for f in check_shot(data, shot, tmp_path)}
     data, shot = in_a_place(tmp_path, {"kind": "village"})
     assert build_plan(data, shot, EXAMPLE)["surroundings"] is None
+
+
+def test_a_places_road_has_a_line_and_a_gutter_along_each_edge():
+    """A place's own road (its asphalt faces from above, two that share a side one road) carries a white line and
+    a gutter of slabs along each long edge; a drive or a car space has none."""
+    from name_blockout.town import GUTTER_M, GUTTER_SLAB_M, STREET_LINE_IN_M, STREET_LINE_M, joined_roads, roadside
+
+    # A street of 24 × 6 m in two faces, and a drive of 3 × 5 m off it at another height.
+    faces = [(-12.0, -9.0, 0.0, -3.0, 0.1), (0.0, -9.0, 12.0, -3.0, 0.1), (2.0, -3.0, 5.0, 2.0, 0.3)]
+    assert sorted(joined_roads(faces)) == [(-12.0, -9.0, 12.0, -3.0, 0.1), (2.0, -3.0, 5.0, 2.0, 0.3)]
+    sides = roadside(faces)
+    assert [(q["axis"], q["fromM"], q["toM"], q["widthM"], q["zM"]) for q in sides["lines"]] == [("X", -12.0, 12.0, STREET_LINE_M, 0.1)] * 2
+    assert [q["atM"] for q in sides["lines"]] == [
+        round(-9.0 + STREET_LINE_IN_M + STREET_LINE_M / 2, 3),
+        round(-3.0 - STREET_LINE_IN_M - STREET_LINE_M / 2, 3),
+    ]
+    # The gutters: 40 slabs a side, end to end, inside the road's edges, clear of the lines.
+    assert len(sides["slabs"]) == 2 * round(24.0 / GUTTER_SLAB_M)
+    near = [q for q in sides["slabs"] if q["atM"] < -6.0]
+    assert near[0]["fromM"] == -12.0 and near[-1]["toM"] == 12.0 and all(a["toM"] == b["fromM"] for a, b in zip(near, near[1:]))
+    assert {q["atM"] for q in sides["slabs"]} == {-9.0 + GUTTER_M / 2, -3.0 - GUTTER_M / 2} and GUTTER_M <= STREET_LINE_IN_M
+    # A road along Y; a lane too narrow, a patch too short: nothing.
+    assert {q["axis"] for q in roadside([(0.0, 0.0, 6.0, 30.0, 0.0)])["lines"]} == {"Y"}
+    assert roadside([(0.0, 0.0, 3.0, 30.0, 0.0), (0.0, 0.0, 6.0, 8.0, 0.0)]) == {"lines": [], "slabs": []}

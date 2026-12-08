@@ -275,6 +275,81 @@ STREET_LINE_M = 0.15
 STREET_LINES_FROM_M = 4.0
 
 
+#: A place's own road (its asphalt, from above) gets its sides from this long and this wide; the gutter along each
+#: edge (a strip of concrete slabs, each GUTTER_SLAB_M long) is this wide.
+ROAD_LONG_M = 10.0
+ROAD_WIDE_M = STREET_LINES_FROM_M
+GUTTER_M = 0.5
+GUTTER_SLAB_M = 0.6
+#: Two faces of a road are one road where they meet within this (m), their heights within ROAD_STEP_M.
+ROAD_JOIN_M = 0.01
+ROAD_STEP_M = 0.02
+
+
+def joined_roads(rects: list[tuple]) -> list[tuple]:
+    """A road's faces from above (x0, y0, x1, y1, z each) as whole roads: two that share a whole side are one."""
+    out = [tuple(float(v) for v in r) for r in rects]
+    merged = True
+    while merged:
+        merged = False
+        for i in range(len(out)):
+            for j in range(i + 1, len(out)):
+                a, b = out[i], out[j]
+                if abs(a[4] - b[4]) > ROAD_STEP_M:
+                    continue
+                same_y = abs(a[1] - b[1]) <= ROAD_JOIN_M and abs(a[3] - b[3]) <= ROAD_JOIN_M
+                same_x = abs(a[0] - b[0]) <= ROAD_JOIN_M and abs(a[2] - b[2]) <= ROAD_JOIN_M
+                meet_x = abs(a[2] - b[0]) <= ROAD_JOIN_M or abs(b[2] - a[0]) <= ROAD_JOIN_M
+                meet_y = abs(a[3] - b[1]) <= ROAD_JOIN_M or abs(b[3] - a[1]) <= ROAD_JOIN_M
+                if (same_y and meet_x) or (same_x and meet_y):
+                    out[i] = (min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3]), max(a[4], b[4]))
+                    del out[j]
+                    merged = True
+                    break
+            if merged:
+                break
+    return out
+
+
+def roadside(rects: list[tuple]) -> dict:
+    """What a place's own road carries along its two long edges, as a town's street does (a road that is one flat
+    tone to a wall's foot reads as a shadow or as a road, "no telling which"; with these, three readers of three
+    took it for a road, its width read off the far side): `lines`, a white line STREET_LINE_IN_M in from each edge,
+    and `slabs`, a gutter of concrete slabs along each edge. Each a strip (axis, atM: its middle, fromM, toM,
+    widthM, zM: the road's height). Only of a road ROAD_LONG_M long and ROAD_WIDE_M wide at the least (a drive, a
+    car space have none)."""
+    lines, slabs = [], []
+    for x0, y0, x1, y1, z in joined_roads(rects):
+        axis = "X" if (x1 - x0) >= (y1 - y0) else "Y"
+        a0, a1, c0, c1 = (x0, x1, y0, y1) if axis == "X" else (y0, y1, x0, x1)
+        if a1 - a0 < ROAD_LONG_M or c1 - c0 < ROAD_WIDE_M:
+            continue
+        for edge, sign in ((c0, 1.0), (c1, -1.0)):
+            lines.append(
+                {
+                    "axis": axis,
+                    "atM": round(edge + sign * (STREET_LINE_IN_M + STREET_LINE_M / 2.0), 3),
+                    "fromM": round(a0, 3),
+                    "toM": round(a1, 3),
+                    "widthM": STREET_LINE_M,
+                    "zM": round(z, 3),
+                }
+            )
+            count = max(1, math.ceil((a1 - a0) / GUTTER_SLAB_M - 1e-6))
+            for k in range(count):
+                slabs.append(
+                    {
+                        "axis": axis,
+                        "atM": round(edge + sign * GUTTER_M / 2.0, 3),
+                        "fromM": round(a0 + k * GUTTER_SLAB_M, 3),
+                        "toM": round(min(a0 + (k + 1) * GUTTER_SLAB_M, a1), 3),
+                        "widthM": GUTTER_M,
+                        "zM": round(z, 3),
+                    }
+                )
+    return {"lines": lines, "slabs": slabs}
+
+
 def street_lines(streets: list[dict]) -> list[dict]:
     """The white lines along the streets' edges: each a strip like a street itself (axis, atM: its middle, fromM,
     toM, widthM), one along each edge of each street, broken where another street runs into that edge."""

@@ -35,7 +35,7 @@ from ..materials import (
 )
 from ..plants import FAR_M as PLANT_FAR_M
 from ..town import FOOTING_M as TOWN_FOOTING_M
-from ..town import HEDGE_THICK_M, WALL_THICK_M, beyond, rect, street_lines
+from ..town import HEDGE_THICK_M, WALL_THICK_M, beyond, rect, roadside, street_lines
 from ..town import STOREY_M as TOWN_STOREY_M
 
 PREFIX = "NB_"
@@ -1101,6 +1101,54 @@ def _town_streets(bm, streets: list[dict], level: float) -> None:
             face.material_index = slot
 
 
+#: What a place's road's sides are made of: its white lines, its gutters' slabs.
+ROADSIDE_SLOTS = ("白線", "敷石")
+
+
+def road_rects(objects) -> list[tuple]:
+    """A place's own road from above: x0, y0, x1, y1 and the height of each face of its grounds that looks up and
+    is asphalt (as its materials were told, add_place)."""
+    out = []
+    for o in objects:
+        if o.type != "MESH" or not o.get("nb_ground"):
+            continue
+        guessed = list(o.get("nb_place_materials") or [])
+        mw = o.matrix_world
+        turn = mw.to_3x3().inverted_safe().transposed()
+        for p in o.data.polygons:
+            if p.material_index < len(guessed) and guessed[p.material_index] == "アスファルト" and (turn @ p.normal).normalized().z > 0.9:
+                at = [mw @ o.data.vertices[i].co for i in p.vertices]
+                out.append((min(c.x for c in at), min(c.y for c in at), max(c.x for c in at), max(c.y for c in at), max(c.z for c in at)))
+    return out
+
+
+def add_roadside(objects):
+    """The sides of a place's own road (town.roadside: a white line and a gutter of concrete slabs along each edge)
+    as one mesh of flat faces just over the road, in the middle band as a town's streets are; None where the place
+    has no road."""
+    sides = roadside(road_rects(objects))
+    if not sides["lines"] and not sides["slabs"]:
+        return None
+    bm = bmesh.new()
+    for slot, over, strips in ((1, STREET_OVER_M, sides["slabs"]), (0, 2 * STREET_OVER_M, sides["lines"])):
+        for strip in strips:
+            half = strip["widthM"] / 2.0
+            a0, a1 = sorted((strip["fromM"], strip["toM"]))
+            c0, c1 = strip["atM"] - half, strip["atM"] + half
+            x0, y0, x1, y1 = (a0, c0, a1, c1) if strip["axis"] == "X" else (c0, a0, c1, a1)
+            z = strip["zM"] + over
+            bm.faces.new([bm.verts.new((x, y, z)) for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1))]).material_index = slot
+    material = tone_material("proxy_middle", lift=TONE_LIFT["middle"])
+    obj = _mesh_object(PREFIX + "place_roadside", bm, band_collection("middle"), material)
+    obj.data.materials.append(material)
+    obj["nb_place_materials"] = list(ROADSIDE_SLOTS)
+    # Part of the ground, as a town's streets: no line where it ends, no shadow of its own.
+    obj["nb_street"] = True
+    obj.visible_shadow = False
+    obj["nb_noshadow"] = True
+    return obj
+
+
 def add_surroundings(made: dict, points, camera_at, grounds=(), level: float = 0.0, height=None, hair: float = 0.0) -> tuple[list, dict]:
     """A town round the place (plan's surroundings, town.py): what of it stands beyond the place's things (`points`:
     standing_points) from the camera and off the place's `grounds` (ground_rects), as meshes in the middle band:
@@ -2087,11 +2135,17 @@ def build(plan: dict) -> dict:
         measured["figures"][fig["id"]] = [man]
     if plan.get("far"):
         measured["panorama"] = add_far(plan["far"])["panorama"]
+    if plan.get("detail") and measured.get("place"):
+        # A place's own road: its white lines and its gutters.
+        bpy.context.view_layer.update()
+        side = add_roadside(measured["place"])
+        if side is not None:
+            measured["surroundings"] = [side]
     around = plan.get("surroundings")
     if around and around.get("kind") == "town":
         # A town round the place, beyond what the place holds (so it hides none of it).
         bpy.context.view_layer.update()
-        measured["surroundings"], measured["around"] = add_surroundings(
+        town_meshes, measured["around"] = add_surroundings(
             around,
             standing_points(measured["place"]),
             plan["camera"]["positionM"],
@@ -2100,6 +2154,7 @@ def build(plan: dict) -> dict:
             ground_height(measured["place"]),
             hair=hair_width(plan),
         )
+        measured["surroundings"] = [*(measured.get("surroundings") or []), *town_meshes]
     indoor = (plan.get("develop") or {}).get("lighting", {}).get("setting") == "indoor"
     # (A room with far layers out of its windows stands on that ground too: under its town's skyline the paper's
     # white read as a void below the horizon, T18.)
